@@ -198,7 +198,7 @@ Content-Type: application/json
 {"error": {"code": "all_keys_busy", "message": "every usable key is at its concurrency limit, retry shortly"}, "retry_after_sec": 1}
 ```
 
-For `no_key_available`, `retry_after_sec` is the time until the earliest cooldown ends, when known. For `all_keys_busy` it is usually 1: a slot frees as soon as another caller reports. When the keys are held back by a rate limit the provider publishes in its offers, it is the time until the first key's window frees, and the message says so. Both also set a `Retry-After` header. Selection prefers `primary` keys and only uses `backup` keys when no primary key is free; within a tier the service strategy (`round_robin`, `fill_first`, `least_used`, `most_quota`, `random`) decides.
+For `no_key_available`, `retry_after_sec` is the time until the earliest cooldown ends, when known. For `all_keys_busy` it is usually 1: a slot frees as soon as another caller reports. When the keys are held back by a rate limit the provider publishes in its offers, it is the time until the first key's window frees, and the message says so. Both also set a `Retry-After` header. Selection prefers `primary` keys and only uses `backup` keys when no primary key is free; within a tier the service strategy (`round_robin`, `fill_first`, `least_used`, `most_quota`, `random`, `sequential`) decides. With `sequential` every request goes to one key until it is out of quota, banned or disabled: a busy key makes requests wait (or get `all_keys_busy`) instead of moving to another key.
 
 ## POST /api/v1/leases/{lease_id}/report
 

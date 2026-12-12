@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### One key at a time
+
+- New `sequential` strategy: every request goes to one key, and the next
+  key (by tier, priority, then id) takes over only once that key is out of
+  quota, banned, disabled or cooling down for more than 5 minutes. A busy
+  key makes requests wait or get `all_keys_busy`; they never spill onto a
+  second key.
+- ElevenLabs uses it by default, since it suspends free accounts it sees
+  used together from one address. Schema step 4 moves ElevenLabs services
+  still on `round_robin` to it.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

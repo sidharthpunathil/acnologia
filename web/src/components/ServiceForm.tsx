@@ -12,7 +12,7 @@ import { ProviderLogo } from "./EntityLogo";
 // Native selects (BoardUI field look) keep `id` and `onChange` for callers that wire their own label.
 import { Select } from "./ui";
 
-export const STRATEGIES: Strategy[] = ["round_robin", "fill_first", "least_used", "most_quota", "random"];
+export const STRATEGIES: Strategy[] = ["round_robin", "fill_first", "least_used", "most_quota", "random", "sequential"];
 
 export function StrategySelect({
   value,

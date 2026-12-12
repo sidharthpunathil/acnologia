@@ -65,6 +65,7 @@ export const STRATEGY_LABEL: Record<string, string> = {
   least_used: "least used",
   most_quota: "most quota",
   random: "weighted random",
+  sequential: "one at a time",
 };
 
 export const STRATEGY_HELP: Record<string, string> = {
@@ -73,6 +74,7 @@ export const STRATEGY_HELP: Record<string, string> = {
   least_used: "Key with the lowest usage today.",
   most_quota: "Key with the most quota remaining.",
   random: "Weighted random by key weight.",
+  sequential: "One key until it runs out of quota or is banned, then the next by priority. Never two keys at once.",
 };
 
 /** Server text as a sentence: capital first letter, full stop at the end. */

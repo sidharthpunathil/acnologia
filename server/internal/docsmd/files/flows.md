@@ -284,7 +284,7 @@ flowchart TD
     Set -->|no| Choose
     Set -->|yes, backup has keys| Choose
     Set -->|both empty| NoKey["NoKeyError<br/>(Busy, RetryAfter)"]
-    Choose["choose by strategy:<br/>round_robin, fill_first, least_used,<br/>most_quota, random (weighted)"] --> Dec["decrypt secret, mark used,<br/>acquire slot"]
+    Choose["choose by strategy:<br/>round_robin, fill_first, least_used,<br/>most_quota, random (weighted), sequential"] --> Dec["decrypt secret, mark used,<br/>acquire slot"]
     Dec --> Done([Picked])
 ```
 

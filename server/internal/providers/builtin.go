@@ -81,7 +81,9 @@ func Builtins() []Builtin {
 				BaseURL: "https://api.elevenlabs.io",
 				Auth:    Auth{Type: "header", Name: "xi-api-key"},
 				// The free plan allows 2 concurrent requests; raise it per key for paid plans.
-				Defaults: Defaults{Strategy: "round_robin", CooldownSec: 5, MaxAttempts: 5, MaxConcurrency: 2, QueueTimeoutSec: 30},
+				// ElevenLabs suspends free accounts it sees used together from one
+				// address, so keys are used one at a time, the next only when one runs out.
+				Defaults: Defaults{Strategy: "sequential", CooldownSec: 5, MaxAttempts: 5, MaxConcurrency: 2, QueueTimeoutSec: 30},
 				Quota:    QuotaInfo{Unit: "characters"},
 				Offers: []Offer{
 					{Name: "Text to speech", Match: &OfferMatch{Method: "POST", Path: "/v1/text-to-speech"},

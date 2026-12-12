@@ -346,8 +346,22 @@ const baselineVersion = 1
 // writer inside the open transaction, so it uses db directly and never
 // begins another one. It does not need to be idempotent.
 var migrations = []migration{
-	{"oauth client tenant", migrateOAuthClientTenant}, // version 2
-	{"oauth grant usage", migrateOAuthGrantUsage},     // version 3
+	{"oauth client tenant", migrateOAuthClientTenant},             // version 2
+	{"oauth grant usage", migrateOAuthGrantUsage},                 // version 3
+	{"elevenlabs one key at a time", migrateElevenLabsSequential}, // version 4
+}
+
+// migrateElevenLabsSequential moves ElevenLabs services still on the old
+// round_robin default to the sequential strategy, and the seeded provider's
+// default with them. ElevenLabs suspends free accounts it sees used together
+// from one address; a strategy someone chose on purpose is left alone.
+func migrateElevenLabsSequential(db *sql.DB) error {
+	if _, err := db.Exec(`UPDATE services SET strategy='sequential' WHERE provider='elevenlabs' AND strategy='round_robin'`); err != nil {
+		return err
+	}
+	_, err := db.Exec(`UPDATE providers SET spec=json_set(spec, '$.defaults.strategy', 'sequential')
+		WHERE slug='elevenlabs' AND json_valid(spec) AND json_extract(spec, '$.defaults.strategy')='round_robin'`)
+	return err
 }
 
 // LatestSchemaVersion is the schema version this binary brings a database

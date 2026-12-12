@@ -170,7 +170,7 @@ provider spec.
 |---|---|---|
 | `base_url` | http(s) URL | Where the proxy and health checks send requests. A change by anyone but a superadmin pauses hidden keys (see [security](security.md#hidden-keys-admins-operate-but-never-read-them)). |
 | `auth_type`, `auth_name` | `query`, `header`, `bearer` | Where the key goes: a query parameter, a header, or `Authorization: Bearer`. |
-| `strategy` | `round_robin`, `fill_first`, `least_used`, `most_quota`, `random` | How the next key is chosen. |
+| `strategy` | `round_robin`, `fill_first`, `least_used`, `most_quota`, `random`, `sequential` | How the next key is chosen. `sequential` uses one key until it is out of quota, banned or disabled, and never spreads requests over keys. |
 | `cooldown_sec` | 1 to 86400 | Base cooldown after a rate limit, doubled per consecutive failure, capped at one hour. |
 | `max_attempts` | 1 to 20 | Keys the proxy tries before giving up. |
 | `max_concurrency` | 0 to 1000 | Default in-flight requests per key; 0 is unlimited. A key can override it. |

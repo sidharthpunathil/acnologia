@@ -332,7 +332,7 @@ export function KeysTable({
     if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" });
   };
   const hasActions = perms.manage || perms.reveal;
-  const fillFirst = strategy === "fill_first";
+  const fillFirst = strategy === "fill_first" || strategy === "sequential";
   const open = (k: Key) => {
     // Let people select text in a row without opening the drawer.
     if (window.getSelection()?.toString()) return;
