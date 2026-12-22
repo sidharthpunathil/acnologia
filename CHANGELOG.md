@@ -42,6 +42,28 @@
 - The MCP bridge drops its extra headers, the site password among them, from
   a redirect to another origin, on the notification stream as well.
 
+**availability**
+
+- A proxy client that stops reading an answer is cut off after 5 minutes
+  without taking the next piece, so it no longer holds the key's
+  concurrency slot until it hangs up.
+- The proxied request bodies held in memory are capped: 8 times
+  `ACNOLOGIA_MAX_BODY_MB` for the server (at least 256 MB) and 4 times for
+  one app (at least 64 MB). Past that a request gets 503
+  `proxy_bodies_busy` before its body is read. A proxied body must also
+  arrive at 8 KB/s on average after the first 30 seconds.
+- Every request body gets 30 seconds to arrive, on routes that read it
+  outside the JSON decoder (the OAuth routes) and on routes that never read
+  it, so slow bodies cannot hold connections open.
+- An `Idempotency-Key` answer is kept only for POST, PUT, PATCH and DELETE,
+  and one app keeps at most 256 MB of them. Past that an answer is
+  delivered once and a retry gets 422 `idempotency_unreplayable`. Schema
+  step 5 indexes the idempotency table by app.
+- The spend explanation reads at most the 5000 costliest request lines and
+  sums the traffic of the rest in Other, so apps sending unique paths
+  cannot make it load every event into memory. The totals still count
+  every request.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`
