@@ -51,8 +51,8 @@ Access tokens last one hour. Refresh tokens last 30 days and change on every ref
 | `GET /.well-known/oauth-protected-resource/mcp` | Protected resource metadata (RFC 9728). Also served without the `/mcp` suffix. |
 | `GET /.well-known/oauth-protected-resource/mcp/control` | Protected resource metadata for the control MCP. |
 | `GET /.well-known/oauth-authorization-server` | Authorization server metadata (RFC 8414). |
-| `POST /oauth/register` | Dynamic client registration (RFC 7591), public clients only. Rate limited per address. |
-| `GET /oauth/authorize` | Starts a sign in and sends the browser to `/oauth/consent`. |
+| `POST /oauth/register` | Dynamic client registration (RFC 7591), public clients only. 10 a minute and 100 a day per address, 60 a minute across all addresses. |
+| `GET /oauth/authorize` | Starts a sign in and sends the browser to `/oauth/consent`. 10 new sign ins a minute and 100 a day per address. |
 | `POST /oauth/token` | `authorization_code` and `refresh_token` grants. |
 | `POST /oauth/revoke` | Token revocation (RFC 7009). Revoking either token ends the connection. |
 
@@ -64,7 +64,9 @@ The rules the server enforces:
 - `resource`, when sent, must be `<base>/mcp` or `<base>/mcp/control`. A token works only on the resource it was issued for, never on `/proxy`, `/api/admin` or the consumer API.
 - The scope is `mcp` for `/mcp` and `mcp:control` for `/mcp/control`. Without a `resource`, asking for `mcp:control` picks the control MCP.
 - Redirect URIs must be https, `http://localhost`, `http://127.0.0.1` or `http://[::1]` (any port), or a native app scheme such as `cursor://`. They must match what the client registered, and fragments are refused.
-- A `client_id` that is an https URL is read as a client ID metadata document. Acnologia fetches it from a public address only, without following redirects, and its `client_id` must equal its URL.
+- A `client_id` that is an https URL (up to 2048 bytes) is read as a client ID metadata document. Acnologia fetches it from a public address only, without following redirects, and its `client_id` must equal its URL. A fetched copy is reused for 5 minutes. Fetches are limited to 10 a minute and 100 a day per address and 60 a minute across all addresses; past that, authorize answers 429.
+- At most 500 sign ins wait on the consent page at once, 20 per address, each for 10 minutes. When the table is full, a new sign in drops the oldest request of the address holding the most, so a flood cannot block anyone else.
+- A client that no connection refers to is deleted a day after it registered, or a day after its metadata document was last fetched. A client that was registered but never connected has to register again after that.
 - Codes last 60 seconds and work once. Using a code a second time revokes the tokens the first use produced.
 - Codes and tokens are stored as SHA-256 hashes, like app tokens.
 

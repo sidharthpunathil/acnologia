@@ -74,6 +74,55 @@ func TestPruneBatches(t *testing.T) {
 	}
 }
 
+// Prune drops OAuth clients nothing refers to once they are a day old, and
+// keeps fresh ones and any a connection or a code names.
+func TestPruneOAuthClients(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	u, err := s.CreateUser(ctx, "owner@x.io", "Owner", "h", RoleSuperadmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * oauthClientUnused)
+	fresh := time.Now().Add(-time.Hour)
+	add := func(id, kind string, created time.Time, fetched *time.Time) {
+		t.Helper()
+		if err := s.SaveOAuthClient(ctx, &OAuthClient{ID: id, Name: id, RedirectURIs: []string{"http://127.0.0.1/cb"}, Kind: kind,
+			CreatedAt: created, FetchedAt: fetched}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("dcr-old", OAuthClientDCR, old, nil)
+	add("dcr-fresh", OAuthClientDCR, fresh, nil)
+	add("dcr-granted", OAuthClientDCR, old, nil)
+	add("dcr-coded", OAuthClientDCR, old, nil)
+	add("https://a.example/old", OAuthClientCIMD, old, &old)
+	add("https://a.example/refetched", OAuthClientCIMD, old, &fresh)
+	add("https://a.example/granted", OAuthClientCIMD, old, &old)
+	for _, id := range []string{"dcr-granted", "https://a.example/granted"} {
+		if _, err := s.DB.Exec(`INSERT INTO oauth_grants(id,client_id,user_id,resource,created_at,revoked_at) VALUES(?,?,?,?,?,?)`,
+			"g-"+id, id, u.ID, "https://x/mcp", old.Unix(), old.Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DB.Exec(`INSERT INTO oauth_codes(hash,client_id,redirect_uri,code_challenge,resource,user_id,created_at,expires_at)
+		VALUES('c','dcr-coded','http://127.0.0.1/cb','x','https://x/mcp',?,?,?)`, u.ID, time.Now().Unix(), time.Now().Add(time.Minute).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prune(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{
+		"dcr-old": false, "dcr-fresh": true, "dcr-granted": true, "dcr-coded": true,
+		"https://a.example/old": false, "https://a.example/refetched": true, "https://a.example/granted": true,
+	} {
+		_, err := s.GetOAuthClient(ctx, id)
+		if got := err == nil; got != want {
+			t.Errorf("%s: kept %v, want %v (%v)", id, got, want, err)
+		}
+	}
+}
+
 // The WAL check on the prune tick finds the WAL next to the database.
 func TestWarnLargeWALFindsFile(t *testing.T) {
 	s := openTest(t)
