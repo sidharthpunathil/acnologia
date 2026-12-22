@@ -671,20 +671,30 @@ stateDiagram-v2
     queued --> running
     running --> testing: live_check
     testing --> running
-    running --> published: accepted, auto publish
+    running --> publishing: accepted, auto publish (claimed atomically)
     running --> needs_review: accepted, review required
     needs_review --> publishing: publish clicked (claimed atomically)
     publishing --> published
-    publishing --> needs_review: publish failed
+    publishing --> needs_review: publish failed, or the server restarted
+    publishing --> failed: auto publish failed
     queued --> cancelled
     running --> cancelled
     testing --> cancelled
     running --> failed: error, 40 turns, or 30 min timeout
 ```
 
+Every status change is a compare and set on the status the run is in, so a
+cancel either lands before a run starts publishing (and nothing is
+published) or is refused, and a run that was cancelled never moves again. A
+create run publishes insert only, checked in the same transaction as the
+save, so two create runs for one slug never both publish. A run the server
+stopped while publishing goes back to `needs_review` with a step saying so:
+check the provider, then publish again or delete the run.
+
 Auto publish defaults to on for new providers and off for updates of
 existing ones. The test key is encrypted while the run is active and wiped
-when it ends. Every request to Claude passes the redactor first, so the model
+when it ends; the full list of test keys stays only while the run waits for
+review or publishes, for the service a publish creates. Every request to Claude passes the redactor first, so the model
 sees the test key only as a placeholder such as `[key ...c21e]` (see
 [security](security.md#what-the-model-can-and-cannot-see)).
 

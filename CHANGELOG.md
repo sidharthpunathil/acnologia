@@ -272,6 +272,18 @@
   already spent (from the AI usage ledger) toward the run's cap.
 - Pruning the refresh history keeps the newest run of each trigger, so
   100 runs by hand no longer make the weekly schedule fire again at once.
+- AI provider runs change status only from the status they are in. Cancel
+  can no longer mark a run cancelled after it started publishing (leaving
+  the provider and its service with the test keys live), and a late finish
+  or failure no longer moves a cancelled run. An auto publish claims the
+  run as `publishing` first.
+- A run the server stopped while publishing no longer stays `publishing`
+  forever (undeletable, with its test keys): at boot it goes back to
+  `needs_review` with a step saying so. Boot also wipes the live check key
+  of every run and the test keys of every run not waiting for review.
+- Two create runs for the same slug published at once no longer both
+  publish: a create publishes insert only, so the second answers that the
+  slug is taken and waits for review.
 
 ### Errors and discovery for agents
 

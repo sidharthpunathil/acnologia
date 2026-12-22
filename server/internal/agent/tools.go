@@ -154,7 +154,7 @@ func (a *Agent) runTool(ctx context.Context, s *runState, name string, raw []byt
 		// submit_provider
 		s.submits++
 		st := "testing"
-		_ = a.Store.UpdateRun(ctx, id, prStatus(&st))
+		_, _ = a.Store.UpdateRunFrom(ctx, id, runWorking, prStatus(&st))
 		a.logf(ctx, id, "tool", fmt.Sprintf("Submitted %s (attempt %d of %d)", d.Name, s.submits, MaxSubmits), "")
 		problems := append([]string{}, errs...)
 		if rep.Failed > 0 {
@@ -187,7 +187,7 @@ func (a *Agent) runTool(ctx context.Context, s *runState, name string, raw []byt
 		}
 		s.report = rep
 		back := "running"
-		_ = a.Store.UpdateRun(ctx, id, prStatus(&back))
+		_, _ = a.Store.UpdateRunFrom(ctx, id, runWorking, prStatus(&back))
 		if len(problems) > 0 {
 			text := "Not accepted:\n- " + strings.Join(problems, "\n- ") + "\n\n" + checkText(nil, rep)
 			a.logf(ctx, id, "error", "Submission rejected", text)
