@@ -14,6 +14,7 @@ import { compact, num, plural } from "../lib/format";
 import { fetchUsage, usd, type AiUsageRow, type ProviderUsageRow, type UsageReport } from "../lib/usage";
 import { Callout, EmptyState, PageHeader, Section, StatTile } from "@/components/acn";
 import { SpendChartCard, dayLabel } from "./usage/SpendChartCard";
+import { SpendWhyCard } from "./usage/SpendWhyCard";
 import { UnpluggedArt } from "@/components/foundations/illustrations";
 
 type Range = "7" | "30" | "90";
@@ -129,6 +130,7 @@ export function UsagePage() {
             </Callout>
           )}
           <SpendChartCard data={data} />
+          <SpendWhyCard data={data} />
           <Windows data={data} />
           <AiSection data={data} />
           <ProviderSection data={data} />

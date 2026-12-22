@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -97,13 +98,29 @@ func (a *Agent) ResearchOffers(ctx context.Context, req OffersRequest) (*OffersR
 	progress := a.refreshProgress(ctx, req.Progress)
 	progress("Reading " + p.Name + "'s pricing pages")
 	loop := refreshLoop{guide: refreshGuide, task: refreshTask(p, spec), tool: offersTool, what: "offers list",
-		caller: req.Caller, ref: req.Ref, maxCost: req.MaxCostUSD, progress: progress,
+		caller: req.Caller, ref: req.Ref, maxCost: req.MaxCostUSD, progress: progress, domains: offersDomains(p, spec),
 		check: func(raw []byte) (string, bool) { return checkOffers(spec, raw, res) }}
 	res.Model, res.CostUSD, err = a.runRefreshLoop(ctx, loop)
 	if err == nil {
 		progress("Comparing with the current offers")
 	}
 	return res, err
+}
+
+// offersDomains are the sites the offers refresh may read: the provider's
+// own, the same ones a change must cite to apply on its own, so a page
+// elsewhere cannot feed the model a price and a provider URL to cite.
+// Names with no dot and IP addresses are left out, since web tools cannot
+// reach them; with none left the tools are not limited, and nothing such a
+// provider's refresh finds applies on its own.
+func offersDomains(p *store.Provider, spec *providers.Spec) []string {
+	var out []string
+	for _, d := range ProviderDomains(p.Website, p.DocsURL, spec.BaseURL) {
+		if strings.Contains(d, ".") && net.ParseIP(strings.Trim(d, "[]")) == nil {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // refreshLoop is one short research with a single submit tool.
