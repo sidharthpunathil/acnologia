@@ -4,54 +4,16 @@ import (
 	"net"
 	"net/url"
 	"strings"
+
+	"github.com/sidharthpunathil/acnologia/server/internal/providers"
 )
 
-// sharedSuffixes are hosting platforms where every customer gets a name
-// under the platform's domain. Two tenants there share the last two labels
-// but not an owner, so a host under one of these only vouches for itself.
-var sharedSuffixes = []string{
-	"vercel.app", "now.sh", "netlify.app", "pages.dev", "workers.dev", "trycloudflare.com",
-	"github.io", "gitlab.io", "githubusercontent.com", "herokuapp.com", "onrender.com",
-	"railway.app", "fly.dev", "supabase.co", "supabase.in", "firebaseapp.com", "web.app",
-	"appspot.com", "run.app", "cloudfunctions.net", "amazonaws.com", "cloudfront.net",
-	"azurewebsites.net", "azure-api.net", "azureedge.net", "cloudapp.net", "windows.net",
-	"ondigitalocean.app", "readthedocs.io", "gitbook.io", "notion.site", "deno.dev",
-	"glitch.me", "repl.co", "replit.app", "replit.dev", "ngrok.io", "ngrok.app",
-	"ngrok-free.app", "hf.space", "modal.run", "surge.sh", "webflow.io", "framer.app",
-	"framer.website", "blogspot.com", "wixsite.com", "pythonanywhere.com", "bubbleapps.io",
-}
-
-// secondLevel are common second level labels under country code TLDs.
-var secondLevel = map[string]bool{"co": true, "com": true, "net": true, "org": true, "gov": true, "ac": true, "edu": true, "ne": true, "or": true}
-
-// RegistrableDomain approximates the public suffix rule: the last two labels,
-// or the last three under a country second level such as co.uk or com.au.
-// A host on a shared hosting platform, or an IP address, is its own domain,
-// and a bare platform suffix such as vercel.app returns "" because it vouches
-// for nobody.
-func RegistrableDomain(host string) string {
-	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
-		return host
-	}
-	for _, s := range sharedSuffixes {
-		if host == s {
-			return ""
-		}
-		if strings.HasSuffix(host, "."+s) {
-			return host
-		}
-	}
-	labels := strings.Split(host, ".")
-	if len(labels) <= 2 {
-		return host
-	}
-	n := 2
-	if secondLevel[labels[len(labels)-2]] && len(labels[len(labels)-1]) == 2 {
-		n = 3
-	}
-	return strings.Join(labels[len(labels)-n:], ".")
-}
+// RegistrableDomain is the part of host one owner controls, from the public
+// suffix list plus a list of shared hosting platforms (see
+// providers.RegistrableDomain). A tenant of a shared platform, or an IP
+// address, is its own domain, and a bare suffix such as vercel.app returns
+// "" because it vouches for nobody.
+func RegistrableDomain(host string) string { return providers.RegistrableDomain(host) }
 
 // HostWithin reports whether host is domain or a subdomain of it. An IP
 // address only matches itself.

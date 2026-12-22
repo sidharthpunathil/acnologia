@@ -48,15 +48,28 @@ func (s *slowTTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ID3audio"))
 }
 
+// newTTSEnv spreads requests over both keys (round_robin), so the tests can
+// fill every key; the ElevenLabs default is sequential (see
+// TestElevenLabsUsesOneKeyAtATime).
 func newTTSEnv(t *testing.T, limit, queueSec int) (*env, *slowTTS, string) {
+	return newTTSEnvStrategy(t, limit, queueSec, "round_robin")
+}
+
+func newTTSEnvStrategy(t *testing.T, limit, queueSec int, strategy string) (*env, *slowTTS, string) {
 	e := newEnv(t)
 	tts := &slowTTS{inflight: map[string]int{}, peak: map[string]int{}, limit: limit, gate: make(chan struct{})}
 	up := httptest.NewServer(tts)
 	t.Cleanup(up.Close)
 	t.Cleanup(func() { defer func() { _ = recover() }(); close(tts.gate) })
 	var svc store.Service
-	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "elevenlabs", "slug": "eleven", "base_url": up.URL,
-		"max_concurrency": limit, "queue_timeout_sec": queueSec}, 201, &svc)
+	body := map[string]any{"provider": "elevenlabs", "slug": "eleven", "base_url": up.URL, "max_concurrency": limit, "queue_timeout_sec": queueSec}
+	if strategy != "" {
+		body["strategy"] = strategy
+	}
+	e.do(e.super, "POST", "/api/admin/services", body, 201, &svc)
+	if strategy == "" && svc.Strategy != "sequential" {
+		t.Fatalf("ElevenLabs default strategy %q, want sequential", svc.Strategy)
+	}
 	if svc.MaxConcurrency != limit {
 		t.Fatalf("max_concurrency not saved: %d", svc.MaxConcurrency)
 	}
@@ -112,6 +125,25 @@ func TestProxyNeverExceedsKeyConcurrency(t *testing.T) {
 		t.Fatalf("upstream saw too many concurrent requests: %v over=%d", tts.peak, tts.over.Load())
 	}
 	waitInFlight(t, e, 0)
+}
+
+// ElevenLabs suspends accounts used together from one address: by default a
+// busy key makes the next request wait or fail, never move to the other key.
+func TestElevenLabsUsesOneKeyAtATime(t *testing.T) {
+	e, tts, tok := newTTSEnvStrategy(t, 1, 0, "")
+	codes := make(chan int, 1)
+	go func() { c, _ := ttsCall(e, tok); codes <- c }()
+	waitInFlight(t, e, 1)
+	if c, _ := ttsCall(e, tok); c != 503 {
+		t.Fatalf("second request while the only key in use is busy: want 503, got %d", c)
+	}
+	close(tts.gate)
+	if c := <-codes; c != 200 {
+		t.Fatalf("got %d", c)
+	}
+	if tts.peak["el_two"] != 0 {
+		t.Fatalf("the second key was used while the first had quota: %v", tts.peak)
+	}
 }
 
 func TestProxyQueuesForFreeKey(t *testing.T) {

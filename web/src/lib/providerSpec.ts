@@ -139,7 +139,7 @@ export function normalizeProvider(raw: Provider | ProviderTemplate): Provider {
   return fromTemplate(raw as ProviderTemplate);
 }
 
-export const STRATEGY_VALUES: Strategy[] = ["round_robin", "fill_first", "least_used", "most_quota", "random"];
+export const STRATEGY_VALUES: Strategy[] = ["round_robin", "fill_first", "least_used", "most_quota", "random", "sequential"];
 
 /** Comma separated text to list and back, used by the matcher editors. */
 export function splitList(s: string): string[] {

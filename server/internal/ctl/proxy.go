@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"text/tabwriter"
@@ -66,9 +68,9 @@ func (c *cli) proxyShow() error {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "Proxy URL:      %s  (app token as the password: http://app:acn_...@host:port)\n", s.ProxyURL)
-	fmt.Fprintf(c.out, "CA certificate: %s\n", s.CAURL)
-	fmt.Fprintf(c.out, "CA SHA-256:     %s\n", s.CAFingerprint)
+	fmt.Fprintf(c.out, "Proxy URL:      %s  (app token as the password: http://app:acn_...@host:port)\n", clean(s.ProxyURL))
+	fmt.Fprintf(c.out, "CA certificate: %s\n", clean(s.CAURL))
+	fmt.Fprintf(c.out, "CA SHA-256:     %s\n", clean(s.CAFingerprint))
 	pass := "off: other hosts are refused, list them in NO_PROXY"
 	if s.Passthrough {
 		pass = "on: HTTPS to other hosts is tunneled untouched"
@@ -77,7 +79,7 @@ func (c *cli) proxyShow() error {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "HOST\tSERVICE")
 	for _, h := range s.Hosts {
-		fmt.Fprintf(tw, "%s%s\t%s\n", h.Host, h.Path, h.Service)
+		fmt.Fprintf(tw, "%s%s\t%s\n", clean(h.Host), clean(h.Path), clean(h.Service))
 	}
 	return tw.Flush()
 }
@@ -165,7 +167,14 @@ func (c *cli) proxyDir() string {
 // the certificate store), since the CA alone would break every other host.
 func (c *cli) writeCAFiles(pem []byte, fingerprint, ca, bundle string) (string, string, error) {
 	dir := c.proxyDir()
-	tag := strings.ToLower(strings.ReplaceAll(fingerprint, ":", ""))
+	// The fingerprint comes from the server: only its hex digits go into the
+	// file name, so it can never climb out of dir or carry shell syntax.
+	tag := strings.Map(func(r rune) rune {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') {
+			return r
+		}
+		return -1
+	}, strings.ToLower(fingerprint))
 	if len(tag) > 16 {
 		tag = tag[:16]
 	}
@@ -272,8 +281,8 @@ func (c *cli) proxyEnv(args []string) error {
 	if err := c.call("GET", "/api/admin/forward-proxy", nil, &s); err != nil {
 		return err
 	}
-	u, err := url.Parse(s.ProxyURL)
-	if err != nil || u.Host == "" {
+	scheme, host, ok := proxyHost(s.ProxyURL)
+	if !ok {
 		return fmt.Errorf("the server gave no usable proxy URL (%q)", s.ProxyURL)
 	}
 	pem, err := c.fetchCA()
@@ -285,21 +294,21 @@ func (c *cli) proxyEnv(args []string) error {
 		return err
 	}
 	src := bundle
-	cred := "${ACN_APP_TOKEN}"
+	// Every value is quoted for the shell (shellQuote), so it expands
+	// nothing the server sent; only the token placeholder is left to it.
+	proxy := shellQuote(scheme+"://app:") + `"${ACN_APP_TOKEN}"` + shellQuote("@"+host)
 	if token != "" {
-		cred = url.PathEscape(token)
+		proxy = shellQuote(scheme + "://app:" + url.PathEscape(token) + "@" + host)
 	}
-	proxy := u.Scheme + "://app:" + cred + "@" + u.Host
-	q := func(v string) string { return `"` + strings.ReplaceAll(v, `"`, `\"`) + `"` }
-	fmt.Fprintf(c.out, "export HTTPS_PROXY=%s\n", q(proxy))
-	fmt.Fprintf(c.out, "export HTTP_PROXY=%s\n", q(proxy))
-	fmt.Fprintf(c.out, "export NO_PROXY=%s\n", q(noProxy))
-	fmt.Fprintf(c.out, "export no_proxy=%s\n", q(noProxy))
+	fmt.Fprintf(c.out, "export HTTPS_PROXY=%s\n", proxy)
+	fmt.Fprintf(c.out, "export HTTP_PROXY=%s\n", proxy)
+	fmt.Fprintf(c.out, "export NO_PROXY=%s\n", shellQuote(noProxy))
+	fmt.Fprintf(c.out, "export no_proxy=%s\n", shellQuote(noProxy))
 	fmt.Fprintln(c.out, "export NODE_USE_ENV_PROXY=1")
-	fmt.Fprintf(c.out, "export NODE_EXTRA_CA_CERTS=%s\n", q(ca))
+	fmt.Fprintf(c.out, "export NODE_EXTRA_CA_CERTS=%s\n", shellQuote(ca))
 	if src != "" {
-		fmt.Fprintf(c.out, "export SSL_CERT_FILE=%s\n", q(bundle))
-		fmt.Fprintf(c.out, "export REQUESTS_CA_BUNDLE=%s\n", q(bundle))
+		fmt.Fprintf(c.out, "export SSL_CERT_FILE=%s\n", shellQuote(bundle))
+		fmt.Fprintf(c.out, "export REQUESTS_CA_BUNDLE=%s\n", shellQuote(bundle))
 	} else {
 		fmt.Fprintln(c.err, "# Found no system certificate bundle (looked at SSL_CERT_FILE and "+strings.Join(systemRootPaths, ", ")+"),")
 		fmt.Fprintln(c.err, "# so SSL_CERT_FILE and REQUESTS_CA_BUNDLE are left unset. They replace the whole trust store, and the CA")
@@ -307,7 +316,40 @@ func (c *cli) proxyEnv(args []string) error {
 		fmt.Fprintln(c.err, "# plus "+ca+" and point both at it.")
 	}
 	if token == "" {
-		fmt.Fprintln(c.err, "# set ACN_APP_TOKEN to an app token first, or pass --token")
+		// Name the server: the shell sends whatever ACN_APP_TOKEN holds to
+		// this server's proxy.
+		server, _ := c.current()
+		fmt.Fprintln(c.err, "# set ACN_APP_TOKEN to an app token of "+hostOf(server.URL)+" first, or pass --token")
 	}
 	return nil
 }
+
+// proxyHost checks the server's proxy URL and returns its scheme and
+// host[:port]. The values end up in shell lines, so the host must be a plain
+// name or IP address and the port digits.
+func proxyHost(raw string) (scheme, host string, ok bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || u.User != nil {
+		return "", "", false
+	}
+	scheme = strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", "", false
+	}
+	name, port := u.Hostname(), u.Port()
+	if net.ParseIP(name) == nil && !proxyHostName.MatchString(name) {
+		return "", "", false
+	}
+	if strings.Trim(port, "0123456789") != "" {
+		return "", "", false
+	}
+	if port != "" {
+		return scheme, net.JoinHostPort(name, port), true
+	}
+	if strings.Contains(name, ":") {
+		return scheme, "[" + name + "]", true
+	}
+	return scheme, name, true
+}
+
+var proxyHostName = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9._-]*[A-Za-z0-9_])?$`)

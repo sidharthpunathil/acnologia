@@ -235,11 +235,17 @@ func (c *cli) oauthConnect(args []string, reconnect bool) error {
 			b, _ := json.Marshal(st)
 			return c.printJSON(b)
 		}
-		fmt.Fprintf(c.out, "Open this link in a browser signed in to the account:\n%s\nThen check: %s oauth status <service>\n", st.URL, c.name())
+		fmt.Fprintf(c.out, "Open this link in a browser signed in to the account:\n%s\nThen check: %s oauth status <service>\n", clean(st.URL), c.name())
 		return nil
 	}
-	fmt.Fprintf(c.err, "Open this link in a browser signed in to the account (or send it to the account's owner):\n%s\n", st.URL)
-	if !*noBrowser {
+	fmt.Fprintf(c.err, "Open this link in a browser signed in to the account (or send it to the account's owner):\n%s\n", clean(st.URL))
+	switch {
+	case *noBrowser:
+	case !browserLink(st.URL):
+		// The link comes from the server: a file path, UNC share or custom
+		// scheme would have the OS launcher run what the server chose.
+		fmt.Fprintln(c.err, "The server sent a link that is not http or https, so it was not opened.")
+	default:
 		open := c.openBrowser
 		if open == nil {
 			open = openBrowser

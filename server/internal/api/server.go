@@ -279,6 +279,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/cache", s.cacheStats)
 		r.Get("/overview", s.overview)
 		r.Get("/usage", s.usageReport)
+		r.Get("/usage/explain", s.explainSpend)
 		r.Get("/providers", s.listProviders)
 		r.Get("/services", s.listServices)
 		r.Get("/services/{id}", s.getService)
