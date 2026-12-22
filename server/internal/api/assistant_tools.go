@@ -452,7 +452,9 @@ func init() {
 				"base_url": map[string]any{"type": "string", "description": "only for generic providers or overrides"},
 				"mcp_url":  map[string]any{"type": "string", "description": "optional upstream Streamable HTTP MCP endpoint URL or path (e.g. https://scrapebox.cofount.dev/mcp/ or /mcp/)"},
 			},
-			Desc: "Create a service from a provider, using its defaults. Pass provider=\"mcp\" and mcp_url to connect any upstream Streamable HTTP MCP server.",
+			Desc:      "Create a service from a provider, using its defaults. Pass provider=\"mcp\" and mcp_url to connect any upstream Streamable HTTP MCP server. A base_url or mcp_url needs the user's Confirm.",
+			ConfirmIf: hasAny("base_url", "mcp_url"),
+			Describe:  describeNewServiceTarget,
 			Run: func(cs *chatSession, in map[string]any) toolOut {
 				body := map[string]any{"provider": argStr(in, "provider")}
 				for _, k := range []string{"slug", "name", "base_url", "mcp_url"} {
@@ -639,8 +641,8 @@ func init() {
 						"daily_budget": map[string]any{"type": "number"}, "monthly_budget": map[string]any{"type": "number"},
 					}},
 			},
-			Desc:      "Change an app's name, mode, allowed services, request and budget limits, or turn it on or off. A new mode or allowed services list needs the user's Confirm.",
-			ConfirmIf: hasAny("mode", "allowed_services", "lease_hidden"),
+			Desc:      "Change an app's name, mode, allowed services, request and budget limits, or turn it on or off. A new mode, allowed services list or limits need the user's Confirm.",
+			ConfirmIf: hasAny("mode", "allowed_services", "lease_hidden", "limits"),
 			Describe:  describeAppAccess,
 			Run: func(cs *chatSession, in map[string]any) toolOut {
 				id, _ := argNum(in, "app_id")
@@ -674,8 +676,10 @@ func init() {
 				"urls":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "docs or website URLs the user gave"},
 				"test_key_ref": map[string]any{"type": "string", "description": "vault ref of one pasted key for the builder's live check, such as k1"},
 			},
-			Desc: "Start the AI provider builder for an API the catalog does not have (search_providers first). It researches the docs, writes and tests a provider and publishes it with a service in a few minutes. Then call wait_for_build with the run id.",
-			Run:  startBuildTool,
+			Desc:      "Start the AI provider builder for an API the catalog does not have (search_providers first). It researches the docs, writes and tests a provider and publishes it with a service in a few minutes. Then call wait_for_build with the run id. A test_key_ref needs the user's Confirm, since the key goes to the hosts of the urls.",
+			ConfirmIf: hasAny("test_key_ref"),
+			Describe:  describeBuildTestKey,
+			Run:       startBuildTool,
 		},
 		{
 			Name: "wait_for_build", Role: store.RoleMember, Required: []string{"run_id"},
@@ -905,6 +909,45 @@ func describeServiceTarget(cs *chatSession, in map[string]any) (string, error) {
 		sv.Slug, target, cs.egressName(eid, "no egress proxy")), nil
 }
 
+// describeNewServiceTarget states where a new service sends its keys.
+func describeNewServiceTarget(cs *chatSession, in map[string]any) (string, error) {
+	name := argStr(in, "slug")
+	if name == "" {
+		name = argStr(in, "provider")
+	}
+	var target []string
+	if v := argStr(in, "base_url"); v != "" {
+		target = append(target, v)
+	}
+	if v := argStr(in, "mcp_url"); v != "" {
+		target = append(target, "MCP: "+v)
+	}
+	return fmt.Sprintf("Create service %s that sends its keys to %s. Keys of services on the same site with the same auth may be linked to it at once",
+		name, strings.Join(target, ", ")), nil
+}
+
+// describeBuildTestKey states which pasted key a provider build gets and
+// which hosts it may reach.
+func describeBuildTestKey(cs *chatSession, in map[string]any) (string, error) {
+	ref := argStr(in, "test_key_ref")
+	e := cs.vaultEntry(ref)
+	if e == nil {
+		return "", fmt.Errorf("no pasted key %s", ref)
+	}
+	hosts := []string{}
+	if u, ok := in["urls"].([]any); ok {
+		for _, x := range u {
+			hosts = append(hosts, urlHost(fmt.Sprint(x)))
+		}
+	}
+	where := "the hosts the builder finds for it"
+	if len(hosts) > 0 {
+		where = strings.Join(hosts, ", ") + " and the hosts the builder finds there"
+	}
+	return fmt.Sprintf("Build a provider for %s and send the pasted key %s (%s) to %s for its live check. A published build adds the key to the new service",
+		argStr(in, "name"), ref, e.Hint, where), nil
+}
+
 // describeAppAccess states an app's resulting mode and services in full.
 func describeAppAccess(cs *chatSession, in map[string]any) (string, error) {
 	id, _ := argNum(in, "app_id")
@@ -933,6 +976,20 @@ func describeAppAccess(cs *chatSession, in map[string]any) (string, error) {
 	}
 	if v, ok := in["lease_hidden"].(bool); ok {
 		desc += fmt.Sprintf(", lease_hidden %v", v)
+	}
+	if v, ok := in["limits"]; ok {
+		lim, _ := v.(map[string]any)
+		parts := []string{}
+		for _, f := range []string{"daily_requests", "monthly_requests", "daily_budget", "monthly_budget"} {
+			if x, ok := lim[f]; ok && x != nil {
+				parts = append(parts, fmt.Sprintf("%s %v", f, x))
+			}
+		}
+		if len(parts) == 0 {
+			desc += ", with no request or budget limits"
+		} else {
+			desc += ", with limits " + strings.Join(parts, ", ") + " and no other limit"
+		}
 	}
 	return desc, nil
 }

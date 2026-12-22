@@ -9,6 +9,11 @@
 # afterwards with:  ssh <user>@<ip> sudo grep ACCESS_PASSWORD /opt/acnologia/.env
 # (<user> is root on most VPS hosts, ubuntu or ec2-user on the big clouds).
 #
+# User data stays readable from the cloud's metadata service, so it never
+# carries the Anthropic key. For the AI features, ssh in once the server is
+# up and run:  read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY &&
+# sudo -E bash /root/acnologia-install.sh
+#
 # Progress: ssh in and run  sudo tail -f /var/log/acnologia-install.log
 # Upgrade later:            sudo bash /root/acnologia-install.sh
 write_files:
@@ -17,11 +22,13 @@ write_files:
     content: |
       ACN_DOMAIN=
       ACN_EMAIL=
-      ANTHROPIC_API_KEY=
 
 runcmd:
   - |
     set -e
+    umask 077
+    touch /var/log/acnologia-install.log
+    chmod 600 /var/log/acnologia-install.log
     exec >>/var/log/acnologia-install.log 2>&1
     set -a
     . /etc/acnologia-install.env

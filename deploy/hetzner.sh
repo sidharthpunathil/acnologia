@@ -17,7 +17,9 @@
 #   --location LOC       fsn1, nbg1, hel1, ash, hil or sin (default fsn1)
 #   --ssh-key PATH       public key to log in with (default the first of
 #                        ~/.ssh/id_ed25519.pub, id_ecdsa.pub, id_rsa.pub)
-#   --domain, --email, --anthropic-key   passed to the installer
+#   --domain, --email    passed to the installer
+#   --anthropic-key KEY  set over SSH once the server is up, never in the
+#                        user data the cloud's metadata service keeps
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

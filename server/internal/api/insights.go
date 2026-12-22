@@ -53,6 +53,7 @@ func (s *Server) listAllKeys(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.fillInFlight(keys...)
+		s.fillSharing(r, keys...)
 		_ = s.Store.FillTwins(ctx, keys, isSuper(r))
 		maskAccounts(r, keys...)
 		hc := providers.Get(sv.Provider).Health != nil
@@ -122,6 +123,7 @@ func (s *Server) keyInsights(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	s.fillInFlight(k)
+	s.fillSharing(r, k)
 	maskAccounts(r, k)
 	s.fillLogos(ctx, sv)
 	evs, err := s.Store.ListEvents(ctx, store.EventFilter{KeyID: k.ID, Limit: 50})
@@ -249,6 +251,7 @@ func (s *Server) checkKeys(ctx context.Context, sv *store.Service, keys []*store
 		}
 	}
 	s.fillInFlight(sum.Keys...)
+	s.fillHandovers(context.Background(), sum.Keys...)
 	sum.Message = checkMessage(sum)
 	return sum
 }

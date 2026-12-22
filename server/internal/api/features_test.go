@@ -551,3 +551,32 @@ func TestEgressDoesNotBypassPublicOnly(t *testing.T) {
 		t.Fatalf("trusted peer service: got %v, %v; want the egress client", c, err)
 	}
 }
+
+// The egress list counts hidden keys only for a superadmin, so it does not
+// tell anyone else that hidden keys exist or how many use a proxy.
+func TestEgressListHidesHiddenKeyCount(t *testing.T) {
+	e := newEnv(t)
+	var p store.EgressProxy
+	e.do(e.super, "POST", "/api/admin/egress", map[string]any{"name": "eu-1", "url": "http://127.0.0.1:1"}, 201, &p)
+	keys := e.addKeys(map[string]any{"secret": "egresshidden1", "hidden": true})
+	e.do(e.super, "PATCH", "/api/admin/keys/"+itoa(int(keys[0].ID)), map[string]any{"egress_id": p.ID}, 200, nil)
+	count := func(c *http.Client) int {
+		var list struct{ Proxies []store.EgressProxy }
+		e.do(c, "GET", "/api/admin/egress", nil, 200, &list)
+		if len(list.Proxies) != 1 {
+			t.Fatalf("list: %+v", list.Proxies)
+		}
+		return list.Proxies[0].Keys
+	}
+	member, _ := signedIn(e, "m@x.io", store.RoleMember)
+	admin, _ := signedIn(e, "a@x.io", store.RoleAdmin)
+	if n := count(member); n != 0 {
+		t.Fatalf("member counts %d hidden keys", n)
+	}
+	if n := count(admin); n != 0 {
+		t.Fatalf("admin counts %d hidden keys", n)
+	}
+	if n := count(e.super); n != 1 {
+		t.Fatalf("superadmin counts %d keys", n)
+	}
+}

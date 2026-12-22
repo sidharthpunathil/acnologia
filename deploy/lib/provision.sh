@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034
 # Shared by the provider scripts (hetzner.sh, digitalocean.sh). Sourced, not
-# run. Sets NAME, SSH_KEY, DOMAIN, INSTALL_ARGS and REST (the options the
-# calling script handles itself).
+# run. Sets NAME, SSH_KEY, DOMAIN, AI_KEY, INSTALL_ARGS and REST (the options
+# the calling script handles itself).
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -10,6 +10,7 @@ need() { command -v "$1" >/dev/null 2>&1 || die "$1 is not installed: $2"; }
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SSH_KEY=""
 DOMAIN=""
+AI_KEY=""
 INSTALL_ARGS=()
 REST=()
 
@@ -19,7 +20,10 @@ parse_common_args() {
 		--name) NAME="${2:?--name needs a value}"; shift 2 ;;
 		--ssh-key) SSH_KEY="${2:?--ssh-key needs a value}"; shift 2 ;;
 		--domain) DOMAIN="${2:?--domain needs a value}"; INSTALL_ARGS+=(--domain "$2"); shift 2 ;;
-		--email | --anthropic-key | --image | --ref)
+		# The Anthropic key never goes in the user data, which stays readable
+		# from the metadata service: finish sets it over SSH.
+		--anthropic-key) AI_KEY="${2:?--anthropic-key needs a value}"; shift 2 ;;
+		--email | --image | --ref)
 			INSTALL_ARGS+=("$1" "${2:?$1 needs a value}")
 			shift 2
 			;;
@@ -45,6 +49,19 @@ ssh_key_fingerprint() { ssh-keygen -E md5 -lf "$SSH_KEY" | awk '{print $2}' | se
 
 write_user_data() { "$LIB_DIR/user-data.sh" ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}; }
 
+# set_ai_key turns on the AI features over SSH: the key goes on stdin, so it
+# is in no user data, command line or process list, and the saved installer
+# writes it to the root only .env and restarts the server.
+set_ai_key() {
+	local ip="$1"
+	say "Setting the Anthropic key over SSH"
+	if ! printf '%s\n' "$AI_KEY" | ssh -o StrictHostKeyChecking=accept-new "root@$ip" \
+		'IFS= read -r ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY && bash /root/acnologia-install.sh'; then
+		echo "    Could not set it. Run on the server:" >&2
+		echo "    read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY && bash /root/acnologia-install.sh" >&2
+	fi
+}
+
 # Waits for the new server to answer over HTTPS, then prints where it is and
 # how to read the access password.
 finish() {
@@ -62,6 +79,9 @@ finish() {
 		if curl -fsS --max-time 5 -o /dev/null "$url/healthz" 2>/dev/null; then
 			echo
 			say "Acnologia is running at $url"
+			if [ -n "$AI_KEY" ]; then
+				set_ai_key "$ip"
+			fi
 			echo "    Access password:  ssh root@$ip grep ACCESS_PASSWORD /opt/acnologia/.env"
 			echo "    Back up the key:  ssh root@$ip grep MASTER_KEY /opt/acnologia/.env"
 			echo "    Upgrade later:    ssh root@$ip bash /root/acnologia-install.sh"

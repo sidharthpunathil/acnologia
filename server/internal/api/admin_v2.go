@@ -255,7 +255,7 @@ func (in egressInput) apply(p *store.EgressProxy, box *crypto.Box) string {
 }
 
 func (s *Server) listEgress(w http.ResponseWriter, r *http.Request) {
-	ps, err := s.Store.ListEgress(r.Context())
+	ps, err := s.Store.ListEgress(r.Context(), isSuper(r))
 	if err != nil {
 		writeStoreErr(w, err)
 		return
@@ -610,7 +610,19 @@ func (s *Server) appUsage(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"usage": u, "limits": a.Limits, "limit_hit": store.CheckLimits(a.Limits, u, time.Now()), "history": hist})
+	now := time.Now()
+	hit := store.CheckLimits(a.Limits, u, now)
+	// Only an app cleared for hidden keys gets them. Below superadmin, its
+	// numbers leave their traffic out, as the usage report and overview do,
+	// so nobody works hidden key spend out of the difference. The limits
+	// still apply to everything.
+	if a.LeaseHidden && !isSuper(r) {
+		if u, hist, err = s.Store.WithoutHiddenUsage(r.Context(), a.ID, u, hist, now); err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]any{"usage": u, "limits": a.Limits, "limit_hit": hit, "history": hist})
 }
 
 func (s *Server) serviceBreaker(w http.ResponseWriter, r *http.Request) {

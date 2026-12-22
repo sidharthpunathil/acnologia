@@ -444,3 +444,73 @@ func TestOAuthControlTools(t *testing.T) {
 		}
 	}
 }
+
+// A member sees the connection but not who it belongs to, like the key
+// lists' maskAccounts, even once the label no longer names the account.
+func TestOAuthAccountMaskedForMember(t *testing.T) {
+	o := newOAuthEnv(t)
+	o.setClient()
+	done := o.connect(t, o.path("/oauth/connect"), map[string]any{})
+	if done.Status != "done" || done.KeyID == 0 {
+		t.Fatalf("connect: %+v", done)
+	}
+	o.do(o.super, "PATCH", "/api/admin/keys/"+itoa(int(done.KeyID)), map[string]any{"label": "prod-1"}, 200, nil)
+	member, _ := signedIn(o.env, "m@x.io", store.RoleMember)
+	var v oauthSettingsView
+	o.do(member, "GET", o.path("/oauth"), nil, 200, &v)
+	raw, _ := json.Marshal(v)
+	if len(v.Connections) != 1 || v.Connections[0].Account != "" || strings.Contains(string(raw), "ana@example.com") {
+		t.Fatalf("member sees the account: %s", raw)
+	}
+	admin, _ := signedIn(o.env, "a@x.io", store.RoleAdmin)
+	o.do(admin, "GET", o.path("/oauth"), nil, 200, &v)
+	if len(v.Connections) != 1 || v.Connections[0].Account != "ana@example.com" {
+		t.Fatalf("admin: %+v", v.Connections)
+	}
+}
+
+// A new connect an admin starts never lands on a superadmin's hidden key
+// that holds the same account: it makes a new key, and the page does not
+// say "reconnected". A superadmin's connect still refreshes the hidden key.
+func TestOAuthConnectNeverMergesIntoHiddenKeyForAdmin(t *testing.T) {
+	o := newOAuthEnv(t)
+	o.setClient()
+	done := o.connect(t, o.path("/oauth/connect"), map[string]any{})
+	hiddenID := done.KeyID
+	o.do(o.super, "PATCH", "/api/admin/keys/"+itoa(int(hiddenID)), map[string]any{"hidden": true}, 200, nil)
+	access, refresh := o.stored(t, hiddenID)
+	before, _ := o.st.GetKey(context.Background(), hiddenID)
+
+	admin, _ := signedIn(o.env, "a@x.io", store.RoleAdmin)
+	var start oauthConnectView
+	o.do(admin, "POST", o.path("/oauth/connect"), map[string]any{}, 201, &start)
+	state, code := o.f.approve(t, start.URL)
+	page := o.callback(t, url.Values{"state": {state}, "code": {code}}, 200)
+	if strings.Contains(page, "reconnected") {
+		t.Fatalf("the page tells the admin a hidden key exists: %s", page)
+	}
+	if a, r := o.stored(t, hiddenID); a != access || r != refresh {
+		t.Fatal("an admin's connect replaced the hidden key's tokens")
+	}
+	after, _ := o.st.GetKey(context.Background(), hiddenID)
+	if string(after.SecretEnc) != string(before.SecretEnc) {
+		t.Fatal("an admin's connect rewrote the hidden key")
+	}
+	var adminDone oauthConnectView
+	o.do(admin, "GET", start.StatusURL, nil, 200, &adminDone)
+	if adminDone.KeyID == 0 || adminDone.KeyID == hiddenID {
+		t.Fatalf("admin connect: %+v", adminDone)
+	}
+	if k, _ := o.st.GetKey(context.Background(), adminDone.KeyID); k == nil || k.Hidden {
+		t.Fatalf("new key %+v", k)
+	}
+
+	// The superadmin's own connect still finds the hidden key.
+	again := o.connect(t, o.path("/oauth/connect"), map[string]any{})
+	if again.KeyID != hiddenID {
+		t.Fatalf("superadmin connect went to key %d, want %d", again.KeyID, hiddenID)
+	}
+	if a, _ := o.stored(t, hiddenID); a == access {
+		t.Fatal("superadmin connect did not refresh the hidden key")
+	}
+}

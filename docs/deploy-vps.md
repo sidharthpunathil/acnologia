@@ -201,12 +201,21 @@ deploy/lib/user-data.sh --domain key.example.com --email you@example.com > user-
 It takes the installer's options (any it does not know are passed through as
 they are). Both kinds of user data save the installer to
 `/root/acnologia-install.sh` before running it, and log every step, failed
-downloads included, to `/var/log/acnologia-install.log`.
+downloads included, to `/var/log/acnologia-install.log`, readable by root
+only. The log never holds the access password: when the installer's output is
+not a terminal it prints the command that reads it instead.
 
 User data is stored in the provider's metadata in plain text, readable from
-the console and, on most clouds, from inside the server. Leave
-`ANTHROPIC_API_KEY` out of it and add the key to `/opt/acnologia/.env`
-afterwards, then run `docker compose --project-directory /opt/acnologia up -d`.
+the console and, on most clouds, from inside the server for its whole life.
+So neither file takes the Anthropic key (`user-data.sh --anthropic-key`
+stops with this advice). Set it once the server is up, over SSH:
+
+```
+read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY && sudo -E bash /root/acnologia-install.sh
+```
+
+The installer writes it to the root only `/opt/acnologia/.env` and restarts
+the server.
 
 The install takes 2 to 4 minutes after boot. Follow it with:
 
@@ -256,8 +265,10 @@ What it does:
   master key.
 
 Options: `--name`, `--type`, `--location` (`fsn1`, `nbg1`, `hel1`, `ash`,
-`hil`, `sin`), `--ssh-key`, and `--domain`, `--email`, `--anthropic-key`,
-`--image`, `--ref`, which go to the installer. `HCLOUD_SERVER_TYPE` and
+`hil`, `sin`), `--ssh-key`, and `--domain`, `--email`, `--image`, `--ref`,
+which go to the installer. `--anthropic-key` does not go in the user data:
+once the server answers, the script sends the key over SSH on stdin and
+reruns the saved installer to store it. `HCLOUD_SERVER_TYPE` and
 `HCLOUD_LOCATION` work as defaults. It stops if a server with the same name
 already exists.
 

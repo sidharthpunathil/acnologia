@@ -163,16 +163,21 @@ func (a *Agent) Submit(ctx context.Context, u *store.User, req RunRequest) (*sto
 	if !a.enabled {
 		return nil, ErrDisabled
 	}
-	// Notes are free text a key can be pasted into. They are stored, shown
-	// and sent to Claude, so keys (the run's own and anything key shaped)
-	// are replaced by their hint first.
-	req.Context = strings.TrimSpace(a.Store.Scrub(redact.WithSecrets(ctx, testKeys(req)...), req.Context))
+	// Notes, URLs and the GitHub repo are text a key can be pasted into
+	// (an endpoint like /v3/<key>). They are stored, shown to every role and
+	// sent to Claude, so keys (the run's own and anything key shaped) are
+	// replaced by their hint first. The run's test keys are not pool keys
+	// yet, so they ride in the context for the store's own pass too.
+	sctx := redact.WithSecrets(ctx, testKeys(req)...)
+	req.Context = strings.TrimSpace(a.Store.Scrub(sctx, req.Context))
 	urls := []string{}
 	for _, x := range req.URLs {
 		if x = strings.TrimSpace(x); x != "" {
-			urls = append(urls, x)
+			urls = append(urls, a.Store.Scrub(sctx, x))
 		}
 	}
+	req.URLs = urls
+	req.GitHub = a.Store.Scrub(sctx, strings.TrimSpace(req.GitHub))
 	switch req.Kind {
 	case "create_provider":
 		if req.Context == "" && len(urls) == 0 && req.GitHub == "" {
@@ -198,7 +203,7 @@ func (a *Agent) Submit(ctx context.Context, u *store.User, req RunRequest) (*sto
 	if len(keys) > MaxTestKeys {
 		return nil, fmt.Errorf("send at most %d test keys", MaxTestKeys)
 	}
-	in := store.AgentInput{Context: req.Context, URLs: urls, GitHub: strings.TrimSpace(req.GitHub),
+	in := store.AgentInput{Context: req.Context, URLs: urls, GitHub: req.GitHub,
 		AutoPublish: autoPublish, CreateService: req.CreateService == nil || *req.CreateService,
 		HasTestKey: len(keys) > 0, TestKeyCount: len(keys)}
 	if req.Kind == "update_provider" {
@@ -217,7 +222,7 @@ func (a *Agent) Submit(ctx context.Context, u *store.User, req RunRequest) (*sto
 			return nil, err
 		}
 	}
-	created, err := a.Store.CreateRun(ctx, run)
+	created, err := a.Store.CreateRun(sctx, run)
 	if err != nil {
 		return nil, err
 	}

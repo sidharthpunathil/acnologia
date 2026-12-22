@@ -415,16 +415,21 @@ The CLI treats the server it talks to as untrusted input:
   token run only after you press Confirm; a confirmation expires when you send another message.
 - So do changes that decide where keys go or who may use them, since text the
   model reads (an event detail an app reported, a key note) could ask for
-  them: an app's mode or allowed services, a service's base URL, auth or
-  egress proxy, a key's egress proxy, and creating or changing webhooks and
-  egress proxies. The card states the result in full, such as "all services".
+  them: an app's mode, allowed services or request and budget limits, a
+  service's base URL, auth or egress proxy (also when the Assistant creates
+  a service with its own base or MCP URL), a key's egress proxy, a provider
+  build that takes a pasted key for its live check, and creating or changing
+  webhooks and egress proxies. The card states the result in full, such as
+  "all services".
 - There is no tool that reveals a stored key secret. Tool results sent to
   Claude never contain secrets, and new app tokens are shown to you once and
   never sent to Claude or stored.
 - Keys you paste never reach Claude. Before a message goes to the model,
   Acnologia finds the keys in it (the paste parser, then the pattern detector
-  for keys inside URLs, after `Bearer`, in JSON fields or glued to text),
-  encrypts each one into the thread's vault and puts a placeholder such as
+  for keys inside URLs, after `Bearer`, in JSON fields or glued to text,
+  then a pass for values in key named JSON fields such as `app_key`, after a
+  version segment of a URL path such as Infura's `/v3/<key>`, or in key
+  named query parameters), encrypts each one into the thread's vault and puts a placeholder such as
   `[key k3 ...c21e]` in its place. Tools resolve the placeholders on the
   server. Your own message is stored as the prose without the keys, plus a
   list of label and last four characters. Threads are encrypted at rest with
@@ -842,7 +847,10 @@ docs say so plainly.
   redactor's list like any stored key. Because that list masks text
   everywhere, the receiver refuses a handed over secret shorter than 16
   characters or with spaces or non printable characters, so an owner cannot
-  blank arbitrary words in the receiver's records.
+  blank arbitrary words in the receiver's records. The list also holds a
+  key's parts (JSON fields, the password of `login:password`), so each part
+  must pass the same rule, and the share token an owner sends at redeem must
+  be an app token as Acnologia mints it (`acn_` and base64url only).
 - **An up to N scope hands over at most N keys, ever.** A key handed over
   cannot be taken back, so for a handover share a key that leaves rotation
   keeps its place in the scope: the receiver gets a new key only while fewer
@@ -934,6 +942,12 @@ token, like a receiving server; in reveal mode they get the raw keys.
    unreadable.
 4. Do the first run setup right away, or set `ACNOLOGIA_BOOTSTRAP_EMAIL` and
    `ACNOLOGIA_BOOTSTRAP_PASSWORD`, so nobody else can claim the superadmin.
+   A server that listens on loopback only with no access password (a local
+   install) takes setup only for a loopback host name or the host of
+   `ACNOLOGIA_PUBLIC_URL`, so a web page that rebinds its name to 127.0.0.1
+   cannot claim it (403 `misdirected_host`). Loopback is no boundary against
+   other accounts on the same machine: on a shared machine, set an access
+   password too.
 5. Mark keys admins must never see as `hidden`, and grant `lease_hidden` only
    to apps that need them.
 6. Use a fine grained, public read only `GITHUB_TOKEN` if you set one.

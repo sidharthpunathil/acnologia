@@ -260,14 +260,21 @@ const MinHandedSecret = 16
 // key: shorter than MinHandedSecret, or with anything but printable ASCII
 // other than a space. Every key this server holds is masked wherever it
 // shows up in logs, events and prompts, so an owner could otherwise blank any
-// text here by handing over a word or a phrase as a key.
+// text here by handing over a word or a phrase as a key. The redactor also
+// masks a key's parts (JSON fields, the password of login:password), so each
+// part must pass the same rule.
 func checkHandedSecret(s string) error {
-	if len(s) < MinHandedSecret {
-		return errors.New("the owner sent a key too short to be one")
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] <= ' ' || s[i] > '~' {
-			return errors.New("the owner sent a key with spaces or characters a key does not have")
+	for i, v := range providers.SecretVariants(s) {
+		if len(v) < MinHandedSecret {
+			if i == 0 {
+				return errors.New("the owner sent a key too short to be one")
+			}
+			return errors.New("the owner sent a key with a part too short to be a secret")
+		}
+		for j := 0; j < len(v); j++ {
+			if v[j] <= ' ' || v[j] > '~' {
+				return errors.New("the owner sent a key with spaces or characters a key does not have")
+			}
 		}
 	}
 	return nil

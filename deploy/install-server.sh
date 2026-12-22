@@ -376,9 +376,16 @@ if [ "$NO_TLS" != 1 ]; then
 fi
 if [ "$NEW_INSTALL" = 1 ]; then
 	echo
-	echo "    Access password: $PASSWORD"
-	echo
-	echo "    It is also in $ENV_FILE, next to ACNOLOGIA_MASTER_KEY."
+	if [ -t 1 ]; then
+		echo "    Access password: $PASSWORD"
+		echo
+		echo "    It is also in $ENV_FILE, next to ACNOLOGIA_MASTER_KEY."
+	else
+		# Not a terminal (a cloud-init log, a pipe): keep the password out of it.
+		echo "    Access password:  sudo grep ACCESS_PASSWORD $ENV_FILE"
+		echo
+		echo "    ACNOLOGIA_MASTER_KEY is in the same file."
+	fi
 	echo "    Copy both to your password manager: the master key decrypts every"
 	echo "    stored API key, and a backup is useless without it."
 fi

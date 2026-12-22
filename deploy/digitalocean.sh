@@ -19,7 +19,9 @@
 #                        (default nyc3)
 #   --no-backups         skip Droplet backups (they add 20% to the price)
 #   --ssh-key PATH       public key to log in with (default ~/.ssh/id_ed25519.pub)
-#   --domain, --email, --anthropic-key   passed to the installer
+#   --domain, --email    passed to the installer
+#   --anthropic-key KEY  set over SSH once the server is up, never in the
+#                        user data the cloud's metadata service keeps
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

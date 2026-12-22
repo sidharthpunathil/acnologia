@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -247,6 +248,10 @@ func hashPassword(w http.ResponseWriter, p string) (string, bool) {
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("acnologia-timing-equalizer"), bcrypt.DefaultCost)
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
+	if !s.setupHostOK(r) {
+		writeErr(w, 403, "misdirected_host", "this server listens on a loopback address, so set it up at http://127.0.0.1 or http://localhost on its port, or set ACNOLOGIA_PUBLIC_URL to the address you use")
+		return
+	}
 	var c credentials
 	if !decode(w, r, &c) {
 		return
@@ -285,6 +290,45 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"user": u})
+}
+
+// setupHostOK guards the first superadmin of a server that listens on
+// loopback only with no access password (a local install). Loopback is not a
+// boundary against a web page whose name the attacker rebinds to 127.0.0.1:
+// that page is same origin with the server, so jsonOnly does not stop it.
+// Its Host is still the attacker's name, so setup takes only a loopback
+// Host, or the host of ACNOLOGIA_PUBLIC_URL for a local reverse proxy.
+func (s *Server) setupHostOK(r *http.Request) bool {
+	if s.gate.on() {
+		return true
+	}
+	lh, _, err := net.SplitHostPort(s.Cfg.Addr)
+	if err != nil || !isLoopbackListen(lh) {
+		return true
+	}
+	h := r.Host
+	if hh, _, err := net.SplitHostPort(h); err == nil {
+		h = hh
+	}
+	h = strings.ToLower(strings.TrimSuffix(strings.Trim(h, "[]"), "."))
+	// A *.localhost name always resolves to loopback in a browser.
+	if isLoopbackHost(h) || strings.HasSuffix(h, ".localhost") || net.ParseIP(h).IsLoopback() {
+		return true
+	}
+	if u, err := url.Parse(s.Cfg.PublicURL); err == nil && u.Hostname() != "" && strings.EqualFold(u.Hostname(), h) {
+		return true
+	}
+	return false
+}
+
+// isLoopbackListen reports whether a listen host accepts loopback
+// connections only.
+func isLoopbackListen(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // clientIP is the connection's address without the port, so reconnecting
