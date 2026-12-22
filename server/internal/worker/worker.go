@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sidharthpunathil/acnologia/server/internal/notify"
 	"github.com/sidharthpunathil/acnologia/server/internal/pool"
 	"github.com/sidharthpunathil/acnologia/server/internal/providers"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
@@ -36,6 +37,8 @@ type Worker struct {
 	lastPrune time.Time
 	// cooling is the rest each key was last reported for (alerts.go).
 	cooling map[int64]time.Time
+	// emit stands in for Pool.Notify.Emit in tests.
+	emit func(notify.Event)
 }
 
 // Run does housekeeping every 30 seconds. Health checks run in their own

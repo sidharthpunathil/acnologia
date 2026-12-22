@@ -537,6 +537,24 @@ func (s *Store) MarkOnce(ctx context.Context, k string) (bool, error) {
 	return n == 1, err
 }
 
+// MarksWithPrefix lists the marks MarkOnce recorded that start with prefix.
+func (s *Store) MarksWithPrefix(ctx context.Context, prefix string) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT k FROM notify_once WHERE substr(k,1,length(?1))=?1`, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
 // CoolingKey is a key resting after a rate limit.
 type CoolingKey struct {
 	ID          int64

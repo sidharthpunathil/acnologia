@@ -273,6 +273,9 @@
   transaction as the reset and only when the day changed, so a failed
   write or a failed read of the mark can no longer zero usage today twice
   in one day.
+- `key.cooling` goes out once per rest across restarts too: each reported
+  rest is recorded with its end time, so a server restarted during a rest
+  no longer reports it again.
 
 ### Errors and discovery for agents
 
