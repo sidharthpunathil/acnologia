@@ -98,7 +98,7 @@ func TestRegistrableDomain(t *testing.T) {
 		// Shared hosting: a tenant is its own domain, the platform is nobody's.
 		"acme.vercel.app": "acme.vercel.app", "api.acme.vercel.app": "api.acme.vercel.app",
 		"x.github.io": "x.github.io", "abc.supabase.co": "abc.supabase.co", "vercel.app": "",
-		"203.0.113.5": "203.0.113.5",
+		"203.0.113.5": "203.0.113.5", "a.web.val.run": "a.web.val.run", "co.uk": "",
 	} {
 		if got := RegistrableDomain(in); got != want {
 			t.Errorf("RegistrableDomain(%s) = %q, want %q", in, got, want)
@@ -112,7 +112,11 @@ func TestPinKeyHostOnSharedHosting(t *testing.T) {
 	for from, cases := range map[string]map[string]bool{
 		"https://acme.vercel.app/docs": {"https://acme.vercel.app": true, "https://api.acme.vercel.app": true, "https://evil.vercel.app": false},
 		"https://user.github.io":       {"https://user.github.io/api": true, "https://other.github.io": false},
-		"http://203.0.113.5/docs":      {"http://203.0.113.5": true, "http://198.51.113.5": false, "http://x.203.0.113.5": false},
+		// Platforms only the public suffix list names.
+		"https://acme.web.val.run/docs":              {"https://acme.web.val.run": true, "https://evil.web.val.run": false},
+		"https://y.lambda-url.us-east-1.on.aws/docs": {"https://y.lambda-url.us-east-1.on.aws": true, "https://x.lambda-url.us-east-1.on.aws": false},
+		"https://team.bitbucket.io":                  {"https://team.bitbucket.io/api": true, "https://other.bitbucket.io": false},
+		"http://203.0.113.5/docs":                    {"http://203.0.113.5": true, "http://198.51.113.5": false, "http://x.203.0.113.5": false},
 	} {
 		run, err := a.Store.CreateRun(ctx, &store.AgentRun{Kind: "create_provider", Status: "running",
 			Input: store.AgentInput{URLs: []string{from}}})

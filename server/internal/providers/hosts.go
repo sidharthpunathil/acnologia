@@ -74,7 +74,10 @@ func maxOffers(s *Spec) int {
 // host without its first label, or the host itself when it has two labels
 // or fewer. For google-maps-scraper.omkar.cloud that is omkar.cloud, so a
 // spec can list tiktok-scraper.omkar.cloud but never another company's
-// domain, and a key never leaves the provider's own site.
+// domain, and a key never leaves the provider's own site. Dropping the
+// label never climbs above the host's registrable domain: for
+// a.onrender.com or example.co.uk that would be a suffix every tenant
+// shares, so the site is the host itself.
 func HostSite(baseURL string) string {
 	u, err := url.Parse(baseURL)
 	if err != nil {
@@ -88,7 +91,11 @@ func HostSite(baseURL string) string {
 	if len(labels) <= 2 {
 		return h
 	}
-	return strings.Join(labels[1:], ".")
+	site := strings.Join(labels[1:], ".")
+	if !onSite(site, RegistrableDomain(h)) {
+		return h
+	}
+	return site
 }
 
 // onSite reports whether host is site or a subdomain of it.

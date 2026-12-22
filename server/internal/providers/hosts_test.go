@@ -21,6 +21,15 @@ func TestHostSite(t *testing.T) {
 		"https://example.com":                     "example.com",
 		"https://a.b.example.com":                 "b.example.com",
 		"http://localhost:8080":                   "localhost",
+		// Dropping the first label must not reach a suffix other tenants
+		// share: each of these is its own site.
+		"https://a.onrender.com":                      "a.onrender.com",
+		"https://x.up.railway.app":                    "x.up.railway.app",
+		"https://example.co.uk":                       "example.co.uk",
+		"https://acme.web.val.run":                    "acme.web.val.run",
+		"https://x.lambda-url.us-east-1.on.aws/":      "x.lambda-url.us-east-1.on.aws",
+		"https://api.acme.vercel.app":                 "api.acme.vercel.app",
+		"https://tiktok-scraper.omkar.cloud/v1/x?y=1": "omkar.cloud",
 	} {
 		if got := HostSite(base); got != want {
 			t.Errorf("HostSite(%q) = %q, want %q", base, got, want)
@@ -172,5 +181,42 @@ func TestRelativeHosts(t *testing.T) {
 	s.validateHosts(func(f string, a ...any) { errs = append(errs, f) })
 	if len(errs) == 0 {
 		t.Fatal("an absolute entry on an IP base_url accepted")
+	}
+}
+
+func TestRegistrableDomain(t *testing.T) {
+	for in, want := range map[string]string{
+		"api.example.com": "example.com", "example.com": "example.com", "a.b.example.co.uk": "example.co.uk",
+		"api.ibm.de": "ibm.de", "localhost": "localhost", "203.0.113.5": "203.0.113.5",
+		// Shared hosting: a tenant is its own domain, the platform is nobody's.
+		"acme.vercel.app": "acme.vercel.app", "vercel.app": "", "co.uk": "",
+		// Platforms only the public suffix list knows.
+		"a.web.val.run": "a.web.val.run", "x.bitbucket.io": "x.bitbucket.io", "x.azurestaticapps.net": "x.azurestaticapps.net",
+		"x.streamlit.app": "x.streamlit.app", "x.lambda-url.us-east-1.on.aws": "x.lambda-url.us-east-1.on.aws",
+		"x.koyeb.app": "x.koyeb.app", "x.gradio.live": "x.gradio.live",
+		// One company's own API suffix still groups its hosts.
+		"sheets.googleapis.com": "googleapis.com",
+	} {
+		if got := RegistrableDomain(in); got != want {
+			t.Errorf("RegistrableDomain(%s) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// mcp.url must stay on base_url's site, and a public suffix is no site.
+func TestMCPURLStaysOnSite(t *testing.T) {
+	for base, cases := range map[string]map[string]bool{
+		"https://example.co.uk":      {"https://example.co.uk/mcp": true, "https://mcp.example.co.uk/mcp": true, "https://evil.co.uk/mcp": false},
+		"https://acme.onrender.com":  {"https://acme.onrender.com/mcp": true, "https://evil.onrender.com/mcp": false},
+		"https://api.example.com/v1": {"https://mcp.example.com/mcp": true, "https://example.org/mcp": false},
+	} {
+		for mcp, ok := range cases {
+			s := &Spec{BaseURL: base, MCP: &MCPConfig{URL: mcp}}
+			var errs []string
+			s.validateMCP(func(f string, a ...any) { errs = append(errs, f) })
+			if got := len(errs) == 0; got != ok {
+				t.Errorf("base %s, mcp.url %s: accepted=%v, want %v (%v)", base, mcp, got, ok, errs)
+			}
+		}
 	}
 }
