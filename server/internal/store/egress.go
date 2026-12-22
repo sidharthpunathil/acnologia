@@ -152,6 +152,6 @@ func (s *Store) SetServiceEgress(ctx context.Context, serviceID int64, egressID 
 
 // SetKeyEgress assigns a proxy to a key; nil falls back to the service's.
 func (s *Store) SetKeyEgress(ctx context.Context, keyID int64, egressID *int64) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE keys SET egress_id=? WHERE id=?`, fromInt(egressID), keyID)
+	_, err := s.DB.ExecContext(ctx, `UPDATE keys SET egress_id=? WHERE id=? AND deleted_at IS NULL`, fromInt(egressID), keyID)
 	return err
 }

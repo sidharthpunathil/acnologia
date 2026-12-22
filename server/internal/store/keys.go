@@ -367,7 +367,11 @@ func (s *Store) UpdateKey(ctx context.Context, id int64, p KeyPatch) error {
 	if p.Status != nil {
 		steps = append(steps, func() error {
 			if *p.Status == StatusActive {
-				return set(`status='active', cooldown_until=NULL, consecutive_fails=0`)
+				// A spent count would keep the key out of rotation for
+				// good: the provider's next reading or a health check
+				// sets it again.
+				return set(`status='active', cooldown_until=NULL, consecutive_fails=0,
+					quota_remaining=CASE WHEN quota_remaining<=0 THEN NULL ELSE quota_remaining END`)
 			}
 			return set(`status=?`, *p.Status)
 		})
@@ -471,9 +475,10 @@ func (s *Store) AppsExist(ctx context.Context, ids []int64) (bool, error) {
 	return n == len(seen), nil
 }
 
-// MarkUsed records a hand-out of the key.
+// MarkUsed records a hand-out of the key. A key trashed meanwhile keeps the
+// usage it was trashed with.
 func (s *Store) MarkUsed(ctx context.Context, id int64) error {
-	_, err := s.w.ExecContext(ctx, `UPDATE keys SET usage_total=usage_total+1, usage_today=usage_today+1, last_used_at=? WHERE id=?`, now(), id)
+	_, err := s.w.ExecContext(ctx, `UPDATE keys SET usage_total=usage_total+1, usage_today=usage_today+1, last_used_at=? WHERE id=? AND deleted_at IS NULL`, now(), id)
 	return err
 }
 
@@ -483,13 +488,20 @@ type KeyEffect struct {
 	CooldownUntil    *time.Time
 	ClearCooldown    bool
 	ConsecutiveFails *int
-	QuotaRemaining   **int64
-	QuotaLimit       **int64
-	QuotaResetAt     **time.Time
-	DecrementQuota   bool
-	MarkOK           bool
-	LastError        *string
-	Checked          bool
+	// IncFails adds one to consecutive_fails in the write itself, so
+	// failures seen at once all count. With BackoffBase set the cooldown is
+	// the backoff for the new count: BackoffBase doubled for each earlier
+	// failure, up to BackoffMax, which must be set with it.
+	IncFails       bool
+	BackoffBase    time.Duration
+	BackoffMax     time.Duration
+	QuotaRemaining **int64
+	QuotaLimit     **int64
+	QuotaResetAt   **time.Time
+	DecrementQuota bool
+	MarkOK         bool
+	LastError      *string
+	Checked        bool
 }
 
 // okEffect reports whether e is exactly what a successful call records:
@@ -501,21 +513,45 @@ func okEffect(e KeyEffect) (decrement, ok bool) {
 }
 
 const (
-	applyOK          = `UPDATE keys SET consecutive_fails=?, last_ok_at=? WHERE id=?`
-	applyOKDecrement = `UPDATE keys SET consecutive_fails=?, quota_remaining=CASE WHEN quota_remaining IS NULL THEN NULL WHEN quota_remaining>0 THEN quota_remaining-1 ELSE 0 END, last_ok_at=? WHERE id=?`
+	applyOK          = `UPDATE keys SET consecutive_fails=?, last_ok_at=? WHERE id=? AND deleted_at IS NULL`
+	applyOKDecrement = `UPDATE keys SET consecutive_fails=?, quota_remaining=` + decrementQuota + `, last_ok_at=? WHERE id=? AND deleted_at IS NULL`
+	decrementQuota   = `CASE WHEN quota_remaining IS NULL THEN NULL WHEN quota_remaining>0 THEN quota_remaining-1 ELSE 0 END`
+	// settleQuota runs after a write that may leave nothing left on a key.
+	// An active key with none left is never picked, and only an exhausted
+	// one with a reset time is brought back by ReactivateExhausted, so such
+	// a key becomes exhausted, with a reset a day out when it has no future
+	// one. The provider's own reading, when there is one, has already set
+	// both.
+	settleQuota = `UPDATE keys SET status='exhausted',
+		quota_reset_at=CASE WHEN quota_reset_at IS NULL OR quota_reset_at<=? THEN ? ELSE quota_reset_at END,
+		last_error=CASE WHEN status='active' THEN 'quota exhausted: none left' ELSE last_error END
+		WHERE id=? AND deleted_at IS NULL AND (status='active' AND quota_remaining<=0 OR status='exhausted' AND quota_reset_at IS NULL)`
 )
+
+func settleArgs(id int64) []any {
+	t := now()
+	return []any{t, t + int64(24*time.Hour/time.Second), id}
+}
+
+// count is a quota number as stored: never below zero.
+func count(v *int64) any {
+	if v == nil {
+		return nil
+	}
+	return max(*v, 0)
+}
 
 // ApplyEffect writes an outcome's effect on a key, committed when it
 // returns. The effect of a successful call, the common case, is group
 // committed with other requests' writes; every other effect (a cooldown,
-// a status change) is written directly.
+// a status change) is written directly. A trashed key is left as it was,
+// so a restore brings it back unchanged.
 func (s *Store) ApplyEffect(ctx context.Context, id int64, e KeyEffect) error {
 	if dec, ok := okEffect(e); ok {
-		q := applyOK
-		if dec {
-			q = applyOKDecrement
+		if !dec {
+			return s.gw.write(wstmt{applyOK, []any{*e.ConsecutiveFails, now(), id}})
 		}
-		return s.gw.write(wstmt{q, []any{*e.ConsecutiveFails, now(), id}})
+		return s.gw.write(wstmt{applyOKDecrement, []any{*e.ConsecutiveFails, now(), id}}, wstmt{settleQuota, settleArgs(id)})
 	}
 	sets := []string{}
 	args := []any{}
@@ -526,21 +562,33 @@ func (s *Store) ApplyEffect(ctx context.Context, id int64, e KeyEffect) error {
 		// result, health check or app report never moves a key out of them.
 		add(`status=CASE WHEN status IN ('disabled','banned') THEN status ELSE ? END`, *e.Status)
 	}
-	if e.ClearCooldown {
+	// An automated cooldown only ever extends one that has not ended: a
+	// late short one (busy, an egress failure) must not bring a rate
+	// limited key back early. ClearCooldown is how a person, a good health
+	// check or a new secret ends one.
+	switch {
+	case e.ClearCooldown:
 		add(`cooldown_until=NULL`)
-	} else if e.CooldownUntil != nil {
-		add(`cooldown_until=?`, e.CooldownUntil.Unix())
+	case e.CooldownUntil != nil:
+		add(`cooldown_until=MAX(COALESCE(cooldown_until,0),?)`, e.CooldownUntil.Unix())
+	case e.IncFails && e.BackoffBase > 0:
+		// The backoff for the count this write makes: the stored count is
+		// the failures before this one.
+		base := int64(min(e.BackoffBase, e.BackoffMax) / time.Second)
+		add(`cooldown_until=MAX(COALESCE(cooldown_until,0),?+MIN(?<<MIN(consecutive_fails,10),?))`, now(), max(base, 1), int64(e.BackoffMax/time.Second))
 	}
 	if e.ConsecutiveFails != nil {
 		add(`consecutive_fails=?`, *e.ConsecutiveFails)
+	} else if e.IncFails {
+		add(`consecutive_fails=consecutive_fails+1`)
 	}
 	if e.QuotaRemaining != nil {
-		add(`quota_remaining=?`, fromInt(*e.QuotaRemaining))
+		add(`quota_remaining=?`, count(*e.QuotaRemaining))
 	} else if e.DecrementQuota {
-		add(`quota_remaining=CASE WHEN quota_remaining IS NULL THEN NULL WHEN quota_remaining>0 THEN quota_remaining-1 ELSE 0 END`)
+		add(`quota_remaining=` + decrementQuota)
 	}
 	if e.QuotaLimit != nil {
-		add(`quota_limit=?`, fromInt(*e.QuotaLimit))
+		add(`quota_limit=?`, count(*e.QuotaLimit))
 	}
 	if e.QuotaResetAt != nil {
 		add(`quota_reset_at=?`, fromTime(*e.QuotaResetAt))
@@ -557,8 +605,18 @@ func (s *Store) ApplyEffect(ctx context.Context, id int64, e KeyEffect) error {
 	if len(sets) == 0 {
 		return nil
 	}
-	_, err := s.DB.ExecContext(ctx, `UPDATE keys SET `+strings.Join(sets, ", ")+` WHERE id=?`, append(args, id)...)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE keys SET `+strings.Join(sets, ", ")+` WHERE id=? AND deleted_at IS NULL`, append(args, id)...); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, settleQuota, settleArgs(id)...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ResetDailyUsage(ctx context.Context) error {
@@ -568,9 +626,11 @@ func (s *Store) ResetDailyUsage(ctx context.Context) error {
 
 // ReactivateExhausted turns exhausted keys back on when their reset time passed.
 func (s *Store) ReactivateExhausted(ctx context.Context) (int64, error) {
+	// The count starts again from the limit when one is known; a limit of
+	// zero would only make the key exhausted again with nothing to reset.
 	res, err := s.DB.ExecContext(ctx, `UPDATE keys SET status='active', consecutive_fails=0, cooldown_until=NULL,
-		quota_remaining=quota_limit, quota_reset_at=NULL, last_error=''
-		WHERE status='exhausted' AND quota_reset_at IS NOT NULL AND quota_reset_at<=?`, now())
+		quota_remaining=CASE WHEN quota_limit>0 THEN quota_limit END, quota_reset_at=NULL, last_error=''
+		WHERE status='exhausted' AND quota_reset_at IS NOT NULL AND quota_reset_at<=? AND deleted_at IS NULL`, now())
 	if err != nil {
 		return 0, err
 	}

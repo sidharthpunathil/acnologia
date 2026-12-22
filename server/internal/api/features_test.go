@@ -402,8 +402,16 @@ func TestQuotaFromResponseHeaders(t *testing.T) {
 	left.Store(1)
 	call(t, e, "GET", "/proxy/hdr/s", tok) // provider now reports 0 left
 	e.do(e.super, "GET", "/api/admin/services/1/keys", nil, 200, &keys)
+	// One app's answer is shaped by that app, so it is only noted.
+	if k := keys.Keys[0]; k.Status != "active" || !strings.HasPrefix(k.LastError, "unconfirmed quota exhausted") {
+		t.Fatalf("one app's 0 left should only be noted, got %s %q", k.Status, k.LastError)
+	}
+	_, tok2 := e.app(map[string]any{"name": "y"})
+	left.Store(1)
+	call(t, e, "GET", "/proxy/hdr/s", tok2)
+	e.do(e.super, "GET", "/api/admin/services/1/keys", nil, 200, &keys)
 	if keys.Keys[0].Status != "exhausted" {
-		t.Fatalf("0 left should exhaust the key, got %s", keys.Keys[0].Status)
+		t.Fatalf("0 left seen by a second app should exhaust the key, got %s", keys.Keys[0].Status)
 	}
 }
 

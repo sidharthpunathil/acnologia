@@ -353,7 +353,7 @@ stateDiagram-v2
     [*] --> active: key added
     active --> cooling: rate_limited<br/>(Retry-After, or cooldown x 2^fails, max 1h,<br/>any cooldown capped at 24h)
     cooling --> active: cooldown_until passes
-    active --> exhausted: quota_exhausted, or health check<br/>shows zero remaining
+    active --> exhausted: quota_exhausted, health check shows<br/>zero remaining, or the count reaches zero
     exhausted --> active: quota_reset_at passes (worker),<br/>or a good health check
     active --> invalid: invalid (401/403 class)
     invalid --> active: good health check,<br/>admin reset, or secret replaced
@@ -378,6 +378,24 @@ outcome has its own recovery:
 | `error` | 5xx, timeouts, refused connections | Not penalized. Errors count toward the service's circuit breaker: 10 in 60 seconds open it, requests then get 503 `service_unavailable` at once, and one probe goes through every 30 seconds until the provider recovers. When every error came from one app, the breaker holds back that app alone, since its requests may be what fails: other apps keep going, a success from any of them closes it, and an error from a second app opens it for everyone. |
 
 An `error` outcome records the error and leaves the key's state alone.
+
+A few rules hold whatever order answers arrive in:
+
+- A key never sits `active` with nothing left. When a provider that counts
+  per request (`counts_per_request`) takes the count to zero, the key turns
+  `exhausted` with a reset 24 hours out (or the provider's own, when it
+  gave one). When the reset passes, the key comes back with its quota limit
+  as its count, or with no count when the limit is unknown or zero.
+- An automated cooldown only ever extends one that has not ended: a late
+  `busy` answer, an egress proxy failure or a failed token refresh cannot
+  bring a rate limited key back early. An admin reset, a good health check
+  or a new secret ends one.
+- Rate limits that arrive together on one key all count toward its backoff.
+- Quota numbers are stored as counts from 0 up: a negative balance reads as
+  nothing left.
+- A key in the trash keeps the state it was trashed with. Answers to
+  requests that were already running, usage marks and the reactivation
+  sweep skip it.
 Separately, each key reports its **validity**: `invalid`, `valid` (it worked
 at `last_ok_at`) or `unknown`.
 
@@ -414,7 +432,9 @@ Who: the worker on an interval, the server right after keys are added, or an
 admin from the dashboard (one key, one service, or all keys).
 
 1. The pool skips the check when the provider has none, or when the key is
-   hidden and the service target is untrusted.
+   hidden and the service target is untrusted. For a hidden key it reads
+   the service again right before sending, so a check that started before
+   a spec edit or a base URL change revoked trust does not send the key.
 2. The engine sends the spec's health request (for example
    `GET /account.json`) without following redirects.
 3. On a network error, the key's `last_error` is set to the error with the

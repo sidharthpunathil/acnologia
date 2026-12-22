@@ -588,7 +588,14 @@ func choose(strategy string, keys []*store.Key) *store.Key {
 
 // Apply records what happened when a key was used and updates its state.
 func (p *Pool) Apply(ctx context.Context, svc *store.Service, k *store.Key, r providers.Result) error {
-	now := time.Now()
+	e := effect(svc, k, r, time.Now())
+	err := p.Store.ApplyEffect(ctx, k.ID, e)
+	p.notifyEffect(svc, k, e, r.Message)
+	return err
+}
+
+// effect is the change an outcome makes to a key.
+func effect(svc *store.Service, k *store.Key, r providers.Result, now time.Time) store.KeyEffect {
 	e := store.KeyEffect{}
 	switch r.Outcome {
 	case providers.OK:
@@ -612,20 +619,18 @@ func (p *Pool) Apply(ctx context.Context, svc *store.Service, k *store.Key, r pr
 		st := store.StatusBanned
 		e.Status, e.LastError = &st, ptr("account suspended: "+r.Message)
 	case providers.RateLimited:
-		fails := k.ConsecutiveFails + 1
-		d := r.RetryAfter
-		if d <= 0 {
-			base := time.Duration(max(svc.CooldownSec, 1)) * time.Second
-			d = base << min(fails-1, 10)
+		// The failure is counted in the write, not from k, which was read
+		// at pick time: rate limits arriving together must all count.
+		e.IncFails, e.LastError = true, ptr("rate limited: "+r.Message)
+		if r.RetryAfter > 0 {
+			// A Retry-After comes from an upstream or a lease report; neither
+			// may park a shared key for longer than a day.
+			until := now.Add(min(r.RetryAfter, maxRetryAfter))
+			e.CooldownUntil = &until
+		} else {
+			// The service's cooldown, doubled for each failure in a row.
+			e.BackoffBase, e.BackoffMax = time.Duration(max(svc.CooldownSec, 1))*time.Second, maxCooldown
 		}
-		if d > maxCooldown && r.RetryAfter <= 0 {
-			d = maxCooldown
-		}
-		// A Retry-After comes from an upstream or a lease report; neither may
-		// park a shared key for longer than a day.
-		d = min(d, maxRetryAfter)
-		until := now.Add(d)
-		e.CooldownUntil, e.ConsecutiveFails, e.LastError = &until, &fails, ptr("rate limited: "+r.Message)
 	case providers.QuotaExhausted:
 		st := store.StatusExhausted
 		reset := r.ResetAt
@@ -649,9 +654,7 @@ func (p *Pool) Apply(ctx context.Context, svc *store.Service, k *store.Key, r pr
 		e.LastError = ptr("upstream error: " + r.Message)
 	}
 	applyQuotaReading(&e, r, now)
-	err := p.Store.ApplyEffect(ctx, k.ID, e)
-	p.notifyEffect(svc, k, e, r.Message)
-	return err
+	return e
 }
 
 // Check runs the provider health check, stores the result and reports any
@@ -678,6 +681,9 @@ func (p *Pool) check(ctx context.Context, svc *store.Service, k *store.Key) erro
 		return ErrNoHealthCheck
 	}
 	if k.Hidden && !svc.TargetTrusted {
+		return ErrUntrustedTarget
+	}
+	if k.Hidden && !p.stillTrusted(ctx, svc) {
 		return ErrUntrustedTarget
 	}
 	if k.Status == store.StatusBanned {
@@ -758,6 +764,16 @@ func (p *Pool) check(ctx context.Context, svc *store.Service, k *store.Key) erro
 		e.LastError = ptr("")
 	}
 	return p.Store.ApplyEffect(ctx, k.ID, e)
+}
+
+// stillTrusted reports whether svc, which may be a snapshot taken before a
+// spec edit or a base URL change revoked its trust, is still trusted with
+// the same target. The caller read the spec first, and trust is revoked
+// before a new spec goes live, so the stored service vouches for that spec.
+func (p *Pool) stillTrusted(ctx context.Context, svc *store.Service) bool {
+	fresh, err := p.Store.GetService(ctx, svc.ID)
+	return err == nil && fresh.TargetTrusted && fresh.Provider == svc.Provider && fresh.BaseURL == svc.BaseURL &&
+		fresh.MCPURL == svc.MCPURL && fresh.AuthType == svc.AuthType && fresh.AuthName == svc.AuthName
 }
 
 func ptr[T any](v T) *T { return &v }

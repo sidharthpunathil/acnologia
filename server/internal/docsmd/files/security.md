@@ -172,7 +172,10 @@ must never see. Two flags enforce this:
   superadmin's own edit, and a peer owner's spec pulled by a superadmin, keep
   it. Services in the trash lose it the same way, and so do all of a
   provider's trashed services when the provider is deleted, so a restore never
-  brings back trust in a target that changed meanwhile.
+  brings back trust in a target that changed meanwhile. A health check of a
+  hidden key reads the service again right before it sends the key, after
+  reading the spec, so a worker pass that started before trust was revoked
+  does not send the key to the new target.
 
 ```mermaid
 flowchart TD
@@ -278,14 +281,16 @@ caller's:
   disabled a key, or before a key was banned, cannot write `invalid` or
   `exhausted` over that status when its answer lands.
 - **One caller cannot retire a shared key.** An answer classified as invalid,
-  banned or exhausted, or a lease report saying so, only lands on the key when something the caller does
+  banned or exhausted, an answer whose quota header says nothing is left, or
+  a lease report saying so, only lands on the key when something the caller does
   not shape agrees: the provider's health check, run right then on that key
   (at most once a minute per key), finds it invalid or out of quota, or a
   second app got the same verdict for the key within 10 minutes. Two share
   apps (a peer's or a person's) never count as two, since one party may hold
   several shares: one of them must be an app of the server's own. Until then
   the request moves on to the next key, the key keeps serving everyone else,
-  and its last error reads `unconfirmed invalid: ...`. A success on the key
+  and its last error reads `unconfirmed invalid: ...` (or `unconfirmed quota
+  exhausted: ...`, with the reading of 0 left not stored). A success on the key
   clears the suspicion. Providers without a health check therefore need two
   apps to agree before a key is marked dead; check such keys from the
   dashboard if a single app reports trouble.

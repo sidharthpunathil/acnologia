@@ -239,6 +239,35 @@
   cannot make it load every event into memory. The totals still count
   every request.
 
+### Invariant fixes
+
+**key-state**
+
+- A health check of a hidden key reads its service again right before
+  sending the key, so a worker pass that started before a spec edit or a
+  base URL change revoked the service's trust no longer sends the key to
+  the new target.
+- One app's proxied answer with a quota header saying 0 left no longer
+  exhausts a shared key for everyone. It needs a second app (not two
+  share apps) or the health check to agree, as invalid and exhausted
+  verdicts already did; until then the key keeps serving and its last
+  error reads `unconfirmed quota exhausted`.
+- A key whose per request count reaches zero turns `exhausted` with a
+  reset 24 hours out, instead of staying `active` and out of rotation for
+  good. The reset brings it back with its quota limit, or with no count
+  when the limit is unknown or 0. An admin enabling a key with a spent
+  count clears the count too.
+- A late short cooldown (a busy answer, an egress proxy failure, a failed
+  token refresh) no longer cuts a longer one that has not ended. Only an
+  admin reset, a good health check or a new secret ends a cooldown early.
+- Rate limits that arrive together on one key all count toward its
+  backoff; they used to count once.
+- Negative or huge quota numbers from a health check or quota headers are
+  stored as counts from 0 to 2^62, the same on every platform.
+- A trashed key keeps the state it was trashed with: answers to requests
+  already running, usage marks and the reactivation sweep skip it, so a
+  restore brings it back as it was.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

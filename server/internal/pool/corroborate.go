@@ -14,8 +14,9 @@ import (
 // app could make a working key look rejected (a 401 from an endpoint it
 // may not call, its own Authorization header, text a rule looks for) and
 // take a key every other app shares out of rotation. A lasting verdict
-// (invalid, banned, exhausted) from a proxied answer therefore only lands
-// when something the caller does not control agrees:
+// (invalid, banned, exhausted, or a quota header reading nothing left)
+// from a proxied answer therefore only lands when something the caller
+// does not control agrees:
 //
 //   - the provider's health check, a request the server shapes itself,
 //     finds the key invalid or out of quota, or
@@ -115,6 +116,26 @@ func lasting(o providers.Outcome) bool {
 // corroborated (see above); otherwise the key keeps its state and the
 // answer is noted on it.
 func (p *Pool) ApplyProxied(ctx context.Context, svc *store.Service, k *store.Key, appID int64, share bool, r providers.Result) error {
+	// A quota header saying nothing is left is a lasting verdict too: it
+	// would park the key for every app until the reset, and an echo
+	// endpoint or a per endpoint limit shapes it as much as a body.
+	spent := !lasting(r.Outcome) && r.Quota.Remaining != nil && *r.Quota.Remaining <= 0
+	if spent {
+		if p.corroborated(ctx, svc, k, appID, share, providers.QuotaExhausted) {
+			return p.Apply(ctx, svc, k, r)
+		}
+		// The rest of the answer lands; the reading waits for a second
+		// app or a health check, and does not count down meanwhile.
+		r.Quota.Remaining = nil
+		e := effect(svc, k, r, time.Now())
+		e.DecrementQuota = false
+		if e.LastError == nil {
+			e.LastError = ptr("unconfirmed quota exhausted: the provider reports 0 left")
+		}
+		err := p.Store.ApplyEffect(ctx, k.ID, e)
+		p.notifyEffect(svc, k, e, r.Message)
+		return err
+	}
 	if r.Outcome == providers.OK {
 		p.suspects.clear(k.ID)
 	}
