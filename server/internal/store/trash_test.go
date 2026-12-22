@@ -225,7 +225,7 @@ func TestTrashedServiceTrust(t *testing.T) {
 	if _, err := s.DB.Exec(`UPDATE services SET target_trusted=1 WHERE id=?`, f.svc.ID); err != nil {
 		t.Fatal(err)
 	}
-	eg, _ := s.ListEgress(ctx)
+	eg, _ := s.ListEgress(ctx, true)
 	item, err := s.TrashServiceByID(ctx, f.svc.ID, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -258,7 +258,7 @@ func TestEgressTrustHoldersCountsTrashedHiddenKeys(t *testing.T) {
 	if _, err := s.DB.Exec(`UPDATE keys SET hidden=1 WHERE id=?`, f.k1.ID); err != nil {
 		t.Fatal(err)
 	}
-	eg, _ := s.ListEgress(ctx)
+	eg, _ := s.ListEgress(ctx, true)
 	if _, err := s.TrashKeyByID(ctx, f.k1.ID, nil); err != nil {
 		t.Fatal(err)
 	}
