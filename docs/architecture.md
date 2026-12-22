@@ -90,7 +90,7 @@ file in the next section.
 | `internal/crypto` | The master key, AES-256-GCM encryption of secrets (`Box`), keyed fingerprints for duplicate detection, token hashing and secret scrubbing (`Scrub`). |
 | `internal/redact` | Keeps secrets out of everything that is not the key store: requests to Claude, agent steps, events, the audit log, webhook payloads and log lines. See [security](security.md#what-the-model-can-and-cannot-see). |
 | `internal/keyparse` | Pulls keys out of pasted or dropped text: JSON arrays, CSV with a header row, `.env` files and free form lists. |
-| `internal/breaker` | The per service circuit breaker that pauses traffic to a provider that keeps failing. Failures less than a second apart count as one strike, so one burst of concurrent failures is one strike. |
+| `internal/breaker` | The per service circuit breaker that pauses traffic to a provider that keeps failing. Failures less than a second apart count as one strike, so one burst of concurrent failures is one strike. Strikes from one app alone hold back only that app. |
 | `internal/respcache` | The in-memory response cache: a byte bounded LRU with per entry expiry, plus the in-process claims that mark an `Idempotency-Key` whose request runs now. |
 | `internal/egress` | Routes upstream traffic through HTTP, HTTPS or SOCKS5 proxies, per key or per service. Upstream transports keep up to 256 idle connections per host and resume TLS sessions, so a burst to one provider reuses connections instead of redialing. |
 | `internal/notify` | Delivers pool and sharing events to webhooks: Slack, Discord, Telegram or signed JSON. |

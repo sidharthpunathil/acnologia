@@ -283,6 +283,11 @@ caller's:
   clears the suspicion. Providers without a health check therefore need two
   apps to agree before a key is marked dead; check such keys from the
   dashboard if a single app reports trouble.
+- **One caller cannot pause a service for everyone.** A request can make a
+  provider answer 5xx, so when every circuit breaker strike in the window
+  came from one app, the breaker holds back that app alone. Other apps keep
+  going; a success from any of them closes the breaker, and an error from a
+  second app opens it for every app.
 
 ### The forward proxy
 

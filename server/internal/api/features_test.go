@@ -158,6 +158,36 @@ func TestBreakerOpensAndFailsFast(t *testing.T) {
 	}
 }
 
+// One app that makes the provider fail (a path it answers 5xx to) opens the
+// breaker for itself only: another app's requests still go through, and a
+// failure from that app too opens it for everyone.
+func TestOneAppCannotOpenTheBreakerForOthers(t *testing.T) {
+	e, s := newFeatureEnv(t)
+	s.Breakers.Spacing = 0
+	up, _ := e.upstream("flaky", nil, "a", "b")
+	up.answer = func(_ string, r *http.Request) (int, map[string]string, string) {
+		if strings.HasSuffix(r.URL.Path, "/boom") {
+			return 500, nil, `{"error":"boom"}`
+		}
+		return 200, nil, `{"ok":true}`
+	}
+	_, atok := e.app(map[string]any{"name": "a"})
+	_, btok := e.app(map[string]any{"name": "b"})
+	_, ctok := e.app(map[string]any{"name": "c"})
+	for i := 0; i < 10; i++ {
+		call(t, e, "GET", "/proxy/flaky/boom", atok)
+	}
+	if resp, body := call(t, e, "GET", "/proxy/flaky/ok", atok); resp.StatusCode != 503 || !strings.Contains(body, "service_unavailable") {
+		t.Fatalf("the failing app should be held back: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, e, "GET", "/proxy/flaky/boom", btok); resp.StatusCode != 500 {
+		t.Fatalf("one app's failures held back another app: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, e, "GET", "/proxy/flaky/ok", ctok); resp.StatusCode != 503 || !strings.Contains(body, "service_unavailable") {
+		t.Fatalf("failures from two apps should hold back every app: %d %s", resp.StatusCode, body)
+	}
+}
+
 func TestCacheServesRepeatsWithoutUpstream(t *testing.T) {
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("search", map[string]any{"cache_ttl_sec": 60, "cost_per_request": 0.01}, "key-a")

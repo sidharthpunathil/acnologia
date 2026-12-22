@@ -455,7 +455,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 	}
 
 	bcfg := breakerSettings(prov)
-	if ok, ra := s.Breakers.Allow(sv.ID, bcfg); !ok {
+	if ok, ra := s.Breakers.Allow(sv.ID, a.ID, bcfg); !ok {
 		return nil, fmt.Errorf("%s keeps failing, retry in %.0f seconds", sv.Name, math.Ceil(ra.Seconds()))
 	}
 
@@ -467,7 +467,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 	verdict := false
 	defer func() {
 		if !verdict {
-			s.Breakers.Abort(sv.ID)
+			s.Breakers.Abort(sv.ID, a.ID)
 		}
 	}()
 
@@ -534,7 +534,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 			s.Store.AddEvent(ctx, store.NewEvent{Kind: "error", ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, LatencyMS: latency, Detail: detail + ": " + msg})
 			blocked := strings.Contains(msg, catalog.ErrMetadataAddr)
 			if ctx.Err() == nil && !blocked {
-				s.Breakers.Failure(sv.ID, bcfg, "could not connect: "+msg)
+				s.Breakers.Failure(sv.ID, a.ID, bcfg, "could not connect: "+msg)
 				verdict = true
 			}
 			if blocked {
@@ -555,7 +555,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 			s.Store.AddEvent(ctx, store.NewEvent{Kind: "proxy", ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, StatusCode: status, LatencyMS: latency, Detail: detail})
 			_ = s.Pool.ApplyProxied(ctx, sv, k, a.ID, a.ShareID != nil, cls)
 			if cls.Outcome.ProviderFault() {
-				s.Breakers.Failure(sv.ID, bcfg, cls.Message)
+				s.Breakers.Failure(sv.ID, a.ID, bcfg, cls.Message)
 				verdict = true
 			} else if cls.Outcome == providers.OK {
 				s.Breakers.Success(sv.ID)
