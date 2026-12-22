@@ -197,8 +197,9 @@ How Acnologia uses offers:
 - **Token cost.** An LLM service's answer reports the tokens it used. Once
   the answer has been sent, the tokens are priced with the offers that apply
   to the request and have a USD price in unit `token`: the one whose `model`
-  is the model the request body names (or, failing that, the answer), else
-  one with no `model`. That cost is added to the request's cost in the app's
+  is the model the request body names in its `model` key (or, failing that,
+  the answer), else one with no `model`. When the answer names another model
+  than the request, both are priced and the higher one counts. That cost is added to the request's cost in the app's
   usage, so USD budgets count what a call really spent. The per request
   price is still what an app reserves before the call (with no price it
   reserves 0), and the request's activity event keeps the per request

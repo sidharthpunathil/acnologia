@@ -9,6 +9,9 @@
 - A read-only token on an app that may lease now gets a key the upstream
   echoes replaced by `[key]`, like any other caller that may not lease it,
   through `/proxy`, the forward proxy and MCP service tools.
+- Token cost reads the request's `model` key exactly, so a `MODEL` the
+  upstream ignores no longer sets the price, and when the answer names a
+  dearer model than the request, the dearer one is charged.
 
 ### Errors and discovery for agents
 

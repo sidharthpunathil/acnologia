@@ -6,10 +6,13 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/sidharthpunathil/acnologia/server/internal/providers"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
+	"github.com/sidharthpunathil/acnologia/server/internal/tokenmeter"
 )
 
 // TestChatCompletionsTokenCost: OpenAI's model offers match the Responses
@@ -41,5 +44,40 @@ func TestChatCompletionsTokenCost(t *testing.T) {
 	}
 	if math.Abs(u.TodayCost-want) > 1e-9 {
 		t.Fatalf("chat completions spend %v, want %v", u.TodayCost, want)
+	}
+}
+
+// TestTokenCostModel: the request's "model" key is read exactly (a "MODEL"
+// the upstream ignores does not set the price), and when the answer names a
+// dearer model than the request, the dearer one is charged.
+func TestTokenCostModel(t *testing.T) {
+	prov := &providers.Spec{Offers: []providers.Offer{
+		{Name: "Big", Match: &providers.OfferMatch{Method: "POST", Path: "/v1/chat"}, Model: "big", Price: &providers.Price{Amount: 1e-5, Unit: "token"}},
+		{Name: "Small", Match: &providers.OfferMatch{Method: "POST", Path: "/v1/chat"}, Model: "small", Price: &providers.Price{Amount: 1e-7, Unit: "token"}},
+		{Name: "Any", Match: &providers.OfferMatch{Method: "POST", Path: "/v1/chat"}, Price: &providers.Price{Amount: 1e-6, Unit: "token"}},
+	}}
+	big, small, anyModel := 2000*1e-5, 2000*1e-7, 2000*1e-6
+	cases := []struct {
+		name, body, answer string
+		want               float64
+	}{
+		{"request model", `{"model":"big"}`, `{}`, big},
+		{"case variant key ignored", `{"model":"big","MODEL":"small"}`, `{}`, big},
+		{"only a case variant key", `{"Model":"small"}`, `{"model":"big"}`, big},
+		{"answer dearer than request", `{"model":"small"}`, `{"model":"big"}`, big},
+		{"answer cheaper than request", `{"model":"big"}`, `{"model":"small"}`, big},
+		{"same model", `{"model":"small"}`, `{"model":"small"}`, small},
+		{"answer only", ``, `{"model":"small"}`, small},
+		{"no model", ``, `{}`, anyModel},
+	}
+	for _, c := range cases {
+		m := tokenmeter.New(io.NopCloser(strings.NewReader(c.answer)))
+		_, _ = io.ReadAll(m)
+		if got := tokenCost(prov, "POST", "/v1/chat", []byte(c.body), m, 1000, 1000); math.Abs(got-c.want) > 1e-12 {
+			t.Errorf("%s: cost %v, want %v", c.name, got, c.want)
+		}
+	}
+	if got := requestModel([]byte(`{"model":"big","MODEL":"small"}`)); got != "big" {
+		t.Fatalf("requestModel read %q", got)
 	}
 }
