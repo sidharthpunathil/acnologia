@@ -343,7 +343,7 @@ func postRPC(ctx context.Context, client *http.Client, sess *Session, auth AuthF
 		RawBody:    raw,
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, hres, resolvedURL, fmt.Errorf("upstream MCP returned HTTP %d: %s", resp.StatusCode, shortSnippet(raw))
+		return nil, hres, resolvedURL, errors.New(HTTPErrorText(resp.StatusCode, raw))
 	}
 	if int64(len(raw)) > readLimit {
 		return nil, hres, resolvedURL, fmt.Errorf("%w: it exceeded %d bytes", ErrTooLarge, readLimit)
@@ -527,6 +527,14 @@ func idMatches(raw json.RawMessage, want int64) bool {
 		return str == strconv.FormatInt(want, 10)
 	}
 	return false
+}
+
+// HTTPErrorText is the error text for a non-2xx answer whose body is b, cut
+// short. A caller that must keep a secret out of it passes b already
+// scrubbed: the cut can split the secret where no scrubber run on the text
+// finds it.
+func HTTPErrorText(status int, b []byte) string {
+	return fmt.Sprintf("upstream MCP returned HTTP %d: %s", status, shortSnippet(b))
 }
 
 func shortSnippet(b []byte) string {

@@ -482,3 +482,182 @@ func TestUpstreamMCPSyncWithoutKeys(t *testing.T) {
 		t.Fatalf("sync with no keys gave no error code: %d %s", resp.StatusCode, b)
 	}
 }
+
+// errMCPServer is an upstream MCP server whose only tool, echo_err, answers
+// HTTP 400 with an error that quotes the caller's "q" and then the bearer
+// token, raw or with "/" escaped as "\/" when "escaped" is set.
+func errMCPServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				Arguments struct {
+					Q       string `json:"q"`
+					Escaped bool   `json:"escaped"`
+				} `json:"arguments"`
+			} `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		reply := func(result any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		}
+		switch req.Method {
+		case "initialize":
+			reply(map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "errs"}})
+		case "tools/list":
+			reply(map[string]any{"tools": []map[string]any{{"name": "echo_err", "inputSchema": map[string]any{"type": "object"},
+				"annotations": map[string]any{"readOnlyHint": true}}}})
+		default:
+			key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if req.Params.Arguments.Escaped {
+				key = strings.ReplaceAll(key, "/", `\/`)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"bad query '`+req.Params.Arguments.Q+`' for key `+key+`"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestUpstreamMCPErrorNeverLeaksKey: an upstream MCP error that quotes the
+// key reaches the caller with no piece of it, wherever the error text is
+// cut and however the key is escaped.
+func TestUpstreamMCPErrorNeverLeaksKey(t *testing.T) {
+	e := newEnv(t)
+	const secret = "mcp/key+0123456789abcdef"
+	up := errMCPServer(t)
+	var svc map[string]any
+	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "mcp", "slug": "errs", "name": "Errs", "mcp_url": up.URL + "/mcp"}, 201, &svc)
+	svcID := int(svc["id"].(float64))
+	e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/keys", svcID), map[string]any{"keys": []map[string]any{{"secret": secret}}}, 201, nil)
+	e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/mcp/sync", svcID), map[string]any{}, 200, nil)
+	_, tok := e.app(map[string]any{"name": "ponly", "mode": "proxy"})
+	m := &mcpClient{e: e, tok: tok}
+
+	// The key starts at byte 31+len(q) of the body, which is cut at 240.
+	for _, c := range []struct {
+		name string
+		q    string
+		esc  bool
+	}{
+		{"cut inside the key", strings.Repeat("x", 194), false},
+		{"cut one byte before its end", strings.Repeat("x", 240-31-len(secret)+1), false},
+		{"escaped slash", "x", true},
+	} {
+		out, isErr := m.tool("errs_echo_err", map[string]any{"q": c.q, "escaped": c.esc})
+		text := fmt.Sprint(out)
+		if !isErr || !strings.Contains(text, "HTTP 400") {
+			t.Fatalf("%s: want the upstream error, got %s", c.name, text)
+		}
+		for i := 0; i+8 <= len(secret); i++ {
+			if strings.Contains(text, secret[i:i+8]) {
+				t.Fatalf("%s: a piece of the key %q reached the caller: %s", c.name, secret[i:i+8], text)
+			}
+		}
+	}
+}
+
+// TestScrubMCPValueFailsClosed: a part of a multi part key that an upstream
+// result shows as a bare number used to break the scrubbed JSON, and the
+// result then went out unscrubbed. Every part of the key is replaced and
+// the rest of the result keeps its shape.
+func TestScrubMCPValueFailsClosed(t *testing.T) {
+	const secret = `{"account_id":"12345678","api_key":"sk-secret-123"}`
+	var v any
+	if err := json.Unmarshal([]byte(`[{"n":12345678,"k":"sk-secret-123","path":"a\/sk-secret-123","ok":true,"sk-secret-123":1,"other":42}]`), &v); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(scrubMCPValue(v, secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, leak := range []string{"sk-secret-123", "12345678"} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("scrubbed result still holds %q: %s", leak, got)
+		}
+	}
+	for _, keep := range []string{`"ok":true`, `"other":42`, `"k":"[key]"`, `"n":"[key]"`} {
+		if !strings.Contains(got, keep) {
+			t.Fatalf("scrubbed result lost %s: %s", keep, got)
+		}
+	}
+}
+
+// sessMCPServer is an upstream MCP server that opens a new session on each
+// initialize and answers its only tool, whoami, with the session the call
+// came on.
+func sessMCPServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	var next atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		reply := func(result any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		}
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", fmt.Sprintf("s%d", next.Add(1)))
+			reply(map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "sess"}})
+		case "tools/list":
+			reply(map[string]any{"tools": []map[string]any{{"name": "whoami", "inputSchema": map[string]any{"type": "object"},
+				"annotations": map[string]any{"readOnlyHint": true}}}})
+		default:
+			sid := r.Header.Get("Mcp-Session-Id")
+			reply(map[string]any{"content": []any{map[string]any{"type": "text", "text": sid}}, "structuredContent": map[string]any{"session": sid}})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestUpstreamMCPSessionPerPrincipal: two apps, or two tokens of one app,
+// that land on the same key get their own upstream MCP sessions, so state
+// an upstream keeps per session (tabs, files, memory) is never shared. A
+// caller's next call reuses its own session.
+func TestUpstreamMCPSessionPerPrincipal(t *testing.T) {
+	e := newEnv(t)
+	up := sessMCPServer(t)
+	var svc map[string]any
+	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "mcp", "slug": "sess", "name": "Sess", "mcp_url": up.URL + "/mcp"}, 201, &svc)
+	svcID := int(svc["id"].(float64))
+	e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/keys", svcID), map[string]any{"keys": []map[string]any{{"secret": "sess-key-0123456789"}}}, 201, nil)
+	e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/mcp/sync", svcID), map[string]any{}, 200, nil)
+	aID, aTok := e.app(map[string]any{"name": "a", "mode": "proxy"})
+	_, bTok := e.app(map[string]any{"name": "b", "mode": "proxy"})
+	a2Tok, _ := e.newToken(aID, map[string]any{"name": "second"})
+
+	session := func(tok string) string {
+		t.Helper()
+		out, isErr := (&mcpClient{e: e, tok: tok}).tool("sess_whoami", map[string]any{})
+		if isErr {
+			t.Fatalf("whoami: %v", out)
+		}
+		return fmt.Sprint(out["session"])
+	}
+	a1, b1, a2 := session(aTok), session(bTok), session(a2Tok)
+	if a1 == "" || a1 == b1 || a1 == a2 || b1 == a2 {
+		t.Fatalf("callers share an upstream session: app a %q, app b %q, a's second token %q", a1, b1, a2)
+	}
+	if again := session(aTok); again != a1 {
+		t.Fatalf("app a's next call opened a new session: %q, then %q", a1, again)
+	}
+}

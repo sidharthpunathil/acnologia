@@ -25,10 +25,17 @@ const (
 	mcpSessionMaxSize = 512
 )
 
+// mcpSessKey names one upstream MCP session. It holds the caller (app,
+// token and OAuth grant) as well as the key: an upstream can keep state per
+// session (browser tabs, files, memory), and two callers on the same key
+// must not see each other's.
 type mcpSessKey struct {
 	serviceID int64
 	keyID     int64
 	endpoint  string
+	appID     int64
+	tokenID   int64
+	grantID   string
 }
 
 type mcpSessEntry struct {
@@ -139,32 +146,64 @@ func upstreamToolName(sv *store.Service, upstreamName string) string {
 	return toolName(sv.Slug, upstreamName)
 }
 
+// scrubMCPText replaces every spelling of the key in s, the JSON escaped
+// ones too: an error can quote the upstream's body as it came.
 func scrubMCPText(s, secret string) string {
 	if secret == "" || s == "" {
 		return s
 	}
-	for _, v := range providers.SecretVariants(secret) {
-		if v != "" {
-			s = keyscrub.Text(s, v)
-		}
-	}
-	return s
+	return string(keyscrub.Bytes([]byte(s), keyscrub.Forms(secret)))
 }
 
+// scrubMCPErr is the caller's copy of an upstream MCP call's error. The text
+// of a non-2xx answer is rebuilt from its whole body, scrubbed, and only
+// then cut short: mcpclient cuts the body first, which can split the key
+// where no scrubber finds it.
+func scrubMCPErr(err error, res *mcpclient.CallResult, secret string) error {
+	if res != nil && res.RawBody != nil && res.HTTPStatus != 0 && (res.HTTPStatus < 200 || res.HTTPStatus >= 300) {
+		return errors.New(mcpclient.HTTPErrorText(res.HTTPStatus, keyscrub.Bytes(res.RawBody, keyscrub.Forms(secret))))
+	}
+	return errors.New(scrubMCPText(err.Error(), secret))
+}
+
+// scrubMCPValue replaces the key in an upstream MCP result. It walks the
+// value and scrubs each string, map key and number on its own, so a
+// replacement can never break the JSON and leave the result unscrubbed: a
+// part of a multi part secret (an account id) can show up as a bare number.
 func scrubMCPValue(v any, secret string) any {
 	if secret == "" || v == nil {
 		return v
 	}
+	return scrubMCPLeaves(v, keyscrub.Forms(secret))
+}
+
+func scrubMCPLeaves(v any, forms [][]byte) any {
+	switch x := v.(type) {
+	case nil, bool:
+		return x
+	case string:
+		return string(keyscrub.Bytes([]byte(x), forms))
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = scrubMCPLeaves(e, forms)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[string(keyscrub.Bytes([]byte(k), forms))] = scrubMCPLeaves(e, forms)
+		}
+		return out
+	}
+	// A number, or a value of another type: judged by its JSON, and turned
+	// into the scrubbed JSON text when it holds the key.
 	b, err := json.Marshal(v)
 	if err != nil {
-		return v
+		return keyscrub.Mark
 	}
-	for _, variant := range providers.SecretVariants(secret) {
-		b = keyscrub.Bytes(b, keyscrub.Forms(variant))
-	}
-	var out any
-	if json.Unmarshal(b, &out) == nil {
-		return out
+	if keyscrub.Contains(b, forms) {
+		return string(keyscrub.Bytes(b, forms))
 	}
 	return v
 }
@@ -506,7 +545,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 
 		apply := mcpAuthFunc(sv, picked.Secret)
 		extraHdrs := mcpExtraHeaders(prov)
-		skey := mcpSessKey{serviceID: sv.ID, keyID: k.ID, endpoint: endpoint}
+		skey := mcpSessKey{serviceID: sv.ID, keyID: k.ID, endpoint: endpoint, appID: a.ID, tokenID: a.TokenID, grantID: a.OAuthGrantID}
 
 		start := time.Now()
 		callRes, callErr := s.execUpstreamCall(ctx, client, skey, endpoint, apply, extraHdrs, t.upstreamTool, args, limit)
@@ -561,7 +600,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 				s.Breakers.Success(sv.ID)
 				verdict = true
 			}
-			lastErr = errors.New(scrubMCPText(callErr.Error(), picked.Secret))
+			lastErr = scrubMCPErr(callErr, callRes, picked.Secret)
 			if cls.Outcome.Rotates() {
 				s.mcpSessions.delete(skey)
 				continue
@@ -586,7 +625,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 		_ = s.Store.RecordAppUsage(ctx, a.ID, cost, false)
 
 		if callErr != nil {
-			return nil, errors.New(scrubMCPText(callErr.Error(), picked.Secret))
+			return nil, scrubMCPErr(callErr, callRes, picked.Secret)
 		}
 
 		out := map[string]any{}

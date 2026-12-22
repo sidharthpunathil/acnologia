@@ -106,29 +106,43 @@ func (ir idleReader) Read(p []byte) (int, error) {
 
 // tokenCost is the USD cost of the tokens a metered answer used, from the
 // provider's token priced offers, for the model the request named (or the
-// answer reported). 0 when no offer prices them.
+// answer reported). 0 when no offer prices them. The request's model is the
+// caller's word, so when the answer names another model both are priced and
+// the higher wins: naming a cheap model the upstream did not run never
+// lowers the charge.
 func tokenCost(prov *providers.Spec, method, path string, body []byte, meter *tokenmeter.Meter, in, out int64) float64 {
 	if (in == 0 && out == 0) || !prov.HasTokenPrices() {
 		return 0
 	}
-	model := requestModel(body)
+	req, ans := requestModel(body), meter.Model()
+	model := req
 	if model == "" {
-		model = meter.Model()
+		model = ans
 	}
 	c, _ := prov.TokenCost(method, path, model, in, out)
+	if req != "" && ans != "" && ans != req {
+		if ca, _ := prov.TokenCost(method, path, ans, in, out); ca > c {
+			c = ca
+		}
+	}
 	return c
 }
 
-// requestModel reads the top level "model" of a JSON request body.
+// requestModel reads the top level "model" of a JSON request body. The key
+// must match exactly: a struct tag would also take "MODEL" or "Model" (the
+// last one wins), which the upstream ignores, so a caller could have the
+// request priced as a model it did not ask for.
 func requestModel(body []byte) string {
 	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 		return ""
 	}
-	var v struct {
-		Model string `json:"model"`
-	}
-	if json.Unmarshal(body, &v) != nil {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(body, &m) != nil {
 		return ""
 	}
-	return v.Model
+	var model string
+	if json.Unmarshal(m["model"], &model) != nil {
+		return ""
+	}
+	return model
 }

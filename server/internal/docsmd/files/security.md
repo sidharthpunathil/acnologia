@@ -241,8 +241,8 @@ what the upstream says back, so the proxy treats both directions as the
 caller's:
 
 - **The key stays out of answers.** A caller that may not lease the key (a
-  share's or a person's token, a proxy only app, any caller of a peer or
-  handover service) gets bodies with every spelling of the injected key
+  share's or a person's token, a read-only token, a proxy only app, any caller
+  of a peer or handover service) gets bodies with every spelling of the injected key
   (raw, query escaped, path escaped) replaced by `[key]`, whether streamed,
   buffered, cached, replayed or relayed as an error. Response headers are
   scrubbed for every caller. An app that may lease the key gets the body as is.

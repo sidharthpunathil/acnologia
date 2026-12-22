@@ -62,6 +62,24 @@
   already holds a local key keeps its base URL and auth when the owner moves
   them, so the owner never collects keys it did not hand over.
 
+**scrub-readonly**
+
+- A read-only token on an app that may lease now gets a key the upstream
+  echoes replaced by `[key]`, like any other caller that may not lease it,
+  through `/proxy`, the forward proxy and MCP service tools.
+- Token cost reads the request's `model` key exactly, so a `MODEL` the
+  upstream ignores no longer sets the price, and when the answer names a
+  dearer model than the request, the dearer one is charged.
+- An upstream MCP server's error is scrubbed of the key before it is cut
+  short, and its JSON escaped spellings are scrubbed too, so no piece of
+  the key reaches the caller.
+- An upstream MCP tool result is scrubbed one value at a time, so a key
+  part shown as a bare number can no longer break the scrub and send the
+  whole result out with the key in it.
+- Each app, app token and OAuth grant gets its own upstream MCP session,
+  so callers on the same key never share the state an upstream keeps per
+  session (browser tabs, files, memory).
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

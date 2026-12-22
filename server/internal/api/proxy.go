@@ -714,12 +714,13 @@ func view(a *store.App, keyID int64, attempts int) relayView {
 // hidesKey reports whether the app backs a share (with a server or a person).
 func hidesKey(a *store.App) bool { return a.ShareID != nil }
 
-// mayReadKey reports whether the app could hold the key anyway by leasing
+// mayReadKey reports whether the caller could hold the key anyway by leasing
 // it, so an echo of the key in a response body tells it nothing new. Share
-// and proxy only apps cannot, and no app may lease another server's token or
+// and proxy only apps cannot, a read-only token is refused every lease even
+// on an app that may lease, and no app may lease another server's token or
 // a handed over key.
 func mayReadKey(a *store.App, sv *store.Service) bool {
-	return a.ShareID == nil && a.AllowsLease() && sv.Provider != providers.PeerSlug && !isHandoverService(sv)
+	return a.ShareID == nil && !a.TokenReadOnly && a.AllowsLease() && sv.Provider != providers.PeerSlug && !isHandoverService(sv)
 }
 
 // keyHeaders name the key that served a request.
