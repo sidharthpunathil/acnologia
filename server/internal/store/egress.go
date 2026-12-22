@@ -121,6 +121,22 @@ func (s *Store) RecordEgressCheck(ctx context.Context, id int64, ip, errMsg stri
 	return err
 }
 
+// EgressTrustHolders returns the slug of a trusted service that uses proxy
+// id, and whether a hidden key uses it. Trashed rows count too: a restore
+// brings them back as they were, so a change made while they sit in the
+// trash would otherwise reach them unguarded.
+func (s *Store) EgressTrustHolders(ctx context.Context, id int64) (service string, hiddenKey bool, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT slug FROM services WHERE egress_id=? AND target_trusted=1 ORDER BY deleted_at IS NOT NULL, id LIMIT 1`, id).Scan(&service)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", false, err
+	}
+	var n int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM keys WHERE egress_id=? AND hidden=1`, id).Scan(&n); err != nil {
+		return "", false, err
+	}
+	return service, n > 0, nil
+}
+
 // SetServiceEgress assigns a proxy to a service; nil connects directly.
 func (s *Store) SetServiceEgress(ctx context.Context, serviceID int64, egressID *int64) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE services SET egress_id=? WHERE id=?`, fromInt(egressID), serviceID)

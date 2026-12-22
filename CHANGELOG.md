@@ -10,6 +10,10 @@
   `mcp.url` or moves `base_url` to another site now clears `target_trusted`
   on the provider's services, like an auth, hosts or health check edit. The
   Assistant asks before a spec patch that touches `mcp`.
+- Services in the trash now lose `target_trusted` like live ones when their
+  provider's key target changes or the provider is deleted, and a trashed
+  trusted service or hidden key still keeps an admin from changing its egress
+  proxy, so a restore can't bring back trust in a target that moved.
 
 ### Errors and discovery for agents
 

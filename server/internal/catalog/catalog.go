@@ -266,6 +266,11 @@ func (c *Catalog) Delete(ctx context.Context, slug string) error {
 	if p.ServicesCount > 0 {
 		return fmt.Errorf("%d service(s) still use this provider", p.ServicesCount)
 	}
+	// Services in the trash may still name it. Whoever adds the slug again
+	// picks a new spec, so they come back untrusted.
+	if _, err := c.Store.UntrustProviderServices(ctx, slug); err != nil {
+		return err
+	}
 	if err := c.Store.DeleteProvider(ctx, slug); err != nil {
 		return err
 	}

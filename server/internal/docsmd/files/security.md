@@ -157,7 +157,9 @@ must never see. Two flags enforce this:
   that provider loses `target_trusted`, before the new spec goes live, and
   each one gets a `service.untrust` audit entry naming what changed. A
   superadmin's own edit, and a peer owner's spec pulled by a superadmin, keep
-  it.
+  it. Services in the trash lose it the same way, and so do all of a
+  provider's trashed services when the provider is deleted, so a restore never
+  brings back trust in a target that changed meanwhile.
 
 ```mermaid
 flowchart TD

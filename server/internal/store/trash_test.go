@@ -215,3 +215,54 @@ func TestTrashKeyConflictsAndOrder(t *testing.T) {
 		t.Fatalf("%d trash rows left", n)
 	}
 }
+
+// A trashed service keeps its trust, so trust revocation and the egress
+// guard must see it: otherwise a restore brings it back trusted after its
+// target changed while it sat in the trash.
+func TestTrashedServiceTrust(t *testing.T) {
+	f := newTrashFixture(t)
+	s, ctx := f.s, context.Background()
+	if _, err := s.DB.Exec(`UPDATE services SET target_trusted=1 WHERE id=?`, f.svc.ID); err != nil {
+		t.Fatal(err)
+	}
+	eg, _ := s.ListEgress(ctx)
+	item, err := s.TrashServiceByID(ctx, f.svc.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc, _, err := s.EgressTrustHolders(ctx, eg[0].ID); err != nil || svc == "" {
+		t.Fatalf("the egress guard misses a trashed trusted service: %q %v", svc, err)
+	}
+	if _, err := s.UntrustProviderServices(ctx, "custom"); err != nil {
+		t.Fatal(err)
+	}
+	if svc, _, _ := s.EgressTrustHolders(ctx, eg[0].ID); svc != "" {
+		t.Fatalf("an untrusted service still guards the proxy: %q", svc)
+	}
+	if _, err := s.RestoreTrash(ctx, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	sv, err := s.GetService(ctx, f.svc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sv.TargetTrusted {
+		t.Fatal("a service untrusted while in the trash came back trusted")
+	}
+}
+
+// A hidden key in the trash still guards its proxy.
+func TestEgressTrustHoldersCountsTrashedHiddenKeys(t *testing.T) {
+	f := newTrashFixture(t)
+	s, ctx := f.s, context.Background()
+	if _, err := s.DB.Exec(`UPDATE keys SET hidden=1 WHERE id=?`, f.k1.ID); err != nil {
+		t.Fatal(err)
+	}
+	eg, _ := s.ListEgress(ctx)
+	if _, err := s.TrashKeyByID(ctx, f.k1.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, hidden, err := s.EgressTrustHolders(ctx, eg[0].ID); err != nil || !hidden {
+		t.Fatalf("the egress guard misses a trashed hidden key: %v %v", hidden, err)
+	}
+}

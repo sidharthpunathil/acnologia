@@ -245,9 +245,10 @@ func (s *Store) ServiceLogo(ctx context.Context, id int64) ([]byte, string, erro
 // UntrustProviderServices clears target_trusted on every service of a
 // provider and returns the slugs of those that were trusted. A provider spec
 // edit can move where health checks send keys, so hidden keys pause until a
-// superadmin confirms each service again.
+// superadmin confirms each service again. Trashed services are included: a
+// restore brings them back as they were, trust and all.
 func (s *Store) UntrustProviderServices(ctx context.Context, provider string) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, `UPDATE services SET target_trusted=0 WHERE provider=? AND target_trusted=1 AND deleted_at IS NULL RETURNING slug`, provider)
+	rows, err := s.DB.QueryContext(ctx, `UPDATE services SET target_trusted=0 WHERE provider=? AND target_trusted=1 RETURNING slug`, provider)
 	if err != nil {
 		return nil, err
 	}

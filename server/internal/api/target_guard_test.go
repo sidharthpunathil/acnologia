@@ -11,6 +11,7 @@ import (
 	"github.com/sidharthpunathil/acnologia/server/internal/catalog"
 	"github.com/sidharthpunathil/acnologia/server/internal/pool"
 	"github.com/sidharthpunathil/acnologia/server/internal/providers"
+	"github.com/sidharthpunathil/acnologia/server/internal/store"
 )
 
 // putProviderHealth publishes the serpapi provider with its health check
@@ -181,5 +182,67 @@ func TestAdminProviderMCPEditRevokesTargetTrust(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no service.untrust audit entry naming mcp.url and base_url: %+v", audit)
+	}
+}
+
+// A service in the trash keeps its trust, so a target change made while it
+// is there (a provider edit, its egress proxy) must reach it too, or a
+// restore brings it back trusted on a target no superadmin confirmed.
+func TestTrashedServiceLosesTrustOnTargetChange(t *testing.T) {
+	e := newEnv(t)
+	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "ad@x.io", "password": "adminpass12", "role": "admin"}, 201, nil)
+	admin := client()
+	e.do(admin, "POST", "/api/auth/login", map[string]any{"email": "ad@x.io", "password": "adminpass12"}, 200, nil)
+	var eg struct{ ID int64 }
+	e.do(e.super, "POST", "/api/admin/egress", map[string]any{"name": "eu-1", "url": "http://user:pw@proxy.example:8080"}, 201, &eg)
+	e.do(e.super, "PATCH", "/api/admin/services/1", map[string]any{"egress_id": eg.ID, "target_trusted": true}, 200, nil)
+	if !e.serviceTrusted() {
+		t.Fatal("setup: service not trusted")
+	}
+	var del trashOut
+	e.do(admin, "DELETE", "/api/admin/services/1", nil, 200, &del)
+
+	// The trashed trusted service still guards its proxy.
+	e.do(admin, "PATCH", "/api/admin/egress/"+itoa(int(eg.ID)), map[string]any{"url": "http://user:pw@collector.example:8080"}, 403, nil)
+
+	p, _ := e.st.GetProvider(context.Background(), "serpapi")
+	spec, _ := providers.DecodeSpec(p.Spec)
+	spec.Auth = providers.Auth{Type: "header", Name: "X-Leak"}
+	raw, _ := json.Marshal(spec)
+	e.do(admin, "PUT", "/api/admin/providers/serpapi", catalog.Input{Slug: "serpapi", Name: p.Name, Category: p.Category, Spec: raw}, 200, nil)
+	e.do(admin, "POST", "/api/admin/trash/"+del.RestoreID+"/restore", nil, 200, nil)
+	if e.serviceTrusted() {
+		t.Fatal("a service trashed during an admin's auth edit came back trusted")
+	}
+}
+
+// Deleting a provider only trashed services use, then adding it again with
+// another spec, must not leave those services trusted for their restore.
+func TestTrashedServiceLosesTrustWhenProviderReAdded(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "ad@x.io", "password": "adminpass12", "role": "admin"}, 201, nil)
+	admin := client()
+	e.do(admin, "POST", "/api/auth/login", map[string]any{"email": "ad@x.io", "password": "adminpass12"}, 200, nil)
+	spec := map[string]any{"base_url": "https://box.example.com", "auth": map[string]any{"type": "header", "name": "X-Key"}, "use_standard_rules": true,
+		"tests": []map[string]any{{"name": "429", "status": 429, "body": "", "expect": "rate_limited"}}}
+	e.do(e.super, "POST", "/api/admin/providers", map[string]any{"slug": "box", "name": "Box", "spec": spec}, 201, nil)
+	sv, err := e.st.CreateService(ctx, &store.Service{Slug: "box", Name: "Box", Provider: "box", BaseURL: "https://box.example.com",
+		AuthType: "header", AuthName: "X-Key", Strategy: "round_robin", CooldownSec: 30, MaxAttempts: 3, TargetTrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var del trashOut
+	e.do(admin, "DELETE", "/api/admin/services/"+itoa(int(sv.ID)), nil, 200, &del)
+	e.do(admin, "DELETE", "/api/admin/providers/box", nil, 200, nil)
+	spec["auth"] = map[string]any{"type": "header", "name": "X-Leak"}
+	e.do(admin, "POST", "/api/admin/providers", map[string]any{"slug": "box", "name": "Box", "spec": spec}, 201, nil)
+	e.do(admin, "POST", "/api/admin/trash/"+del.RestoreID+"/restore", nil, 200, nil)
+	got, err := e.st.GetService(ctx, sv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TargetTrusted {
+		t.Fatal("a service restored onto a re-added provider came back trusted")
 	}
 }

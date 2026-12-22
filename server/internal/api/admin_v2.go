@@ -302,15 +302,15 @@ func (s *Server) egressGuard(w http.ResponseWriter, r *http.Request, p *store.Eg
 	if isSuper(r) {
 		return true
 	}
-	svcs, _ := s.Store.ListServices(r.Context())
-	for _, sv := range svcs {
-		if sv.EgressID != nil && *sv.EgressID == p.ID && sv.TargetTrusted {
-			writeErr(w, 403, "forbidden", "service "+sv.Slug+" uses this proxy; only a superadmin can change it")
-			return false
-		}
-	}
-	keys, _ := s.Store.ListAllKeys(r.Context(), `WHERE egress_id=? AND hidden=1`, p.ID)
-	if len(keys) > 0 {
+	svc, hidden, err := s.Store.EgressTrustHolders(r.Context(), p.ID)
+	switch {
+	case err != nil:
+		writeStoreErr(w, err)
+		return false
+	case svc != "":
+		writeErr(w, 403, "forbidden", "service "+svc+" uses this proxy; only a superadmin can change it")
+		return false
+	case hidden:
 		writeErr(w, 403, "forbidden", "only a superadmin can change this proxy")
 		return false
 	}
