@@ -139,8 +139,7 @@ func (a *Agent) savePrices(ctx context.Context, p PriceSettings) error {
 }
 
 // override finds a model's override, matching a dated id to its base.
-func (a *Agent) override(model string) (PriceOverride, bool) {
-	ps := a.Prices(context.Background())
+func override(ps PriceSettings, model string) (PriceOverride, bool) {
 	if o, ok := ps.Models[model]; ok {
 		return o, true
 	}
@@ -154,8 +153,13 @@ func (a *Agent) override(model string) (PriceOverride, bool) {
 // PriceOf is the price a model is charged at now: its override, else the
 // built in table. ok is false for a model neither knows.
 func (a *Agent) PriceOf(model string) (Price, bool) {
+	return priceIn(a.Prices(context.Background()), model)
+}
+
+// priceIn is PriceOf over the overrides in ps.
+func priceIn(ps PriceSettings, model string) (Price, bool) {
 	base, known := KnownPrice(model)
-	o, ok := a.override(model)
+	o, ok := override(ps, model)
 	if !ok {
 		return base, known
 	}
@@ -317,12 +321,35 @@ func (a *Agent) CurrentPrices(ctx context.Context) []ModelPrice {
 	return out
 }
 
+// ErrPricesChanged means a model's price changed after a price change was
+// proposed against it.
+var ErrPricesChanged = errors.New("the model prices changed since this proposal was made")
+
 // ApplyPrices saves refreshed prices as overrides, keeping any context
-// window override, and marks the pricing page as read today.
-func (a *Agent) ApplyPrices(ctx context.Context, prices []ModelPrice, by string) error {
+// window override, and marks the pricing page as read today. Each model in
+// prices that base lists must still cost what base says, checked under the
+// same lock as the save, or nothing is saved and it is ErrPricesChanged, so a
+// price edited after the proposal is never overwritten. A nil base skips it.
+func (a *Agent) ApplyPrices(ctx context.Context, base, prices []ModelPrice, by string) error {
 	t := time.Now().UTC()
 	today := t.Format("2006-01-02")
 	return a.updatePrices(ctx, func(ps *PriceSettings) error {
+		was := map[string]ModelPrice{}
+		for _, b := range base {
+			was[b.Model] = b
+		}
+		for _, p := range prices {
+			b, ok := was[p.Model]
+			if !ok {
+				continue
+			}
+			cur, _ := priceIn(*ps, p.Model)
+			for _, x := range [][2]float64{{cur.Input, b.Input}, {cur.Output, b.Output}, {cur.CacheWrite, b.CacheWrite}, {cur.CacheRead, b.CacheRead}} {
+				if math.Abs(x[0]-x[1]) > 1e-9 {
+					return fmt.Errorf("%s: %w", p.Model, ErrPricesChanged)
+				}
+			}
+		}
 		for _, p := range prices {
 			o := ps.Models[p.Model]
 			o.Input, o.Output, o.CacheWrite, o.CacheRead = p.Input, p.Output, p.CacheWrite, p.CacheRead

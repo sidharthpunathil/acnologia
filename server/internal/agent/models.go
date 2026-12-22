@@ -251,7 +251,7 @@ func (a *Agent) withPrices(ctx context.Context, m ModelInfo) ModelInfo {
 	if m.PricingKnown && m.PriceSource == "builtin" && ps.CheckedAt > m.PriceChecked {
 		m.PriceChecked, m.PriceURL = ps.CheckedAt, ps.CheckedURL
 	}
-	o, ok := a.override(m.ID)
+	o, ok := override(a.Prices(context.Background()), m.ID)
 	if !ok {
 		return m
 	}
@@ -350,7 +350,7 @@ func (a *Agent) ListModels(ctx context.Context) ModelCatalog {
 // ContextWindowOf is a model's context window in tokens: the built in
 // table, then what the Models API reported, then the ContextWindow guess.
 func (a *Agent) ContextWindowOf(model string) int {
-	if o, ok := a.override(model); ok && o.ContextWindow > 0 {
+	if o, ok := override(a.Prices(context.Background()), model); ok && o.ContextWindow > 0 {
 		return o.ContextWindow
 	}
 	if m, ok := builtinInfo(model); ok {

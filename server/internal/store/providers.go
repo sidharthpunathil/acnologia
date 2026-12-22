@@ -35,7 +35,19 @@ type Provider struct {
 	// instead of Source, so a change can be labelled (refresh) without
 	// changing where the provider came from.
 	VersionSource string `json:"-"`
+	// ExpectVersion, when set, makes SaveProvider write only over that
+	// version, so a change made from an older read never reverts a newer one.
+	ExpectVersion int `json:"-"`
+	// CreateOnly makes SaveProvider insert only, never overwrite.
+	CreateOnly bool `json:"-"`
 }
+
+var (
+	// ErrVersionConflict means the provider is no longer at ExpectVersion.
+	ErrVersionConflict = errors.New("the provider changed since it was read")
+	// ErrProviderExists means a CreateOnly save found the slug taken.
+	ErrProviderExists = errors.New("a provider with this slug already exists")
+)
 
 type ProviderVersion struct {
 	Version   int       `json:"version"`
@@ -99,7 +111,9 @@ func snapshot(p *Provider) string {
 	return string(b)
 }
 
-// SaveProvider inserts a new provider or writes a new version of an existing one.
+// SaveProvider inserts a new provider or writes a new version of an existing
+// one. ExpectVersion and CreateOnly are checked in the same transaction as
+// the write.
 func (s *Store) SaveProvider(ctx context.Context, p *Provider, by, note string) (*Provider, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -109,6 +123,12 @@ func (s *Store) SaveProvider(ctx context.Context, p *Provider, by, note string) 
 	var cur int
 	err = tx.QueryRowContext(ctx, `SELECT version FROM providers WHERE slug=?`, p.Slug).Scan(&cur)
 	t := now()
+	switch {
+	case err == nil && p.CreateOnly:
+		return nil, ErrProviderExists
+	case p.ExpectVersion > 0 && (errors.Is(err, sql.ErrNoRows) || err == nil && cur != p.ExpectVersion):
+		return nil, ErrVersionConflict
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		p.Version = 1

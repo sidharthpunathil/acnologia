@@ -28,8 +28,8 @@ func (a serverAI) ResearchPrices(ctx context.Context, req agent.PricesRequest) (
 func (a serverAI) CurrentPrices(ctx context.Context) []agent.ModelPrice {
 	return a.s.Agent.CurrentPrices(ctx)
 }
-func (a serverAI) ApplyPrices(ctx context.Context, p []agent.ModelPrice, by string) error {
-	return a.s.Agent.ApplyPrices(ctx, p, by)
+func (a serverAI) ApplyPrices(ctx context.Context, base, p []agent.ModelPrice, by string) error {
+	return a.s.Agent.ApplyPrices(ctx, base, p, by)
 }
 func (a serverAI) MarkPricesChecked(ctx context.Context, source string) error {
 	return a.s.Agent.MarkPricesChecked(ctx, source)

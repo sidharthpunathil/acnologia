@@ -47,7 +47,7 @@ func TestPropPriceOverridesSurvive(t *testing.T) {
 				delete(want, m)
 			case 2:
 				m, p := model.Draw(t, "model"), price.Draw(t, "price")
-				if err := a.ApplyPrices(ctx, []ModelPrice{{Model: m, Input: p, Output: p * 5}}, "refresh"); err != nil {
+				if err := a.ApplyPrices(ctx, nil, []ModelPrice{{Model: m, Input: p, Output: p * 5}}, "refresh"); err != nil {
 					t.Fatal(err)
 				}
 				want[m] = p
@@ -99,7 +99,7 @@ func TestPropPriceWritersSerialize(t *testing.T) {
 				case 0:
 					_, err = a.SetPrice(ctx, m, PriceOverride{Input: p, Output: p}, "t")
 				case 1:
-					err = a.ApplyPrices(ctx, []ModelPrice{{Model: m, Input: p, Output: p}}, "r")
+					err = a.ApplyPrices(ctx, nil, []ModelPrice{{Model: m, Input: p, Output: p}}, "r")
 				case 2:
 					if _, err = a.SetPrice(ctx, m, PriceOverride{Input: p + 50, Output: p}, "t"); err == nil {
 						_, err = a.SetPrice(ctx, m, PriceOverride{Input: p, Output: p}, "t")

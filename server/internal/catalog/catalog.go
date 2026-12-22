@@ -121,7 +121,24 @@ type Publisher struct {
 // Publish validates, tests, saves a new version and swaps the live spec.
 // Requests already in flight keep the spec they started with.
 func (c *Catalog) Publish(ctx context.Context, in Input, source string, by Publisher, note string) (*store.Provider, providers.TestReport, error) {
-	return c.publish(ctx, in, source, "", by, note)
+	return c.publish(ctx, in, source, "", by, note, publishOpts{})
+}
+
+// PublishNew publishes like Publish but only creates: a slug that exists,
+// even one added a moment ago, is store.ErrProviderExists.
+func (c *Catalog) PublishNew(ctx context.Context, in Input, source string, by Publisher, note string) (*store.Provider, providers.TestReport, error) {
+	return c.publish(ctx, in, source, "", by, note, publishOpts{createOnly: true})
+}
+
+// publishOpts are the guards a publish adds to the save.
+type publishOpts struct {
+	// expect is the version the change was made from; another current
+	// version is store.ErrVersionConflict.
+	expect int
+	// keepRaw stores in.Spec as given once it validates, so top level
+	// fields the Spec type does not know survive.
+	keepRaw    bool
+	createOnly bool
 }
 
 // PublishVersion publishes like Publish but keeps the provider's source
@@ -132,13 +149,37 @@ func (c *Catalog) PublishVersion(ctx context.Context, in Input, versionSource st
 	if err != nil {
 		return nil, providers.TestReport{}, err
 	}
-	return c.publish(ctx, in, cur.Source, versionSource, by, note)
+	return c.publish(ctx, in, cur.Source, versionSource, by, note, publishOpts{})
 }
 
-func (c *Catalog) publish(ctx context.Context, in Input, source, versionSource string, by Publisher, note string) (*store.Provider, providers.TestReport, error) {
+// PublishVersionFrom is PublishVersion for a change made from version
+// expect: it is store.ErrVersionConflict when the provider has moved on, so
+// it never reverts an edit made meanwhile. The spec is stored as given once
+// it validates. The offers refresh publishes this way.
+func (c *Catalog) PublishVersionFrom(ctx context.Context, in Input, expect int, versionSource string, by Publisher, note string) (*store.Provider, providers.TestReport, error) {
+	cur, err := c.Store.GetProvider(ctx, strings.TrimSpace(strings.ToLower(in.Slug)))
+	if err != nil {
+		return nil, providers.TestReport{}, err
+	}
+	if cur.Version != expect {
+		return nil, providers.TestReport{}, store.ErrVersionConflict
+	}
+	return c.publish(ctx, in, cur.Source, versionSource, by, note, publishOpts{expect: expect, keepRaw: true})
+}
+
+func (c *Catalog) publish(ctx context.Context, in Input, source, versionSource string, by Publisher, note string, opt publishOpts) (*store.Provider, providers.TestReport, error) {
+	raw := in.Spec
 	spec, errs, rep := Check(&in)
 	if len(errs) > 0 || rep.Failed > 0 {
 		return nil, rep, &ValidationError{Errors: errs, Report: rep}
+	}
+	if opt.keepRaw {
+		in.Spec = raw
+	}
+	if opt.createOnly {
+		if _, err := c.Store.GetProvider(ctx, in.Slug); err == nil {
+			return nil, rep, store.ErrProviderExists
+		}
 	}
 	existing, err := c.Store.GetProvider(ctx, in.Slug)
 	builtin, found := false, err == nil
@@ -167,7 +208,7 @@ func (c *Catalog) publish(ctx context.Context, in Input, source, versionSource s
 	p := &store.Provider{
 		Slug: in.Slug, Name: in.Name, Category: in.Category, Description: in.Description, Website: in.Website,
 		DocsURL: in.DocsURL, Color: in.Color, Status: in.Status, Builtin: builtin, Source: source, Spec: in.Spec,
-		VersionSource: versionSource,
+		VersionSource: versionSource, ExpectVersion: opt.expect, CreateOnly: opt.createOnly,
 	}
 	saved, err := c.Store.SaveProvider(ctx, p, by.Name, note)
 	if err != nil {

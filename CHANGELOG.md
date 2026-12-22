@@ -257,6 +257,21 @@
   table, so the next price check or edit cannot save it over the
   overrides. Price edits, resets, applied price reviews and price checks
   are serialized, so two at once both keep their change.
+- The offers refresh publishes only over the provider version it read. An
+  edit saved during a check (a new description, the provider disabled) is
+  no longer reverted: the change is published over it when the offers are
+  unchanged, and waits for review when they changed. Applying a review
+  checks the version in the same transaction as the save.
+- Refresh publishes keep top level spec fields the server does not know,
+  byte for byte, instead of dropping them.
+- Applying a refresh review claims it first, so a review superseded or
+  dismissed meanwhile never applies, and none applies twice. A Claude price
+  review whose model's price changed since it was filed answers 409
+  `stale`, and a price check never overwrites a price edited during it.
+- A run resumed after a restart counts what the interrupted provider check
+  already spent (from the AI usage ledger) toward the run's cap.
+- Pruning the refresh history keeps the newest run of each trigger, so
+  100 runs by hand no longer make the weekly schedule fire again at once.
 
 ### Errors and discovery for agents
 
