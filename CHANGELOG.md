@@ -42,6 +42,38 @@
 - The MCP bridge drops its extra headers, the site password among them, from
   a redirect to another origin, on the notification stream as well.
 
+**pool-consumer**
+
+- A service on the `sequential` strategy refuses exclusive leases (409
+  `exclusive_not_allowed`) and caps each lease, new or renewed, at 5
+  minutes. Every caller waits on its one key, so one app's lease could
+  otherwise hold the whole service for a day. An app's MCP
+  `exclusive_default` does not apply there.
+- An admin who takes lease mode or a service from an app, turns it off,
+  rotates its token away from a hidden key grant or deletes it ends the
+  app's open leases right then, exclusive holds included, instead of
+  waiting up to 24 hours for them to expire.
+- An exclusive lease reserves its key inside the pick, so another app can
+  no longer be handed the key before the lease is written. A lease whose
+  exclusive mark cannot be stored is not handed out.
+- A lease report of `invalid`, `banned` or `quota_exhausted` (through the
+  API or MCP `report_key`) lands only once the health check or a second app
+  agrees, as a proxied answer does. One app can no longer retire every key
+  it may lease.
+- Two share apps (peer or person shares) no longer confirm each other's
+  verdict on a key. One of the two must be an app of the server's own, so a
+  party holding several shares cannot retire keys or push a count key scope
+  onto other keys.
+- When every circuit breaker strike came from one app, the breaker holds
+  back that app alone. Other apps keep going, and a failure from a second
+  app still opens it for everyone.
+- `available` on `/api/v1/services`, `/api/v1/me` and the MCP
+  `list_services`, `pool_status` and `service_stats` tools counts a hidden
+  key only for an app cleared for hidden keys on a confirmed target.
+- The MCP insight and manage tools (`list_keys`, `key_details`,
+  `check_keys`, `set_key_status`) reach only the keys the pool could hand
+  the app, so one app cannot read or disable a key restricted to another.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`
