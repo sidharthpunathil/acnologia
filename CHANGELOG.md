@@ -239,6 +239,16 @@
   cannot make it load every event into memory. The totals still count
   every request.
 
+### Invariant fixes
+
+**agent-refresh-netguard**
+
+- The address guards drop an IPv6 zone before checking, so
+  `http://[::1%25lo0]/` and other zoned private, loopback or metadata
+  addresses are refused like the plain ones. IPv4-compatible (`::/96`),
+  local use NAT64 (`64:ff9b:1::/48`) and Teredo addresses are checked as
+  the IPv4 they carry.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

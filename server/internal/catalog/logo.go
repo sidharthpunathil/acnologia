@@ -49,24 +49,39 @@ var blockedPrefixes = func() []netip.Prefix {
 }()
 
 var (
-	nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
-	sixToFour   = netip.MustParsePrefix("2002::/16")
+	nat64Prefix  = netip.MustParsePrefix("64:ff9b::/96")
+	nat64Local   = netip.MustParsePrefix("64:ff9b:1::/48")
+	sixToFour    = netip.MustParsePrefix("2002::/16")
+	teredoPrefix = netip.MustParsePrefix("2001::/32")
+	v4Compatible = netip.MustParsePrefix("::/96")
 )
 
 // BlockedIP reports whether ip is not a public internet address. IPv4 that is
-// embedded in IPv6 (mapped, NAT64 or 6to4) is checked as the IPv4 address.
+// embedded in IPv6 (mapped, compatible, NAT64, 6to4 or Teredo) is checked as
+// the IPv4 address. The zone is dropped first: a prefix never contains a
+// zoned address, so [::1%lo0] would otherwise pass as public.
 func BlockedIP(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return true
 	}
-	ip = ip.Unmap()
+	ip = ip.WithZone("").Unmap()
 	if ip.Is6() {
 		b := ip.As16()
+		low := netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 		switch {
+		case nat64Local.Contains(ip):
+			// Local use NAT64 translates into the operator's own network.
+			return true
 		case nat64Prefix.Contains(ip):
-			return BlockedIP(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
+			return BlockedIP(low)
 		case sixToFour.Contains(ip):
 			return BlockedIP(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
+		case teredoPrefix.Contains(ip):
+			// The client's IPv4 is stored inverted in the low 32 bits.
+			return BlockedIP(netip.AddrFrom4([4]byte{^b[12], ^b[13], ^b[14], ^b[15]})) ||
+				BlockedIP(netip.AddrFrom4([4]byte{b[4], b[5], b[6], b[7]}))
+		case v4Compatible.Contains(ip) && ip != netip.IPv6Unspecified() && ip != netip.IPv6Loopback():
+			return BlockedIP(low)
 		}
 	}
 	for _, p := range blockedPrefixes {
