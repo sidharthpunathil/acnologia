@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -53,7 +55,9 @@ func (r *Redactor) MessagesRequest(ctx context.Context, body []byte) []byte {
 }
 
 // JSON redacts every string in a JSON document (known secrets and
-// patterns). Object keys are kept. Invalid JSON is redacted as text.
+// patterns), object keys included, so a secret is caught in its decoded
+// form whatever escapes the text used, and the result is still valid JSON.
+// Invalid JSON is redacted as text.
 func (r *Redactor) JSON(ctx context.Context, body []byte) []byte {
 	var doc any
 	d := json.NewDecoder(bytes.NewReader(body))
@@ -117,7 +121,50 @@ func (w *walker) walk(v any, key string, full bool) any {
 		for k, c := range x {
 			x[k] = w.walk(c, k, full)
 		}
+		if w.all {
+			return w.keys(x)
+		}
 		return x
 	}
 	return v
+}
+
+// keys redacts the object keys of x. Two keys that redact the same keep
+// both values, the second under a numbered key.
+func (w *walker) keys(x map[string]any) map[string]any {
+	var renamed map[string]string
+	for k := range x {
+		if y := w.r.String(w.ctx, k); y != k {
+			if renamed == nil {
+				renamed = map[string]string{}
+			}
+			renamed[k] = y
+		}
+	}
+	if renamed == nil {
+		return x
+	}
+	w.changed = true
+	out := make(map[string]any, len(x))
+	for k, c := range x {
+		if _, ok := renamed[k]; !ok {
+			out[k] = c
+		}
+	}
+	olds := make([]string, 0, len(renamed))
+	for k := range renamed {
+		olds = append(olds, k)
+	}
+	sort.Strings(olds)
+	for _, k := range olds {
+		y := renamed[k]
+		for i := 2; ; i++ {
+			if _, taken := out[y]; !taken {
+				break
+			}
+			y = fmt.Sprintf("%s#%d", renamed[k], i)
+		}
+		out[y] = x[k]
+	}
+	return out
 }

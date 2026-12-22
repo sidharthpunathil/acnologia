@@ -134,8 +134,14 @@ func (s *Store) FinishJob(ctx context.Context, id int64, result []byte, errMsg s
 	if errMsg != "" {
 		st = JobFailed
 	}
+	// The result is JSON: scrubbed by value, so an escaped secret is caught
+	// and the stored result stays valid JSON.
+	res := ""
+	if len(result) > 0 {
+		res = string(s.Redactor().JSON(ctx, result))
+	}
 	if _, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status=?, result=?, error=?, finished_at=? WHERE id=?`,
-		st, s.Scrub(ctx, string(result)), s.Scrub(ctx, errMsg), now(), id); err != nil {
+		st, res, s.Scrub(ctx, errMsg), now(), id); err != nil {
 		return nil, err
 	}
 	return s.GetJob(ctx, id)

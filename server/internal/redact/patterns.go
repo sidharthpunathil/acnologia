@@ -61,6 +61,9 @@ func Find(s string) []Match {
 				continue
 			}
 			start, end := m[gi], m[gi+1]
+			if start = afterEscape(s, start); start >= end {
+				continue
+			}
 			v := s[start:end]
 			if r.name == "assign" && !assignOK(strings.ToLower(s[m[2]:m[3]]), v) {
 				continue
@@ -90,6 +93,23 @@ func Find(s string) []Match {
 		end = m.End
 	}
 	return out
+}
+
+// afterEscape moves a match that starts on the character after a backslash
+// (an escape in JSON text, such as \/ or \n or \u003c) past that escape, so
+// the replacement never leaves a backslash escaping the "[" of the mark.
+func afterEscape(s string, start int) int {
+	n := 0
+	for i := start - 1; i >= 0 && s[i] == '\\'; i-- {
+		n++
+	}
+	if n%2 == 0 {
+		return start
+	}
+	if start < len(s) && s[start] == 'u' {
+		return min(start+5, len(s))
+	}
+	return start + 1
 }
 
 // Patterns replaces every pattern match in s with "[secret ...abcd]".
