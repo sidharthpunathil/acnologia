@@ -184,7 +184,7 @@ var registry = map[string]Help{
 		"Ask an admin to fix the service's base URL or MCP URL."),
 	"loop_detected": eh(508, false, areaConsumer, "The request already passed through more than 3 Acnologia servers.",
 		"Call the provider from a server that holds the keys, or break the sharing loop."),
-	"idempotency_unreplayable": eh(422, false, areaConsumer, "The first answer for this Idempotency-Key was over 4 MB or a stream, so it was delivered once and cannot be replayed.",
+	"idempotency_unreplayable": eh(422, false, areaConsumer, "The first answer for this Idempotency-Key was over 4 MB, a stream, or past the app's 256 MB of kept answers, so it was delivered once and cannot be replayed.",
 		"Treat the first call as done. Use a new Idempotency-Key only for a new logical request."),
 	"key_unavailable_for_resource": eh(503, true, areaConsumer, "The job or file was created on one key, and that key cannot serve right now. Other keys would answer 404 for it.",
 		"Retry after retry_after_sec. If the key was removed, the resource has to be created again."),

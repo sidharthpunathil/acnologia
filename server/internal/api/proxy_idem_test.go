@@ -171,6 +171,56 @@ func TestIdempotencyLargeAnswerIsUnreplayable(t *testing.T) {
 	}
 }
 
+// Stored answers cannot fill the disk: a GET, HEAD or OPTIONS is never
+// stored, and an app's answers stop being kept past idemAppMaxBytes. Past
+// the cap a request runs once and a retry is refused, not run again.
+func TestIdempotencyStoreBoundedPerApp(t *testing.T) {
+	e, _ := newIdemEnv(t, 0)
+	up, _ := e.upstream("svc", nil, "k1")
+	answer := strings.Repeat("a", 64<<10)
+	up.answer = func(string, *http.Request) (int, map[string]string, string) { return 200, nil, answer }
+	_, tok := e.app(map[string]any{"name": "x"})
+	a := mustApp(t, e, tok)
+	held := func() int64 {
+		n, err := e.st.IdempotencyBytes(context.Background(), a.ID, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	for i := 0; i < 2; i++ {
+		if r, _ := call(t, e, "GET", "/proxy/svc/page", tok, "Idempotency-Key", "g1"); r.StatusCode != 200 || r.Header.Get("Idempotent-Replayed") != "" {
+			t.Fatalf("GET %d: %d %v", i, r.StatusCode, r.Header)
+		}
+	}
+	if up.total.Load() != 2 || held() != 0 {
+		t.Fatalf("a GET was kept: upstream %d, %d bytes", up.total.Load(), held())
+	}
+
+	old := idemAppMaxBytes
+	idemAppMaxBytes = 3 * int64(len(answer))
+	t.Cleanup(func() { idemAppMaxBytes = old })
+	for i := 0; i < 6; i++ {
+		if r, _ := call(t, e, "POST", "/proxy/svc/run", tok, "Idempotency-Key", fmt.Sprint("p", i)); r.StatusCode != 200 {
+			t.Fatalf("POST %d: %d", i, r.StatusCode)
+		}
+	}
+	if n := held(); n == 0 || n > idemAppMaxBytes {
+		t.Fatalf("kept %d bytes, cap %d", n, idemAppMaxBytes)
+	}
+	before := up.total.Load()
+	if r, body := call(t, e, "POST", "/proxy/svc/run", tok, "Idempotency-Key", "p0"); r.Header.Get("Idempotent-Replayed") != "true" || len(body) != len(answer) {
+		t.Fatalf("an answer under the cap replays: %d %v", r.StatusCode, r.Header)
+	}
+	if r, body := call(t, e, "POST", "/proxy/svc/run", tok, "Idempotency-Key", "p5"); r.StatusCode != 422 || !strings.Contains(body, "idempotency_unreplayable") {
+		t.Fatalf("an answer past the cap: %d %s", r.StatusCode, body)
+	}
+	if up.total.Load() != before {
+		t.Fatalf("a retry ran again: upstream %d, was %d", up.total.Load(), before)
+	}
+}
+
 // A pending record a stopped server left behind blocks the key until it
 // is stale, then the request runs; a client that hangs up frees its key.
 func TestIdempotencyPendingRecords(t *testing.T) {

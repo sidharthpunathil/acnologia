@@ -295,7 +295,7 @@ What to do: Use a new Idempotency-Key for a different request.
 
 HTTP 422. Retry: no, not without a change.
 
-The first answer for this Idempotency-Key was over 4 MB or a stream, so it was delivered once and cannot be replayed.
+The first answer for this Idempotency-Key was over 4 MB, a stream, or past the app's 256 MB of kept answers, so it was delivered once and cannot be replayed.
 
 What to do: Treat the first call as done. Use a new Idempotency-Key only for a new logical request.
 

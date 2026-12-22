@@ -493,10 +493,11 @@ leases.
 
 ## Idempotency
 
-A proxied request with an `Idempotency-Key` header (or the MCP
-`proxy_request` tool's `idempotency_key`) runs once. Its key is scoped to the
-app, the token, the target and the request line, and stored as a SHA-256
-hash in the `idempotency` table:
+A proxied POST, PUT, PATCH or DELETE with an `Idempotency-Key` header (or
+the MCP `proxy_request` tool's `idempotency_key`) runs once. Its key is
+scoped to the app, the token, the target and the request line, and stored
+as a SHA-256 hash in the `idempotency` table. A GET, HEAD or OPTIONS ignores
+the header: running it again does no harm, so nothing is stored for it.
 
 1. Before any upstream call, the request inserts a pending row. Losing that
    insert means another request owns the key: 409 `idempotency_in_progress`
@@ -509,9 +510,11 @@ hash in the `idempotency` table:
    stored: the owner deletes its pending row and a retry runs again. So does
    a request that ends without an answer: the client hung up, no key was
    free, or the handler panicked.
-4. An answer that ran but cannot be kept (an event stream, or a body over
-   4 MB) is delivered once, and the row records that. A retry gets 422
-   `idempotency_unreplayable` instead of running the request a second time.
+4. An answer that ran but cannot be kept (an event stream, a body over
+   4 MB, or any answer once the app's stored answers that have not expired
+   reach 256 MB) is delivered once, and the row records that. A retry gets
+   422 `idempotency_unreplayable` instead of running the request a second
+   time.
 5. A pending row left by a server that stopped mid request is taken over
    once it is older than 5 minutes, longer than the proxy waits for an
    upstream's answer headers. Within one process, an in-memory claim tells a

@@ -349,6 +349,7 @@ var migrations = []migration{
 	{"oauth client tenant", migrateOAuthClientTenant},             // version 2
 	{"oauth grant usage", migrateOAuthGrantUsage},                 // version 3
 	{"elevenlabs one key at a time", migrateElevenLabsSequential}, // version 4
+	{"idempotency by app", migrateIdempotencyByApp},               // version 5
 }
 
 // migrateElevenLabsSequential moves ElevenLabs services still on the old

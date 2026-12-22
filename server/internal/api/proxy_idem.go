@@ -34,7 +34,9 @@ import (
 // server that stopped mid request is taken over once it is older than
 // idemStaleAfter. An answer that ran but cannot be kept (an event stream, or
 // larger than idemMaxBody) is delivered once, and a retry gets 422
-// idempotency_unreplayable instead of running the request a second time.
+// idempotency_unreplayable instead of running the request a second time. So
+// does one past the app's idemAppMaxBytes of kept answers. A GET, HEAD or
+// OPTIONS is never kept (idempotencyKey).
 //
 // Stored answers are encrypted with the master key: a body may echo the key
 // to an app allowed to read it.
@@ -50,9 +52,15 @@ const (
 	idemStaleAfter = 5 * time.Minute
 )
 
+// idemAppMaxBytes caps the stored answers of one app that have not expired,
+// so unique keys cannot fill the disk. Past it an answer is delivered once
+// and recorded as unreplayable. A variable so tests can lower it.
+var idemAppMaxBytes int64 = 256 << 20
+
 // idemClaim is a request's hold on its Idempotency-Key.
 type idemClaim struct {
 	s       *Server
+	app     int64
 	ctx     context.Context // never cancelled: the record must settle when the client hangs up
 	hash    string
 	owner   string
@@ -98,7 +106,7 @@ func (s *Server) beginIdempotent(w http.ResponseWriter, r *http.Request, a *stor
 		}
 		return nil, true
 	}
-	return &idemClaim{s: s, ctx: ctx, hash: hash, owner: owner, unclaim: unclaim}, false
+	return &idemClaim{s: s, app: a.ID, ctx: ctx, hash: hash, owner: owner, unclaim: unclaim}, false
 }
 
 // answerIdempotent answers from the key's record when it decides the
@@ -131,7 +139,7 @@ func (s *Server) answerIdempotent(ctx context.Context, w http.ResponseWriter, a 
 		writeCached(w, e, "replay", hidesKey(a))
 		return true
 	case store.IdemUnreplayable:
-		writeIdemUnreplayable(w, "its answer was a stream or larger than 4 MB, so it was not kept")
+		writeIdemUnreplayable(w, "its answer was a stream, larger than 4 MB or past the app's 256 MB of kept answers, so it was not kept")
 		return true
 	}
 	if pendingAnswers {
@@ -171,6 +179,11 @@ func (c *idemClaim) settle(status int, h http.Header, body []byte, keyID int64) 
 	enc, err := c.s.Pool.Box.Encrypt(string(buf))
 	if err != nil {
 		slog.Warn("idempotency: cannot encrypt the answer", "err", err)
+		return
+	}
+	held, err := c.s.Store.IdempotencyBytes(c.ctx, c.app, time.Now())
+	if err != nil || held+int64(len(enc)) > idemAppMaxBytes {
+		c.unreplayable(status, keyID)
 		return
 	}
 	c.finish(store.IdemDone, status, enc, keyID)
