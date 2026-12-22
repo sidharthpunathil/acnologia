@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -95,6 +96,52 @@ func TestProxyHidesKeyFromSharePrincipals(t *testing.T) {
 
 	resp, body = call(t, e, "GET", "/proxy/echo/plain", atok)
 	check("plain app", resp, body, false)
+}
+
+// TestReadOnlyTokenNeverSeesEchoedKey: a read-only token is refused every
+// lease, so on an app that may lease it still gets an echoed key scrubbed,
+// streamed, on a cached service, in an error and through a generated MCP
+// service tool. The app's full token gets the body as is.
+func TestReadOnlyTokenNeverSeesEchoedKey(t *testing.T) {
+	e, _ := newFeatureEnv(t)
+	for slug, extra := range map[string]map[string]any{
+		"echo":    nil,
+		"echoc":   {"cache_ttl_sec": 60},
+		"serpapi": {"provider": "serpapi"},
+	} {
+		up, _ := e.upstream(slug, extra, echoSecret)
+		up.answer = echoUpstream
+	}
+	id, full := e.app(map[string]any{"name": "site", "mode": "both"})
+	ro := e.newAppToken(id, map[string]any{"name": "viewer", "read_only": true}).Token
+	if ro == "" {
+		t.Fatal("no read-only token")
+	}
+	for _, c := range []struct{ what, path string }{
+		{"streamed", "/proxy/echo/plain"},
+		{"cached service", "/proxy/echoc/plain"},
+		{"error", "/proxy/echo/fail"},
+	} {
+		_, body := call(t, e, "GET", c.path, ro)
+		if hasKeyForm(body, echoSecret) || !strings.Contains(body, "[key]") {
+			t.Fatalf("%s: key reached a read-only token: %s", c.what, body)
+		}
+		if _, body := call(t, e, "GET", c.path, full); !strings.Contains(body, `"raw":"`+echoSecret+`"`) {
+			t.Fatalf("%s: the full token's body changed: %s", c.what, body)
+		}
+	}
+	mcp := func(tok string) string {
+		var res json.RawMessage
+		e.do(http.DefaultClient, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "serpapi_google_search", "arguments": map[string]any{"q": "x"}}}, 200, &res, "Authorization", "Bearer "+tok)
+		return string(res)
+	}
+	if out := mcp(ro); hasKeyForm(out, echoSecret) || !strings.Contains(out, "[key]") {
+		t.Fatalf("mcp service tool: key reached a read-only token: %s", out)
+	}
+	if out := mcp(full); !strings.Contains(out, echoSecret) {
+		t.Fatalf("mcp service tool: the full token's body changed: %s", out)
+	}
 }
 
 // TestProxyCacheHitHidesKeyID: a cached answer replayed to a share carries

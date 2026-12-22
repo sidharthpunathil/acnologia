@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Security fixes
+
+**scrub-readonly**
+
+- A read-only token on an app that may lease now gets a key the upstream
+  echoes replaced by `[key]`, like any other caller that may not lease it,
+  through `/proxy`, the forward proxy and MCP service tools.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`
