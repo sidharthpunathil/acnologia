@@ -163,6 +163,7 @@ acn services --json | jq -r '.services[] | select(.key_counts.available == 0) | 
 | `acn breaker <service> [--reset]` | The service's circuit breaker, or close it. |
 | `acn cache purge <service>` | Drop the service's cached responses. |
 | `acn usage <app-id>` | An app's requests, spend and limits today and this month. |
+| `acn spend [--days n] [--day YYYY-MM-DD] [-n 20]` | Why money was spent, largest first: one line per app, service and endpoint (ids folded to `{id}`), and per Claude feature and what it ran for. |
 | `acn try <service> [METHOD] <path> [--data json\|@file\|@-] [--app a] [--read-only]` | Send one request through the proxy the way an app's request goes, as the internal Try it app or `--app`, and print the body. Status, latency and the app go to stderr. The method is GET, or POST with `--data`. See [Try it](api.md#try-it). |
 | `acn demo [status\|load\|remove] [--force]` | [Demo data](api.md#demo-data): a service backed by a fake provider, two keys and an app, so a first call works before you have a real key. `load` prints the app's token once; `--force` loads it on a server that already has services. Needs the superadmin role. |
 | `acn apps` | Apps with their mode, whether they are on, token count and allowed services. |
@@ -184,7 +185,7 @@ acn services --json | jq -r '.services[] | select(.key_counts.available == 0) | 
 | `acn tool --list` | The control MCP tools your role can use, with their kind (read, write or destructive). |
 | `acn proxy` | The [forward proxy](api.md#forward-proxy): its URL, the CA fingerprint and the hosts that get keys. |
 | `acn proxy ca [--out file\|-] [--bundle]` | Save the CA certificate apps must trust (`acnologia-ca.pem` by default; `-` prints it). `--bundle` saves the system roots plus the CA instead (`acnologia-ca-bundle.pem`), for `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE`. |
-| `acn proxy env [--token acn_...] [--ca file] [--bundle file]` | Print `export` lines (`HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` and the like) for an app to use the forward proxy, with a placeholder where the app token goes unless you pass `--token`. It saves the CA and a bundle of the system roots plus the CA next to the CLI config: `NODE_EXTRA_CA_CERTS` gets the CA alone, `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` get the bundle, because they replace the whole trust store. The system roots come from `SSL_CERT_FILE` or the usual Linux and macOS bundle paths; on Windows, or when none is found, it sets `NODE_EXTRA_CA_CERTS` only and says so on stderr. |
+| `acn proxy env [--token acn_...] [--ca file] [--bundle file]` | Print `export` lines (`HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` and the like) for an app to use the forward proxy, with a placeholder where the app token goes unless you pass `--token`. It saves the CA and a bundle of the system roots plus the CA next to the CLI config: `NODE_EXTRA_CA_CERTS` gets the CA alone, `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` get the bundle, because they replace the whole trust store. The system roots come from `SSL_CERT_FILE` or the usual Linux and macOS bundle paths; on Windows, or when none is found, it sets `NODE_EXTRA_CA_CERTS` only and says so on stderr. Every value is quoted for the shell, and a proxy URL that is not a plain http(s) host and port is refused. |
 | `acn mcp` | A stdio MCP server for Claude and other MCP clients. See [Connect Claude](#connect-claude). |
 | `acn mcp config` | Print the snippet that adds `acn mcp` to Claude Code, Claude Desktop, Cursor or Codex. |
 | `acn mcp install [--client claude-code\|cursor\|codex\|all] [--dry-run]` | Add `acn mcp` to the agents on this machine. See [Set up your agents in one step](#set-up-your-agents-in-one-step). |
@@ -508,6 +509,13 @@ The forward proxy takes app tokens only, so `acn run` reads one from
 `--token` or `ACN_APP_TOKEN`; the admin token from `acn login` does not work
 here. The server is the current context, or `ACNOLOGIA_URL`. Everything after
 `--` belongs to the command, flags like `--json` included.
+
+`ACN_APP_TOKEN` goes only to the server it belongs to: the one in
+`ACN_APP_TOKEN_URL`, or else `ACNOLOGIA_URL`. With neither set, it is taken
+to be for the one server you have saved. Once you have saved more than one,
+`acn run` refuses to send it until you set `ACN_APP_TOKEN_URL`, so switching
+context never hands one server's token to another. `--token` is always sent
+to the current server.
 
 The command gets:
 

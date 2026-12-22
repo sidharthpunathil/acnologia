@@ -460,13 +460,16 @@ func (r *Refresher) checkProvider(ctx context.Context, run *store.RefreshRun, it
 	auto, reason := false, "Apply is set to review in Settings."
 	if s.Apply == ApplyAuto {
 		auto, reason = AutoApply(d, spec.Offers, res.Offers, agent.ProviderDomains(p.Website, p.DocsURL, spec.BaseURL))
+		if auto {
+			auto, reason = PriceDriftWithin(d, r.reviewedOffers(ctx, p, spec.Offers), res.Offers)
+		}
 		if !auto {
 			reason = "Not applied on its own: " + reason + "."
 		}
 	}
 	if auto {
-		note := truncate(fmt.Sprintf("offers refreshed (run %d): %s", run.ID, d.Summary()), 300)
-		np, err := r.publish(ctx, p, res.Offers, "refresh", note)
+		note := truncate(fmt.Sprintf(autoNote+"%d): %s", run.ID, d.Summary()), 300)
+		np, err := r.publish(ctx, p, mergeApproved(spec.Offers, res.Offers), autoBy, note)
 		if err == nil {
 			_ = r.Store.MarkProviderChecked(ctx, p.Slug, run.Trigger, store.ItemApplied, run.ID, int64(np.Version))
 			_ = r.Store.FinishRefreshItem(ctx, it.ID, store.ItemResult{Status: store.ItemApplied, Detail: res.Summary, Diff: d, Version: int64(np.Version), CostUSD: cost})
@@ -487,6 +490,40 @@ func (r *Refresher) checkProvider(ctx context.Context, run *store.RefreshRun, it
 	_ = r.Store.MarkProviderChecked(ctx, p.Slug, run.Trigger, store.ItemReview, run.ID, 0)
 	_ = r.Store.FinishRefreshItem(ctx, it.ID, store.ItemResult{Status: store.ItemReview, Detail: res.Summary, Diff: d, ReviewID: id, CostUSD: cost})
 	return cost, false
+}
+
+// autoBy and autoNote mark a version the refresh published on its own.
+const (
+	autoBy   = "refresh"
+	autoNote = "offers refreshed (run "
+)
+
+// reviewedOffers are the offers of the newest version a person or the
+// built in catalog wrote: cur when the current version is one, nil when
+// none of the recent versions is.
+func (r *Refresher) reviewedOffers(ctx context.Context, p *store.Provider, cur []providers.Offer) []providers.Offer {
+	vs, err := r.Store.ProviderVersions(ctx, p.Slug)
+	if err != nil {
+		return nil
+	}
+	for _, v := range vs {
+		if v.CreatedBy == autoBy && v.Source == "refresh" && strings.HasPrefix(v.Note, autoNote) {
+			continue
+		}
+		if v.Version == p.Version {
+			return cur
+		}
+		snap, err := r.Store.ProviderVersionSnapshot(ctx, p.Slug, v.Version)
+		if err != nil {
+			return nil
+		}
+		spec, err := providers.DecodeSpec(snap.Spec)
+		if err != nil {
+			return nil
+		}
+		return spec.Offers
+	}
+	return nil
 }
 
 // research calls the model and keeps the item's running cost current.

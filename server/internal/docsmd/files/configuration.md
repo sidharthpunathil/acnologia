@@ -157,6 +157,8 @@ ignores them.
 | `ACNOLOGIA_CTL_CONFIG` | `acnologia/ctl.json` in the user config folder | `acn`: where the saved servers live. |
 | `ACNOLOGIA_ACCESS_PASSWORD` | empty | `acn` and `acnologia ctl` send it as `X-Acnologia-Access`, only to the server it belongs to (`ACNOLOGIA_ACCESS_URL`, or else `ACNOLOGIA_URL`) and never across a redirect to another origin. Rarely needed, since an admin token passes the lock on its own. |
 | `ACNOLOGIA_ACCESS_URL` | `ACNOLOGIA_URL` | `acn` and `acnologia ctl`: the server `ACNOLOGIA_ACCESS_PASSWORD` is for, when that is a saved server rather than `ACNOLOGIA_URL`. With neither set, the password is not sent. |
+| `ACN_APP_TOKEN` | empty | `acn run`: the app token for the forward proxy when `--token` is not given. |
+| `ACN_APP_TOKEN_URL` | `ACNOLOGIA_URL` | `acn run`: the server `ACN_APP_TOKEN` belongs to. With neither set, the token goes only to the one saved server; with several saved, `acn run` asks for this or `--token`. |
 | `ACN_VERSION`, `ACN_INSTALL_DIR` | newest `cli-v*` release; `/usr/local/bin` or `~/.local/bin` (`%LocalAppData%\Programs\acn` on Windows) | `install.sh` and `install.ps1`: pin a release and pick the install folder. |
 | `ACNOLOGIA_LIVE_PROVIDERS` | empty | Set to `1` to let `go test ./internal/providers` call the real LLM provider APIs with no key (see [providers](providers.md)). |
 
@@ -170,7 +172,7 @@ provider spec.
 |---|---|---|
 | `base_url` | http(s) URL | Where the proxy and health checks send requests. A change by anyone but a superadmin pauses hidden keys (see [security](security.md#hidden-keys-admins-operate-but-never-read-them)). |
 | `auth_type`, `auth_name` | `query`, `header`, `bearer` | Where the key goes: a query parameter, a header, or `Authorization: Bearer`. |
-| `strategy` | `round_robin`, `fill_first`, `least_used`, `most_quota`, `random` | How the next key is chosen. |
+| `strategy` | `round_robin`, `fill_first`, `least_used`, `most_quota`, `random`, `sequential` | How the next key is chosen. `sequential` uses one key until it is out of quota, banned or disabled, and never spreads requests over keys. |
 | `cooldown_sec` | 1 to 86400 | Base cooldown after a rate limit, doubled per consecutive failure, capped at one hour. |
 | `max_attempts` | 1 to 20 | Keys the proxy tries before giving up. |
 | `max_concurrency` | 0 to 1000 | Default in-flight requests per key; 0 is unlimited. A key can override it. |

@@ -363,10 +363,23 @@ The CLI treats the server it talks to as untrusted input:
   `ACNOLOGIA_ACCESS_URL`, or else `ACNOLOGIA_URL`, never to a server being
   signed in to or another saved one, and it is dropped from a redirect to
   another origin.
-- Text from the server (labels, last errors, event details, error messages)
-  is printed with control characters, bidi overrides and invalid UTF-8
-  escaped, so a lease report or a peer's key label cannot drive the terminal.
-  `--json` output escapes them inside strings.
+- `acn oauth connect` opens the server's sign in link only when it is an
+  http or https URL with a host and no user info; any other link is printed,
+  not opened.
+- `acn proxy env` quotes every value it prints for the shell and refuses a
+  proxy URL that is not a plain http(s) host and port. The CA files it and
+  `acn run` save are named from the hex digits of the fingerprint only, so
+  they stay next to the CLI config.
+- `ACN_APP_TOKEN` goes only to the server named by `ACN_APP_TOKEN_URL`, or
+  else `ACNOLOGIA_URL`, or to the one saved server when neither is set.
+- The MCP bridge (`acn mcp`, `acnologia mcp`) drops its extra headers, the
+  site password among them, from a redirect to another origin, on the
+  notification stream too.
+- Text from the server (labels, last errors, event details, error messages,
+  the proxy setup and the OAuth sign in link) is printed with control
+  characters, bidi overrides and invalid UTF-8 escaped, so a lease report or
+  a peer's key label cannot drive the terminal. `--json` output escapes them
+  inside strings.
 
 ## Assistant chat
 

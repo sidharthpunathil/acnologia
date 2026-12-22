@@ -128,6 +128,20 @@ func TestRefreshTaskListsOnlyTheProvidersOwnSources(t *testing.T) {
 	}
 }
 
+// The offers refresh reads only the provider's own sites, the ones a change
+// must cite to apply on its own.
+func TestOffersRefreshReadsOnlyTheProvidersSites(t *testing.T) {
+	p := &store.Provider{Slug: "fish", Name: "Fish", Website: "https://fish.example", DocsURL: "https://docs.fish.example"}
+	got := offersDomains(p, &providers.Spec{BaseURL: "https://api.fish.co.uk"})
+	if strings.Join(got, ",") != "fish.example,fish.co.uk" {
+		t.Fatalf("domains: %v", got)
+	}
+	// A self hosted provider has no public site to limit the tools to.
+	if got := offersDomains(&store.Provider{Slug: "local"}, &providers.Spec{BaseURL: "http://10.0.0.5:8080"}); len(got) != 0 {
+		t.Fatalf("domains: %v", got)
+	}
+}
+
 // The builder's prompt describes the spec fields added since it was
 // written, with their real names, so built specs can use them.
 func TestBuilderPromptKnowsNewSpecFields(t *testing.T) {

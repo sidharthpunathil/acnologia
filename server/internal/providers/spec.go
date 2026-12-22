@@ -282,7 +282,7 @@ type Fixture struct {
 	Expect  Outcome           `json:"expect"`
 }
 
-var strategies = map[string]bool{"round_robin": true, "fill_first": true, "least_used": true, "most_quota": true, "random": true}
+var strategies = map[string]bool{"round_robin": true, "fill_first": true, "least_used": true, "most_quota": true, "random": true, "sequential": true}
 
 // Validate returns human readable problems; empty means the spec is usable.
 func (s *Spec) Validate() []string {

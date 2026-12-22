@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -64,6 +65,38 @@ func accessPasswordFor(target string) string {
 		return ""
 	}
 	return pw
+}
+
+// appTokenFor is ACN_APP_TOKEN when target is the server the token belongs
+// to: ACN_APP_TOKEN_URL, or else ACNOLOGIA_URL. With neither set, the token
+// is taken to belong to the one server the CLI has saved. Once several are
+// saved, a context switch would hand one server's token to another, so the
+// token must be tied to its server first. It is "" when ACN_APP_TOKEN is.
+func (c *cli) appTokenFor(target string) (string, error) {
+	token := strings.TrimSpace(os.Getenv("ACN_APP_TOKEN"))
+	if token == "" {
+		return "", nil
+	}
+	bound := config.Getenv("ACN_APP_TOKEN_URL")
+	if bound == "" {
+		bound = config.Getenv("ACNOLOGIA_URL")
+	}
+	if bound != "" {
+		if origin(bound) == "" || origin(bound) != origin(target) {
+			return "", fmt.Errorf("ACN_APP_TOKEN belongs to %s, not %s: pass --token acn_..., or set ACN_APP_TOKEN_URL to the token's server", hostOf(bound), hostOf(target))
+		}
+		return token, nil
+	}
+	servers := map[string]bool{origin(target): true}
+	for _, ctx := range c.load().Contexts {
+		if o := origin(ctx.URL); o != "" {
+			servers[o] = true
+		}
+	}
+	if len(servers) > 1 {
+		return "", fmt.Errorf("ACN_APP_TOKEN is not tied to a server and several are saved: set ACN_APP_TOKEN_URL to the token's server (for %s, ACN_APP_TOKEN_URL=%s), or pass --token acn_...", hostOf(target), target)
+	}
+	return token, nil
 }
 
 // httpClient is c.http (or a new client with timeout) whose redirects never
@@ -221,4 +254,17 @@ func verifyLink(server string, st deviceStart) (link string, ok bool) {
 		return local, false
 	}
 	return u.String(), true
+}
+
+// browserLink reports whether link is fit for the OS launcher: an absolute
+// http(s) URL with a host and no user info. Anything else a server sends
+// (file://, a UNC or local path, a custom scheme, a "-flag") would let it
+// pick what the launcher opens or runs.
+func browserLink(link string) bool {
+	u, err := url.Parse(link)
+	if err != nil || u.Opaque != "" || u.User != nil || u.Host == "" || strings.HasPrefix(link, "-") {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "http" || scheme == "https"
 }

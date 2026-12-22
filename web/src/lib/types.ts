@@ -50,7 +50,7 @@ export interface AuthField {
   prefix?: string;
   public?: boolean;
 }
-export type Strategy = "round_robin" | "fill_first" | "least_used" | "most_quota" | "random";
+export type Strategy = "round_robin" | "fill_first" | "least_used" | "most_quota" | "random" | "sequential";
 
 export interface Service {
   id: number;
