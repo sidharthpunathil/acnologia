@@ -67,7 +67,9 @@ sequenceDiagram
 
 A session ends on logout, after 14 days, or when the user is disabled.
 Changing your own password ends your other sessions; a superadmin resetting
-it ends all of them.
+it ends all of them. Either way the user's admin API tokens (CLI sign ins
+included) and control MCP sign ins are revoked too, so nothing a stolen
+session minted outlives the change.
 
 ## Adding keys
 

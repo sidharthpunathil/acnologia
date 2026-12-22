@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -38,13 +39,24 @@ func (s *Store) CountSuperadmins(ctx context.Context) (int, error) {
 	return n, err
 }
 
+// CreateUser adds a user under an id no user had before (usersHighWater).
 func (s *Store) CreateUser(ctx context.Context, email, name, hash string, role Role) (*User, error) {
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO users(email,name,password_hash,role,created_at) VALUES(?,?,?,?,?)`,
-		email, name, hash, role, now())
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
+	defer tx.Rollback()
+	id, err := nextID(ctx, tx, usersHighWater, "users_seq")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO users(id,email,name,password_hash,role,created_at) VALUES(?,?,?,?,?,?)`,
+		id, email, name, hash, role, now()); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return s.GetUser(ctx, id)
 }
 
@@ -114,9 +126,21 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, p UserPatch) error {
 	return tx.Commit()
 }
 
+// DeleteUser removes the user, and with it the admin write answers kept
+// for their Idempotency-Keys, some of which hold a token shown once.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM admin_idempotency WHERE scope LIKE ?`, fmt.Sprintf("u%d|%%", id)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) TouchLogin(ctx context.Context, id int64) {

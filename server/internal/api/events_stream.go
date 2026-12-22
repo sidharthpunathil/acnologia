@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -165,7 +166,11 @@ type eventFetch func(ctx context.Context, after int64) ([]*store.Event, error)
 
 // serveEventStream runs one stream: it sends what fetch returns after the
 // cursor, then waits for more. view turns an event into what is sent.
-func (s *Server) serveEventStream(w http.ResponseWriter, r *http.Request, owner string, cursor int64, fetch eventFetch, view func(*store.Event) any) {
+// still says whether the caller may go on reading as it was let in: it runs
+// again before new events are sent, at most once per poll interval, so a
+// revoked token, a disabled or deleted person or a lowered role ends the
+// stream instead of reading on for up to an hour.
+func (s *Server) serveEventStream(w http.ResponseWriter, r *http.Request, owner string, cursor int64, fetch eventFetch, view func(*store.Event) any, still func(context.Context) bool) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, 500, "no_stream", "streaming is not supported here")
@@ -222,6 +227,14 @@ func (s *Server) serveEventStream(w http.ResponseWriter, r *http.Request, owner 
 	defer poll.Stop()
 	end := time.NewTimer(eventStreamMaxAge)
 	defer end.Stop()
+	checked := time.Now()
+	allowed := func() bool {
+		if time.Since(checked) < eventStreamPoll/2 {
+			return true
+		}
+		checked = time.Now()
+		return still(ctx)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -236,11 +249,11 @@ func (s *Server) serveEventStream(w http.ResponseWriter, r *http.Request, owner 
 			}
 			fl.Flush()
 		case <-n.Wake():
-			if !drain() {
+			if !allowed() || !drain() {
 				return
 			}
 		case <-poll.C:
-			if !drain() {
+			if !allowed() || !drain() {
 				return
 			}
 		}
@@ -268,8 +281,40 @@ func (s *Server) adminEventStream(w http.ResponseWriter, r *http.Request) {
 		}
 		return s.Store.ListEvents(ctx, ff)
 	}
-	owner := "user:" + strconv.FormatInt(userFrom(r).ID, 10)
-	s.serveEventStream(w, r, owner, cursor, fetch, func(e *store.Event) any { return e })
+	u := userFrom(r)
+	owner := "user:" + strconv.FormatInt(u.ID, 10)
+	still := func(ctx context.Context) bool {
+		now := s.streamUser(ctx, r)
+		return now != nil && now.ID == u.ID && now.Role == u.Role
+	}
+	s.serveEventStream(w, r, owner, cursor, fetch, func(e *store.Event) any { return e }, still)
+}
+
+// streamUser reads again who an admin stream's request acts as, the way
+// requireUser let it in: by its admin API token or control MCP access
+// token, else by its session. It is nil once the token or session is gone
+// or the person is disabled or deleted.
+func (s *Server) streamUser(ctx context.Context, r *http.Request) *store.User {
+	if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && store.IsAdminToken(tok) {
+		_, u, err := s.adminTokenUser(ctx, tok)
+		if err != nil {
+			return nil
+		}
+		return u
+	}
+	if tok, ok := oauthBearer(r); ok {
+		u, _, _ := s.authControlOAuth(r.WithContext(ctx), tok)
+		return u
+	}
+	h, _ := r.Context().Value(sessionHashKey).(string)
+	if h == "" {
+		return nil
+	}
+	u, err := s.Store.SessionUser(ctx, h)
+	if err != nil {
+		return nil
+	}
+	return u
 }
 
 // appOwnNotices are the notifications about an app it reads on its stream.
@@ -331,5 +376,11 @@ func (s *Server) appEventStream(w http.ResponseWriter, r *http.Request) {
 		return s.Store.ListAppEvents(ctx, sc, after, eventStreamBatch)
 	}
 	owner := "app:" + strconv.FormatInt(a.ID, 10)
-	s.serveEventStream(w, r, owner, cursor, fetch, appEvent(a.ID))
+	// The app, its token and the services it may use are read again, so a
+	// trashed or disabled app, a revoked token or an ended share stops.
+	still := func(ctx context.Context) bool {
+		now, f := s.authAppFull(r.WithContext(ctx))
+		return f == nil && now.ID == a.ID && slices.Equal(now.AllowedServices, a.AllowedServices)
+	}
+	s.serveEventStream(w, r, owner, cursor, fetch, appEvent(a.ID), still)
 }

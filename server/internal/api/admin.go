@@ -1378,10 +1378,14 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		// A reset must end every session of that user, or a stolen session
 		// outlives it. Keep the caller's own session when they reset themselves.
 		keep := ""
+		var keepToken int64
+		var keepGrant string
 		if id == userFrom(r).ID {
 			keep, _ = r.Context().Value(sessionHashKey).(string)
+			keepToken, keepGrant = callerCredential(r)
 		}
 		_ = s.Store.DeleteUserSessions(r.Context(), id, keep)
+		s.revokeUserCredentials(r, target, keepToken, keepGrant)
 	}
 	s.Store.AddAudit(r.Context(), userFrom(r), "user.update", target.Email, userChangeDetail(target, body.Name, body.Role, body.Disabled, body.Password != nil))
 	u, _ := s.Store.GetUser(r.Context(), id)

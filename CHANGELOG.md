@@ -124,6 +124,30 @@
   they registered or were last fetched, so registered and fetched clients no
   longer pile up in the database.
 
+**accounts-lifecycle**
+
+- A password change or reset now also revokes the user's admin API tokens
+  (CLI sign ins included) and control MCP sign ins, so a stolen session can
+  no longer mint a token that outlives the change. Resetting your own
+  password keeps the token or session you send it with.
+- An admin `Idempotency-Key` now belongs to one control MCP connection and
+  the role it acts with. Before, all of a person's control MCP connections
+  shared one scope, so a read connection sending an admin connection's key
+  got its answer back, a new app token included.
+- A new user never takes a deleted user's id. SQLite handed the newest
+  deleted user's id out again, and the new user then saw the jobs the old
+  one started (a superadmin's key checks list hidden keys). Deleting a user
+  also drops the admin write answers kept for their Idempotency-Keys.
+- Event streams check the caller again about once a second and end when
+  access does: a revoked token or ended session, a person disabled, deleted
+  or given another role, or an app disabled, trashed or limited to other
+  services. Before, a demoted superadmin's open stream kept sending hidden
+  keys' events for up to an hour.
+- A request still running on a hidden key when the key is deleted (a
+  handover wipe, a share revoke, a delete) no longer records an event
+  admins and members can see. Schema step 5 adds a tombstone for each
+  deleted hidden key, and events for it are not stored.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

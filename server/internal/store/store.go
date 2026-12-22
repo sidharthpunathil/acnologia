@@ -349,6 +349,7 @@ var migrations = []migration{
 	{"oauth client tenant", migrateOAuthClientTenant},             // version 2
 	{"oauth grant usage", migrateOAuthGrantUsage},                 // version 3
 	{"elevenlabs one key at a time", migrateElevenLabsSequential}, // version 4
+	{"hidden key late events", migrateHiddenKeyTombstones},        // version 5
 }
 
 // migrateElevenLabsSequential moves ElevenLabs services still on the old
@@ -632,6 +633,33 @@ func optimize(ctx context.Context, db *sql.DB) {
 func migrateHiddenKeyEvents(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TRIGGER IF NOT EXISTS hidden_key_events_gone AFTER DELETE ON keys
 		WHEN OLD.hidden=1 BEGIN DELETE FROM events WHERE key_id=OLD.id; END`)
+	return err
+}
+
+// migrateHiddenKeyTombstones keeps out the events of a hidden key that are
+// written after it is deleted. The proxy records a request's event once the
+// upstream answers, with the key it picked before; if the key went in
+// between (a handover wipe, a share revoke, a delete), hidden_key_events_gone
+// has already run, the key row that marks the event hidden is gone, and
+// admins and members would see the request. A deleted hidden key leaves a
+// tombstone, and an event for a tombstoned key is not stored. Key ids are
+// never reused, but a key that takes one clears its tombstone all the same.
+func migrateHiddenKeyTombstones(db *sql.DB) error {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS hidden_key_tombstones(key_id INTEGER PRIMARY KEY);
+		DROP TRIGGER IF EXISTS hidden_key_events_gone;
+		DROP TRIGGER IF EXISTS hidden_key_tombstone_reuse;
+		DROP TRIGGER IF EXISTS hidden_key_late_event;
+		CREATE TRIGGER hidden_key_events_gone AFTER DELETE ON keys WHEN OLD.hidden=1 BEGIN
+			INSERT OR IGNORE INTO hidden_key_tombstones(key_id) VALUES(OLD.id);
+			DELETE FROM events WHERE key_id=OLD.id;
+		END;
+		CREATE TRIGGER hidden_key_tombstone_reuse AFTER INSERT ON keys BEGIN
+			DELETE FROM hidden_key_tombstones WHERE key_id=NEW.id;
+		END;
+		CREATE TRIGGER hidden_key_late_event BEFORE INSERT ON events
+		WHEN NEW.key_id IS NOT NULL AND EXISTS (SELECT 1 FROM hidden_key_tombstones WHERE key_id=NEW.key_id) BEGIN
+			SELECT RAISE(IGNORE);
+		END;`)
 	return err
 }
 

@@ -257,7 +257,7 @@ func TestAdminIdempotencyKey(t *testing.T) {
 func TestAdminIdempotencyInFlight(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	scope := "u1|session"
+	scope := "u1|session|superadmin"
 	if _, ok, err := e.st.ClaimAdminIdem(ctx, scope, "busy", "fp", time.Minute); err != nil || !ok {
 		t.Fatal("claim", err)
 	}

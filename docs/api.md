@@ -291,7 +291,7 @@ lower of its owner's role and its scope.
 
 | Route | Role | Purpose |
 |---|:-:|---|
-| `GET /me`, `PATCH /me` | m | Own profile; changing the password needs `current_password` and ends other sessions. `PATCH` needs a dashboard session, not an API token. |
+| `GET /me`, `PATCH /me` | m | Own profile; changing the password needs `current_password`, ends other sessions and revokes your admin API tokens and control MCP sign ins. `PATCH` needs a dashboard session, not an API token. |
 | `GET /checklist` | m | The first run checklist the dashboard's Getting started card shows: `{steps: [{id, title, done, next: {tool, command, url}}], done, total, complete}`. The steps are `service` (a service with a key), `app_token` (an app other than the control MCP's own), `agent` (one of your admin tokens or apps was used) and `first_call` (requests in the last 90 days). `next` names the control MCP tool, the `acn` command and the dashboard page for the step. |
 | `GET /overview` | m | Key totals (including `banned`), in-flight count, 24 h requests, rate limits, cache hits and spend, cache stats, recent events. |
 | `GET /tokens`, `POST /tokens`, `DELETE /tokens/{id}` | m | Your admin API tokens: `{name, scope: read\|write\|admin, expires_in_days}`, scope capped at your role. Create returns the token once. Session only, except that a token may `DELETE` itself (`acn logout`). Superadmins can list everyone's with `?all=1`. |
@@ -409,7 +409,7 @@ lower of its owner's role and its scope.
 | `GET /peers/{id}/providers` | a | Provider specs imported through the link: `{providers: [{provider, name, kind: shared\|dependency, for_services, services (remote slug to local id), imported_version, remote_version, local_version, imported_at, edited_here, update_available, base_url, remote_base_url, missing}]}`. Versions named `imported` and `remote` are the owner's; `local_version` is this server's right after the import. |
 | `POST /peers/{id}/providers/{slug}/pull` | s | Update an imported provider to the owner's current spec: `{allow_base_url_change}`. 409 `base_url_changes` (with `from` and `to`) when the new spec moves the base URL and `allow_base_url_change` is not set; 409 `edited_here` when the provider was edited on this server since the import. Audited as `provider.pulled`. Returns the same list as the GET. |
 | `DELETE /peers/{id}` | s | Disconnect: delete any handed over keys, tell the owner, delete the token and the local services' key. On a link already disconnected or revoked, remove it from the list. |
-| `GET /users`, `POST /users`, `PATCH /users/{id}`, `DELETE /users/{id}` | s | User management. A password reset ends that user's sessions; the last active superadmin cannot be removed. |
+| `GET /users`, `POST /users`, `PATCH /users/{id}`, `DELETE /users/{id}` | s | User management. A password reset ends that user's sessions and revokes their admin API tokens and control MCP sign ins (resetting your own keeps the session or token you send it with); the last active superadmin cannot be removed. |
 | `GET /version` | m | `{current, latest, release_url, update_available, upgrade_command, upgrade_doc, checked_at, schema_version}`. `schema_version` is the database schema version. `latest` is the newest GitHub release, checked every few hours; `null` when GitHub does not answer. `update_available` is `null` for a build that is not a release number. |
 | `GET /trash` | a | Deleted keys, services and apps: `{items: [{id, kind, target_id, name, service, hint, keys, hidden, deleted_by, deleted_at, expires_at}], ttl_days}`. Items that are or hold a hidden key are listed for superadmins only. |
 | `POST /trash/{id}/restore` | a | Bring an item back as it was. 409 `restore_conflict` when its slug or secret was taken meanwhile, 409 `restore_blocked` when its service is in the trash too or its provider is gone. Audited as `trash.restore`. |
@@ -423,7 +423,7 @@ Agents and scripts can drive the admin API without fear of doing a thing twice o
 
 **Dry run.** Add `?dry_run=1` to any `POST`, `PUT`, `PATCH` or `DELETE` under `/api/admin` and nothing changes. The route's own checks run (the role it needs, session only routes, apps that back a share), then, instead of the handler, a description: `{dry_run: true, method, path, would, ...}`. Creating and deleting services, adding and deleting keys, creating and deleting apps, creating and revoking admin and app tokens, and creating and revoking shares check the body as the real call would and name their target, for example `"would": "add 3 keys to service serpapi and skip 1 already there"`. Any other write checks that its body parses and its target exists. A body that would fail gets the same error the real call gives.
 
-**Idempotency-Key.** Send `Idempotency-Key: <your key>` with any admin write and a retry with the same key within 24 hours gets the first answer back, marked `Idempotent-Replayed: true`, instead of running again. It works like the proxy's: 2xx and 4xx answers are kept except 408, 425 and 429, and a 5xx is not. A key belongs to the user and the API token (or the user's dashboard sessions). The same key with another method, path or body gets 422 `idempotency_key_reused`, and a retry while the first request still runs gets 409 `idempotency_in_progress` with `Retry-After`. Kept answers are stored encrypted with the master key, since some hold a token shown once. A key reveal and a backup are never kept. Keys are at most 255 characters.
+**Idempotency-Key.** Send `Idempotency-Key: <your key>` with any admin write and a retry with the same key within 24 hours gets the first answer back, marked `Idempotent-Replayed: true`, instead of running again. It works like the proxy's: 2xx and 4xx answers are kept except 408, 425 and 429, and a 5xx is not. A key belongs to the user, the API token, control MCP connection or the user's dashboard sessions, and the role it acts with, so another connection or a lower role never gets the answer. The same key with another method, path or body gets 422 `idempotency_key_reused`, and a retry while the first request still runs gets 409 `idempotency_in_progress` with `Retry-After`. Kept answers are stored encrypted with the master key, since some hold a token shown once. A key reveal and a backup are never kept. Keys are at most 255 characters.
 
 **The trash.** Deleting a key, a service or an app moves it to the trash for 7 days. The answer carries `restore_id` and `expires_at`. While it is there it is gone from every list, the proxy, leases, MCP and counts; a trashed service gives up its slug and a trashed key its secret, so you can add new ones in their place. `POST /api/admin/trash/{id}/restore` brings it back as it was: a key rejoins its pool, a service comes back with the keys it took along (and services that used its keys use them again), an app's tokens work again (tokens revoked before stay revoked). After 7 days the server deletes it for good; a superadmin can do that sooner with `DELETE /api/admin/trash/{id}`. Hidden keys stay hidden: an item that is or holds one is seen, restored and purged only by a superadmin. Every delete, restore and purge is audited.
 
@@ -492,7 +492,10 @@ reconnects with its cursor. Notifications arrive as soon as they are
 recorded; other events within about a second. A server holds at most 64
 open streams and 4 per person or app; past that it answers 503
 `too_many_streams` with `Retry-After`. Streams end when the server shuts
-down.
+down, and within about a second of the caller losing access: a session that
+ended, a revoked token, a person disabled, deleted or given another role, or
+an app that was disabled, trashed or given other services. A reconnect then
+gets what the caller may see now.
 
 ### Jobs
 

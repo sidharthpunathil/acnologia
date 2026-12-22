@@ -23,6 +23,9 @@ export function AccountPage() {
   const [confirm, setConfirm] = useState("");
   const [busyName, setBusyName] = useState(false);
   const [busyPw, setBusyPw] = useState(false);
+  // Bumped after a password change, which ends the tokens and sign ins
+  // listed below, so both lists load again.
+  const [credsKey, setCredsKey] = useState(0);
 
   useEffect(() => setName(user?.name ?? ""), [user?.name]);
 
@@ -51,6 +54,7 @@ export function AccountPage() {
       setCurrent("");
       setNext("");
       setConfirm("");
+      setCredsKey((k) => k + 1);
       toast.success("Password changed");
     } catch (err) {
       toast.error(errorMessage(err));
@@ -91,7 +95,10 @@ export function AccountPage() {
           </form>
         </Section>
 
-        <Section title="Password">
+        <Section
+          title="Password"
+          description="Changing it signs you out everywhere else and revokes your API tokens and control MCP sign ins."
+        >
           <form onSubmit={savePassword} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input
               label="Current password"
@@ -120,8 +127,8 @@ export function AccountPage() {
           </form>
         </Section>
 
-        <ApiTokens />
-        <ControlConnections />
+        <ApiTokens key={`tokens-${credsKey}`} />
+        <ControlConnections key={`control-${credsKey}`} />
       </div>
     </div>
   );

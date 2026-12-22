@@ -367,6 +367,66 @@ func TestAppEventStream(t *testing.T) {
 	}
 }
 
+// An open stream reads on only while its caller may: a lowered role, a
+// revoked token or a deleted app ends it before it sends what came after.
+func TestEventStreamEndsWhenAccessDoes(t *testing.T) {
+	e := newEnv(t)
+	runNotifier(t, e)
+	ctx := context.Background()
+	ended := func(name string, ch <-chan sseEvent, detail string) {
+		t.Helper()
+		time.Sleep(eventStreamPoll)
+		e.st.AddEvent(ctx, store.NewEvent{Kind: "proxy", ServiceID: 1, StatusCode: 200, Detail: detail})
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case ev, ok := <-ch:
+				if !ok {
+					return
+				}
+				if ev.ID != -1 {
+					t.Fatalf("%s: the stream sent %+v after access ended", name, ev.Data)
+				}
+			case <-deadline:
+				t.Fatalf("%s: the stream is still open", name)
+			}
+		}
+	}
+
+	// A superadmin's session stream, demoted to admin.
+	sup, id := signedIn(e, "s2@x.io", store.RoleSuperadmin)
+	ch, resp := openStream(t, e, sup, "/api/admin/events/stream")
+	if resp.StatusCode != 200 {
+		t.Fatalf("stream answered %d", resp.StatusCode)
+	}
+	e.st.AddEvent(ctx, store.NewEvent{Kind: "proxy", ServiceID: 1, StatusCode: 200, Detail: "before"})
+	if ev := next(t, ch); ev.Data["detail"] != "before" {
+		t.Fatalf("first event %+v", ev.Data)
+	}
+	e.do(e.super, "PATCH", "/api/admin/users/"+itoa(int(id)), map[string]any{"role": "admin"}, 200, nil)
+	ended("demoted", ch, "after demotion")
+
+	// An admin API token's stream, the token revoked.
+	var tok struct {
+		Token string `json:"token"`
+		Info  struct {
+			ID int64 `json:"id"`
+		} `json:"info"`
+	}
+	e.do(e.super, "POST", "/api/admin/tokens", map[string]any{"name": "stream", "scope": "admin"}, 201, &tok)
+	ch, _ = openStream(t, e, http.DefaultClient, "/api/admin/events/stream", "Authorization", "Bearer "+tok.Token)
+	e.do(e.super, "DELETE", "/api/admin/tokens/"+itoa(int(tok.Info.ID)), nil, 200, nil)
+	ended("revoked token", ch, "after revoke")
+
+	// An app's stream, the app moved to the trash.
+	appID, appTok := e.app(map[string]any{"name": "streamer"})
+	ch, _ = openStream(t, e, http.DefaultClient, "/api/v1/events/stream", "Authorization", "Bearer "+appTok)
+	e.do(e.super, "DELETE", "/api/admin/apps/"+itoa(int(appID)), nil, 200, nil)
+	time.Sleep(eventStreamPoll)
+	e.st.AddEvent(ctx, store.NewEvent{Kind: "proxy", ServiceID: 1, AppID: appID, StatusCode: 200, Detail: "after trash"})
+	ended("trashed app", ch, "after trash")
+}
+
 type jobView struct {
 	Job store.Job `json:"job"`
 }

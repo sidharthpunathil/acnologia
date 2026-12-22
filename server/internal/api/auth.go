@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -421,9 +422,39 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 		sh, _ := r.Context().Value(sessionHashKey).(string)
 		_ = s.Store.DeleteUserSessions(r.Context(), u.ID, sh)
 		s.Store.AddAudit(r.Context(), u, "password.change", u.Email, "")
+		// This route takes only a session, so no token or connection is
+		// the caller's own.
+		s.revokeUserCredentials(r, u, 0, "")
 	}
 	nu, _ := s.Store.GetUser(r.Context(), u.ID)
 	writeJSON(w, 200, nu)
+}
+
+// revokeUserCredentials ends the API tokens and control MCP connections of
+// a user whose password changed, so what a stolen session minted ends with
+// it, and audits how many went.
+func (s *Server) revokeUserCredentials(r *http.Request, target *store.User, keepToken int64, keepGrant string) {
+	tokens, grants, err := s.Store.RevokeUserCredentials(r.Context(), target.ID, keepToken, keepGrant)
+	if err != nil {
+		slog.Error("revoke credentials after a password change failed", "user", target.ID, "err", err)
+		return
+	}
+	if tokens+grants > 0 {
+		s.Store.AddAudit(r.Context(), userFrom(r), "credentials.revoke", target.Email,
+			fmt.Sprintf("password changed: %d API tokens and %d control MCP connections revoked", tokens, grants))
+	}
+}
+
+// callerCredential is the admin API token id or control MCP grant id the
+// request authenticated with, or zero values for a session.
+func callerCredential(r *http.Request) (int64, string) {
+	if g, ok := r.Context().Value(controlGrantKey{}).(*store.OAuthGrant); ok && inControlOAuth(r) {
+		return 0, g.ID
+	}
+	if t, ok := r.Context().Value(tokenKey).(*store.AdminToken); ok {
+		return t.ID, ""
+	}
+	return 0, ""
 }
 
 // loginLimiter is a tiny attempt counter keyed by client address or account

@@ -75,17 +75,24 @@ func adminIdemNever(r *http.Request) bool {
 	return p == "/api/admin/backup" || (strings.HasPrefix(p, "/api/admin/keys/") && strings.HasSuffix(p, "/reveal"))
 }
 
-// adminIdemScope is who a key belongs to: the user, and the API token or
-// the user's dashboard sessions.
+// adminIdemScope is who a key belongs to: the user, the credential (an API
+// token, a control MCP connection, or the user's dashboard sessions) and the
+// role it acts with. A replay runs before the route's role check, so a
+// credential must never share a scope with one of a higher role: every
+// control MCP connection gets its own, and the role is part of it.
 func adminIdemScope(r *http.Request) string {
 	u := userFrom(r)
 	if u == nil {
 		return ""
 	}
-	if t, ok := r.Context().Value(tokenKey).(*store.AdminToken); ok {
-		return fmt.Sprintf("u%d|t%d", u.ID, t.ID)
+	tokenID, grantID := callerCredential(r)
+	switch {
+	case grantID != "":
+		return fmt.Sprintf("u%d|g%s|%s", u.ID, grantID, u.Role)
+	case r.Context().Value(tokenKey) != nil:
+		return fmt.Sprintf("u%d|t%d|%s", u.ID, tokenID, u.Role)
 	}
-	return fmt.Sprintf("u%d|session", u.ID)
+	return fmt.Sprintf("u%d|session|%s", u.ID, u.Role)
 }
 
 // adminIdemFingerprint hashes what makes a request the same request: its

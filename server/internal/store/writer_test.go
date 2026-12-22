@@ -339,3 +339,47 @@ func TestHiddenKeyEventsDeletedWithKey(t *testing.T) {
 		t.Fatalf("%d events of a hidden key left after its service went", n)
 	}
 }
+
+// An event for a hidden key written after the key is gone (the proxy
+// records a request once the upstream answers) is not stored, so it never
+// shows to admins and members once nothing marks it hidden. A deleted
+// visible key's late event is kept as before.
+func TestHiddenKeyLateEventStaysHidden(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	svc := testService(t, s)
+	byDelete := testKey(t, s, svc, "deleted", true)
+	byWipe := testKey(t, s, svc, "wiped", true)
+	vis := testKey(t, s, svc, "visible", false)
+	if err := s.DeleteKey(ctx, byDelete.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WipeKeys(ctx, []int64{byWipe.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteKey(ctx, vis.ID); err != nil {
+		t.Fatal(err)
+	}
+	svc2, err := s.CreateService(ctx, &Service{Slug: "svc2", Name: "Svc2", Provider: "custom", BaseURL: "http://127.0.0.1:1",
+		AuthType: "bearer", AuthName: "Authorization", Strategy: "round_robin", CooldownSec: 30, MaxAttempts: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byService := testKey(t, s, svc2, "service keys", true)
+	if err := s.DeleteServiceKeys(ctx, svc2.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []*Key{byDelete, byWipe, byService, vis} {
+		s.AddEvent(ctx, NewEvent{Kind: "proxy", ServiceID: k.ServiceID, KeyID: k.ID, StatusCode: 200, Cost: 1, Detail: k.Label})
+	}
+	evs, err := s.ListEvents(ctx, EventFilter{ExcludeHidden: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evs) != 1 || evs[0].KeyID == nil || *evs[0].KeyID != vis.ID {
+		t.Fatalf("events shown to a non-superadmin: %+v", evs)
+	}
+	if n, _ := s.CountEvents(ctx, time.Time{}, true); n != 1 {
+		t.Fatalf("%d events stored, want only the visible key's", n)
+	}
+}
