@@ -1423,12 +1423,16 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "self_delete", "you cannot delete yourself")
 		return
 	}
+	// Read the target under userMu, as updateUser does: one read before it
+	// could be stale by the time the count runs. The store refuses the
+	// last superadmin again in the delete's own transaction.
+	s.userMu.Lock()
 	target, err := s.Store.GetUser(r.Context(), id)
 	if err != nil {
+		s.userMu.Unlock()
 		writeStoreErr(w, err)
 		return
 	}
-	s.userMu.Lock()
 	if target.Role == store.RoleSuperadmin && !target.Disabled {
 		if n, _ := s.Store.CountSuperadmins(r.Context()); n <= 1 {
 			s.userMu.Unlock()
