@@ -176,7 +176,18 @@ type settingsCache struct {
 	s  *Settings
 }
 
-// Settings is the saved settings, or the defaults.
+// safeSettings stand in when the saved settings cannot be read: nothing runs
+// on a schedule and nothing applies on its own, so a failed read never turns
+// a saved "review" into "auto".
+func safeSettings() Settings {
+	s := Defaults()
+	s.Schedule, s.Apply = ScheduleOff, ApplyReview
+	return s
+}
+
+// Settings is the saved settings, or the defaults when none were saved.
+// When the read fails it is safeSettings for this call only, not cached; a
+// saved value that cannot be decoded is safeSettings until the next save.
 func (r *Refresher) Settings(ctx context.Context) Settings {
 	r.cache.mu.RLock()
 	c := r.cache.s
@@ -185,12 +196,18 @@ func (r *Refresher) Settings(ctx context.Context) Settings {
 		return clone(*c)
 	}
 	s := Defaults()
-	if raw := r.Store.GetMeta(ctx, metaKey); raw != "" {
+	raw, found, err := r.Store.LookupMeta(ctx, metaKey)
+	if err != nil {
+		slog.Warn("cannot read the provider refresh settings, nothing runs or applies on its own for now", "err", err)
+		return clone(safeSettings())
+	}
+	if found {
 		saved := Defaults()
 		if err := json.Unmarshal([]byte(raw), &saved); err == nil && saved.Normalize() == nil {
 			s = saved
 		} else {
-			slog.Warn("saved provider refresh settings are unreadable, using the defaults")
+			slog.Warn("saved provider refresh settings are unreadable: no schedule and every change goes to review until they are saved again")
+			s = safeSettings()
 		}
 	}
 	r.cache.mu.Lock()

@@ -61,16 +61,37 @@ type PriceSettings struct {
 type priceState struct {
 	mu sync.RWMutex
 	s  *PriceSettings
+	// write serializes the read, change and save of every writer, so two
+	// writers never save over each other's change.
+	write sync.Mutex
 }
 
-// Prices is the saved overrides.
+// Prices is the saved overrides. When they cannot be read it is the built
+// in table for this call only.
 func (a *Agent) Prices(ctx context.Context) PriceSettings {
+	ps, err := a.loadPrices(ctx)
+	if err != nil {
+		slog.Warn("cannot read the AI price overrides, using the built in table for now", "err", err)
+		return PriceSettings{Models: map[string]PriceOverride{}}
+	}
+	return ps
+}
+
+// loadPrices is a copy of the saved overrides. A failed read is an error and
+// is not cached, so a writer never saves the built in table over the
+// overrides it could not read. A saved value that cannot be decoded is the
+// built in table until the next save.
+func (a *Agent) loadPrices(ctx context.Context) (PriceSettings, error) {
 	a.prices.mu.RLock()
 	s := a.prices.s
 	a.prices.mu.RUnlock()
 	if s == nil {
 		var loaded PriceSettings
-		if raw := a.Store.GetMeta(ctx, metaPrices); raw != "" {
+		raw, found, err := a.Store.LookupMeta(ctx, metaPrices)
+		if err != nil {
+			return PriceSettings{}, err
+		}
+		if found && raw != "" {
 			if err := json.Unmarshal([]byte(raw), &loaded); err != nil {
 				slog.Warn("saved AI price overrides are unreadable, using the built in table", "err", err)
 				loaded = PriceSettings{}
@@ -88,7 +109,22 @@ func (a *Agent) Prices(ctx context.Context) PriceSettings {
 	for k, v := range s.Models {
 		out.Models[k] = v
 	}
-	return out
+	return out, nil
+}
+
+// updatePrices reads the saved overrides, lets change edit them and saves
+// the result, with no other writer in between. A change error saves nothing.
+func (a *Agent) updatePrices(ctx context.Context, change func(*PriceSettings) error) error {
+	a.prices.write.Lock()
+	defer a.prices.write.Unlock()
+	ps, err := a.loadPrices(ctx)
+	if err != nil {
+		return err
+	}
+	if err := change(&ps); err != nil {
+		return err
+	}
+	return a.savePrices(ctx, ps)
 }
 
 func (a *Agent) savePrices(ctx context.Context, p PriceSettings) error {
@@ -207,25 +243,41 @@ func (a *Agent) SetPrice(ctx context.Context, model string, o PriceOverride, by 
 	}
 	t := time.Now().UTC()
 	o.UpdatedAt, o.UpdatedBy = &t, by
-	ps := a.Prices(ctx)
 	var old *PriceOverride
-	if prev, ok := ps.Models[model]; ok {
-		old = &prev
+	err := a.updatePrices(ctx, func(ps *PriceSettings) error {
+		if prev, ok := ps.Models[model]; ok {
+			old = &prev
+		}
+		ps.Models[model] = o
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	ps.Models[model] = o
-	return old, a.savePrices(ctx, ps)
+	return old, nil
 }
 
 // ResetPrice drops a model's override, back to the built in table. It
 // returns the override it removed, nil when there was none.
 func (a *Agent) ResetPrice(ctx context.Context, model string) (*PriceOverride, error) {
-	ps := a.Prices(ctx)
-	prev, ok := ps.Models[model]
-	if !ok {
+	var old *PriceOverride
+	errNone := errors.New("no override")
+	err := a.updatePrices(ctx, func(ps *PriceSettings) error {
+		prev, ok := ps.Models[model]
+		if !ok {
+			return errNone
+		}
+		old = &prev
+		delete(ps.Models, model)
+		return nil
+	})
+	if errors.Is(err, errNone) {
 		return nil, nil
 	}
-	delete(ps.Models, model)
-	return &prev, a.savePrices(ctx, ps)
+	if err != nil {
+		return nil, err
+	}
+	return old, nil
 }
 
 // ModelPrice is one model's token prices, for the price refresh.
@@ -268,31 +320,33 @@ func (a *Agent) CurrentPrices(ctx context.Context) []ModelPrice {
 // ApplyPrices saves refreshed prices as overrides, keeping any context
 // window override, and marks the pricing page as read today.
 func (a *Agent) ApplyPrices(ctx context.Context, prices []ModelPrice, by string) error {
-	ps := a.Prices(ctx)
 	t := time.Now().UTC()
 	today := t.Format("2006-01-02")
-	for _, p := range prices {
-		o := ps.Models[p.Model]
-		o.Input, o.Output, o.CacheWrite, o.CacheRead = p.Input, p.Output, p.CacheWrite, p.CacheRead
-		o.SourceURL, o.CheckedAt, o.Source = p.SourceURL, today, "refresh"
-		o.UpdatedAt, o.UpdatedBy = &t, by
-		if err := validPrice(o); err != nil {
-			return fmt.Errorf("%s: %w", p.Model, err)
+	return a.updatePrices(ctx, func(ps *PriceSettings) error {
+		for _, p := range prices {
+			o := ps.Models[p.Model]
+			o.Input, o.Output, o.CacheWrite, o.CacheRead = p.Input, p.Output, p.CacheWrite, p.CacheRead
+			o.SourceURL, o.CheckedAt, o.Source = p.SourceURL, today, "refresh"
+			o.UpdatedAt, o.UpdatedBy = &t, by
+			if err := validPrice(o); err != nil {
+				return fmt.Errorf("%s: %w", p.Model, err)
+			}
+			ps.Models[p.Model] = o
 		}
-		ps.Models[p.Model] = o
-	}
-	ps.CheckedAt, ps.CheckedURL = today, firstURL(prices)
-	return a.savePrices(ctx, ps)
+		ps.CheckedAt, ps.CheckedURL = today, firstURL(prices)
+		return nil
+	})
 }
 
 // MarkPricesChecked records a read of the pricing page that changed nothing.
 func (a *Agent) MarkPricesChecked(ctx context.Context, source string) error {
-	ps := a.Prices(ctx)
-	ps.CheckedAt, ps.CheckedURL = time.Now().UTC().Format("2006-01-02"), source
-	if ps.CheckedURL == "" {
-		ps.CheckedURL = PricesSourceURL
-	}
-	return a.savePrices(ctx, ps)
+	return a.updatePrices(ctx, func(ps *PriceSettings) error {
+		ps.CheckedAt, ps.CheckedURL = time.Now().UTC().Format("2006-01-02"), source
+		if ps.CheckedURL == "" {
+			ps.CheckedURL = PricesSourceURL
+		}
+		return nil
+	})
 }
 
 // PricesCheckedAt is the last time the price refresh read the pricing page,

@@ -248,6 +248,15 @@
   addresses are refused like the plain ones. IPv4-compatible (`::/96`),
   local use NAT64 (`64:ff9b:1::/48`) and Teredo addresses are checked as
   the IPv4 they carry.
+- A failed read of the provider refresh settings no longer falls back to
+  the defaults (apply on their own, monthly) and keeps them until restart.
+  That call sees no schedule and review only, and the next read tries
+  again. Saved settings that cannot be decoded mean no schedule and review
+  only until they are saved again.
+- A failed read of the AI price overrides no longer caches the built in
+  table, so the next price check or edit cannot save it over the
+  overrides. Price edits, resets, applied price reviews and price checks
+  are serialized, so two at once both keep their change.
 
 ### Errors and discovery for agents
 
