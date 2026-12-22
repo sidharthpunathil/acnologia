@@ -165,21 +165,27 @@ func (s *scrubReader) Read(p []byte) (int, error) {
 // release moves scrubbed bytes from pending to out, which the caller has
 // emptied. At the end of the stream everything goes; before it, a tail that
 // may start the key stays, moved to the front of pending.
+//
+// A match is replaced only when it starts before that tail. One that starts
+// inside it may be the start of a longer form (a multi part key's part and
+// the part it extends), which the next read decides, as Bytes would on the
+// whole body.
 func (s *scrubReader) release(final bool) {
 	s.out, s.off = s.out[:0], 0
 	rest := s.pending
 	for {
+		hold := len(rest)
+		if !final {
+			hold -= keyPrefixTail(rest, s.forms)
+		}
 		at, n := firstForm(rest, s.forms)
-		if at < 0 {
+		if at < 0 || at >= hold {
+			s.out = append(s.out, rest[:hold]...)
+			rest = rest[hold:]
 			break
 		}
 		s.out = append(append(s.out, rest[:at]...), scrubMark...)
 		rest = rest[at+n:]
 	}
-	keep := 0
-	if !final {
-		keep = keyPrefixTail(rest, s.forms)
-	}
-	s.out = append(s.out, rest[:len(rest)-keep]...)
-	s.pending = s.pending[:copy(s.pending, rest[len(rest)-keep:])]
+	s.pending = s.pending[:copy(s.pending, rest)]
 }
