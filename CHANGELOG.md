@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Security fixes
+
+**cli**
+
+- `acn proxy env` quotes every value for the shell and refuses a proxy URL
+  that is not a plain http(s) host and port, so a hostile server cannot run
+  commands in a shell that evaluates the output.
+- `acn proxy env` and `acn run` name the CA files from the fingerprint's hex
+  digits only, so a server cannot write files outside the CLI's folder.
+- `acn oauth connect` opens only http or https sign in links, and prints the
+  link and the `acn proxy` setup with control characters escaped.
+- `acn run` sends `ACN_APP_TOKEN` only to the server it belongs to
+  (`ACN_APP_TOKEN_URL`, else `ACNOLOGIA_URL`, else the one saved server).
+  With several servers saved and neither variable set, it asks for
+  `ACN_APP_TOKEN_URL` or `--token`.
+- The MCP bridge drops its extra headers, the site password among them, from
+  a redirect to another origin, on the notification stream as well.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`
