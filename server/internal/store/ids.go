@@ -26,6 +26,14 @@ const (
 	// id the events carry.
 	appTokensHighWater = `SELECT MAX(COALESCE((SELECT CAST(v AS INTEGER) FROM meta WHERE k='app_tokens_seq'),0),
 		COALESCE((SELECT MAX(id) FROM app_tokens),0))`
+	// usersHighWater keeps a deleted user's id from going to a new user,
+	// who would otherwise inherit what is still filed under it: the jobs it
+	// started (a superadmin's key check results list hidden keys) and its
+	// audit trail. The audit and jobs ids cover users deleted before the
+	// counter existed.
+	usersHighWater = `SELECT MAX(COALESCE((SELECT CAST(v AS INTEGER) FROM meta WHERE k='users_seq'),0),
+		COALESCE((SELECT MAX(id) FROM users),0), COALESCE((SELECT MAX(created_by) FROM jobs),0),
+		COALESCE((SELECT MAX(user_id) FROM audit),0))`
 )
 
 // App tokens never reuse an id either: events.token_id records which token

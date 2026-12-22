@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A new app never takes a deleted app's id, so it never shows the deleted
@@ -96,5 +98,58 @@ func TestIDHighWaterPlans(t *testing.T) {
 		if plan := explain(t, s.DB, c.q); !strings.Contains(plan, c.want) {
 			t.Errorf("plan %q does not use %s", plan, c.want)
 		}
+	}
+}
+
+// A new user never takes a deleted user's id, so they never see the jobs
+// the deleted user started (a superadmin's key checks list hidden keys)
+// or replay the deleted user's kept admin write answers.
+func TestUserIDsAreNotReused(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	mk := func(email string, role Role) *User {
+		u, err := s.CreateUser(ctx, email, "", "h", role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	mk("a@x.io", RoleSuperadmin)
+	b := mk("b@x.io", RoleSuperadmin)
+	if _, err := s.CreateJob(ctx, "keys.check_all", "", b.ID, b.Email, "dashboard"); err != nil {
+		t.Fatal(err)
+	}
+	scope := "u" + strconv.FormatInt(b.ID, 10) + "|session|superadmin"
+	if _, ok, err := s.ClaimAdminIdem(ctx, scope, "k", "fp", time.Minute); err != nil || !ok {
+		t.Fatal("claim", err)
+	}
+	if err := s.DeleteUser(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM admin_idempotency WHERE scope=?`, scope).Scan(&kept)
+	if kept != 0 {
+		t.Fatalf("%d kept answers outlived their user", kept)
+	}
+	c := mk("c@x.io", RoleMember)
+	if c.ID <= b.ID {
+		t.Fatalf("user id %d after deleting %d", c.ID, b.ID)
+	}
+	if jobs, err := s.ListJobs(ctx, JobFilter{CreatedBy: c.ID}); err != nil || len(jobs) != 0 {
+		t.Fatalf("new user sees %d jobs (%v)", len(jobs), err)
+	}
+	// Once the jobs are pruned too, the counter still holds.
+	if _, err := s.DB.Exec(`DELETE FROM jobs; DELETE FROM audit`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteUser(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if d := mk("d@x.io", RoleMember); d.ID <= c.ID {
+		t.Fatalf("user id %d after deleting %d", d.ID, c.ID)
+	}
+	// An email clash still fails.
+	if _, err := s.CreateUser(ctx, "D@x.io", "", "h", RoleMember); err == nil {
+		t.Fatal("duplicate email accepted")
 	}
 }

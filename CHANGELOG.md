@@ -52,6 +52,10 @@
   the role it acts with. Before, all of a person's control MCP connections
   shared one scope, so a read connection sending an admin connection's key
   got its answer back, a new app token included.
+- A new user never takes a deleted user's id. SQLite handed the newest
+  deleted user's id out again, and the new user then saw the jobs the old
+  one started (a superadmin's key checks list hidden keys). Deleting a user
+  also drops the admin write answers kept for their Idempotency-Keys.
 
 ### Errors and discovery for agents
 
