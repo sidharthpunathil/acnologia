@@ -490,7 +490,10 @@ reconnects with its cursor. Notifications arrive as soon as they are
 recorded; other events within about a second. A server holds at most 64
 open streams and 4 per person or app; past that it answers 503
 `too_many_streams` with `Retry-After`. Streams end when the server shuts
-down.
+down, and within about a second of the caller losing access: a session that
+ended, a revoked token, a person disabled, deleted or given another role, or
+an app that was disabled, trashed or given other services. A reconnect then
+gets what the caller may see now.
 
 ### Jobs
 

@@ -56,6 +56,11 @@
   deleted user's id out again, and the new user then saw the jobs the old
   one started (a superadmin's key checks list hidden keys). Deleting a user
   also drops the admin write answers kept for their Idempotency-Keys.
+- Event streams check the caller again about once a second and end when
+  access does: a revoked token or ended session, a person disabled, deleted
+  or given another role, or an app disabled, trashed or limited to other
+  services. Before, a demoted superadmin's open stream kept sending hidden
+  keys' events for up to an hour.
 
 ### Errors and discovery for agents
 

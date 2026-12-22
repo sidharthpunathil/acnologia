@@ -17,19 +17,29 @@ const tokenKey ctxKey = 100
 // tokenUser authenticates an admin API token. The request acts as the
 // token's owner with the lower of the owner's role and the token's scope.
 func (s *Server) tokenUser(w http.ResponseWriter, r *http.Request, tok string, next http.Handler) {
-	t, owner, err := s.Store.TokenByHash(r.Context(), crypto.SHA256(tok))
+	t, u, err := s.adminTokenUser(r.Context(), tok)
 	if err != nil {
 		writeErr(w, 401, "unauthenticated", "this admin API token is invalid, expired or revoked; run acn login for a new one")
 		return
+	}
+	ctx := context.WithValue(r.Context(), userKey, u)
+	ctx = context.WithValue(ctx, tokenKey, t)
+	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// adminTokenUser finds a live admin API token and the person it acts as,
+// their role lowered to the token's scope.
+func (s *Server) adminTokenUser(ctx context.Context, tok string) (*store.AdminToken, *store.User, error) {
+	t, owner, err := s.Store.TokenByHash(ctx, crypto.SHA256(tok))
+	if err != nil {
+		return nil, nil, err
 	}
 	role, _ := store.ScopeRole(t.Scope)
 	u := *owner
 	if !role.AtLeast(u.Role) {
 		u.Role = role
 	}
-	ctx := context.WithValue(r.Context(), userKey, &u)
-	ctx = context.WithValue(ctx, tokenKey, t)
-	next.ServeHTTP(w, r.WithContext(ctx))
+	return t, &u, nil
 }
 
 // sessionOnly refuses requests authenticated with an API token.
