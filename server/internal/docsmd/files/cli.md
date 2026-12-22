@@ -163,6 +163,7 @@ acn services --json | jq -r '.services[] | select(.key_counts.available == 0) | 
 | `acn breaker <service> [--reset]` | The service's circuit breaker, or close it. |
 | `acn cache purge <service>` | Drop the service's cached responses. |
 | `acn usage <app-id>` | An app's requests, spend and limits today and this month. |
+| `acn spend [--days n] [--day YYYY-MM-DD] [-n 20]` | Why money was spent, largest first: one line per app, service and endpoint (ids folded to `{id}`), and per Claude feature and what it ran for. |
 | `acn try <service> [METHOD] <path> [--data json\|@file\|@-] [--app a] [--read-only]` | Send one request through the proxy the way an app's request goes, as the internal Try it app or `--app`, and print the body. Status, latency and the app go to stderr. The method is GET, or POST with `--data`. See [Try it](api.md#try-it). |
 | `acn demo [status\|load\|remove] [--force]` | [Demo data](api.md#demo-data): a service backed by a fake provider, two keys and an app, so a first call works before you have a real key. `load` prints the app's token once; `--force` loads it on a server that already has services. Needs the superadmin role. |
 | `acn apps` | Apps with their mode, whether they are on, token count and allowed services. |

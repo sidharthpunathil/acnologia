@@ -62,6 +62,7 @@ Commands:
   breaker <service> [--reset]    circuit breaker state, or close it
   cache purge <service>          drop cached responses of a service
   usage <app-id>                 an app's requests, spend and limits
+  spend [--days n] [--day d]     why money was spent: by app, service and endpoint, and Claude feature
   try <service> [METHOD] <path> [--data json|@file|@-] [--app a] [--read-only]
                                  send one request through the proxy and show the answer
   demo [status|load|remove] [--force]
@@ -327,6 +328,8 @@ func (c *cli) run(args []string) error {
 		return fmt.Errorf("usage: %s cache purge <service>", c.name())
 	case "usage":
 		return c.usage(args[1:])
+	case "spend":
+		return c.spend(args[1:])
 	case "mcp":
 		return c.mcp(args[1:])
 	case "proxy":
@@ -1183,6 +1186,73 @@ func (c *cli) usage(args []string) error {
 	fmt.Fprintf(c.out, "This month  %d requests%s, $%.4f%s\n", u.MonthRequests, of(l.MonthlyRequests), u.MonthCost, ofUSD(l.MonthlyBudget))
 	if out.LimitHit != nil {
 		fmt.Fprintf(c.out, "Blocked     %s limit reached, resets %s\n", clean(strings.ReplaceAll(out.LimitHit.Limit, "_", " ")), out.LimitHit.ResetAt.Local().Format(time.RFC1123))
+	}
+	return nil
+}
+
+// spend prints why money was spent over the last days or on one UTC day,
+// largest first, from GET /api/admin/usage/explain.
+func (c *cli) spend(args []string) error {
+	fs := flag.NewFlagSet("spend", flag.ContinueOnError)
+	fs.SetOutput(c.err)
+	days := fs.Int("days", 30, "last N UTC days, today included")
+	day := fs.String("day", "", "one UTC day, YYYY-MM-DD")
+	limit := fs.Int("n", 20, "reasons to print")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q := url.Values{}
+	if *day != "" {
+		q.Set("day", *day)
+	} else {
+		q.Set("days", strconv.Itoa(*days))
+	}
+	var out struct {
+		Since       string  `json:"since"`
+		Until       string  `json:"until"`
+		TotalUSD    float64 `json:"total_usd"`
+		ProviderUSD float64 `json:"provider_usd"`
+		AIUSD       float64 `json:"ai_usd"`
+		Unpriced    int64   `json:"unpriced_requests"`
+		Reasons     []struct {
+			Why     string  `json:"why"`
+			CostUSD float64 `json:"cost_usd"`
+			Share   float64 `json:"share"`
+		} `json:"reasons"`
+		Other *struct {
+			Why     string  `json:"why"`
+			CostUSD float64 `json:"cost_usd"`
+			Share   float64 `json:"share"`
+		} `json:"other"`
+	}
+	if done, err := c.callJSON("GET", "/api/admin/usage/explain?"+q.Encode(), &out); done || err != nil {
+		return err
+	}
+	span := out.Since
+	if out.Until != out.Since {
+		span += " to " + out.Until
+	}
+	fmt.Fprintf(c.out, "%s (UTC): $%.4f, providers $%.4f, Claude $%.4f\n", clean(span), out.TotalUSD, out.ProviderUSD, out.AIUSD)
+	shown := 0
+	for _, r := range out.Reasons {
+		if r.CostUSD <= 0 {
+			continue
+		}
+		if shown == *limit {
+			fmt.Fprintf(c.out, "  ... more with -n or --json\n")
+			break
+		}
+		fmt.Fprintf(c.out, "  $%9.4f %5.1f%%  %s\n", r.CostUSD, r.Share*100, clean(r.Why))
+		shown++
+	}
+	if out.Other != nil && out.Other.CostUSD > 0 {
+		fmt.Fprintf(c.out, "  $%9.4f %5.1f%%  %s\n", out.Other.CostUSD, out.Other.Share*100, clean(out.Other.Why))
+	}
+	if shown == 0 {
+		fmt.Fprintln(c.out, "  nothing cost money")
+	}
+	if out.Unpriced > 0 {
+		fmt.Fprintf(c.out, "%d requests had no price and are not counted.\n", out.Unpriced)
 	}
 	return nil
 }

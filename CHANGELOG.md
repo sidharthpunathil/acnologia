@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Where the money went
+
+- The Usage page explains spend: each line is one app calling one endpoint
+  of a service, or one Claude feature and what it ran for (an Assistant
+  conversation, a provider build, a refresh), with its cost and share,
+  largest first. Pick the whole range or one day. Ids in paths fold into
+  `{id}`, so one endpoint is one line, named by the offer that priced it.
+- `GET /api/admin/usage/explain?days=30` or `?day=YYYY-MM-DD`, the
+  `explain_spend` control MCP tool and `acn spend [--days n] [--day d]`
+  give agents and scripts the same answer.
+
 ### One key at a time
 
 - New `sequential` strategy: every request goes to one key, and the next

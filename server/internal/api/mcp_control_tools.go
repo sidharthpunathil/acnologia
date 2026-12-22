@@ -349,6 +349,9 @@ func buildCtlTools() []ctlTool {
 		{Name: "usage_report", Title: "Usage report", Group: "overview", Kind: ctlRead, Role: m, Method: get, Path: "/api/admin/usage",
 			Desc:  "Requests, errors and spend per day, service and app over the last days, plus AI spend.",
 			Props: map[string]any{"days": iProp("Days to cover, default 30")}, Query: []string{"days"}},
+		{Name: "explain_spend", Title: "Explain spend", Group: "overview", Kind: ctlRead, Role: m, Method: get, Path: "/api/admin/usage/explain",
+			Desc:  "Why money was spent, largest first: each reason is one app calling one endpoint of a service (ids in paths folded to {id}, named by the offer that priced it, with the keys used), or one Claude feature and what it ran for (an Assistant conversation, a provider build, a refresh). Each reason has a one sentence 'why', its cost and its share of the total. Give day (YYYY-MM-DD, UTC) for one day, or days for the last N days.",
+			Props: map[string]any{"days": iProp("Last N UTC days, today included; default 30"), "day": sProp("One UTC day, YYYY-MM-DD; overrides days")}, Query: []string{"days", "day"}},
 		{Name: "list_events", Title: "List events", Group: "overview", Kind: ctlRead, Role: m, Method: get, Path: "/api/admin/events",
 			Desc: "Request and health check events, newest first, paging through up to 500 of them. To follow new events, keep next_cursor and call again with after_id set to it: " +
 				"you get only the events after it, oldest first, and a new next_cursor.",
