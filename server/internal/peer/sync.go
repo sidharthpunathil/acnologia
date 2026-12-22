@@ -169,7 +169,7 @@ func (y *Syncer) Connect(ctx context.Context, code, prefix string, trusted bool,
 	if res.Owner.ID != owner.ID || res.Owner.PublicKey != owner.PublicKey {
 		return nil, errors.New("the owner answered with a different identity")
 	}
-	if !store.IsAppToken(res.Token) {
+	if !store.WellFormedAppToken(res.Token) {
 		return nil, errors.New("the owner sent no usable token")
 	}
 	enc, err := y.Box.Encrypt(res.Token)

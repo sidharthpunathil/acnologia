@@ -799,7 +799,10 @@ docs say so plainly.
   redactor's list like any stored key. Because that list masks text
   everywhere, the receiver refuses a handed over secret shorter than 16
   characters or with spaces or non printable characters, so an owner cannot
-  blank arbitrary words in the receiver's records.
+  blank arbitrary words in the receiver's records. The list also holds a
+  key's parts (JSON fields, the password of `login:password`), so each part
+  must pass the same rule, and the share token an owner sends at redeem must
+  be an app token as Acnologia mints it (`acn_` and base64url only).
 - **An up to N scope hands over at most N keys, ever.** A key handed over
   cannot be taken back, so for a handover share a key that leaves rotation
   keeps its place in the scope: the receiver gets a new key only while fewer

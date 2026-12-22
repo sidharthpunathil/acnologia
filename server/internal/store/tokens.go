@@ -139,6 +139,30 @@ func IsAppToken(tok string) bool {
 	return strings.HasPrefix(tok, AppTokenPrefix) || strings.HasPrefix(tok, legacyAppTokenPrefix)
 }
 
+// WellFormedAppToken reports whether tok is an app token as this server
+// mints them: the prefix, then at least 32 base64url characters and nothing
+// else. IsAppToken only routes by prefix; this is for a token another server
+// hands over, which is kept and masked as a secret, so it must not be a
+// phrase.
+func WellFormedAppToken(tok string) bool {
+	rest, ok := strings.CutPrefix(tok, AppTokenPrefix)
+	if !ok {
+		if rest, ok = strings.CutPrefix(tok, legacyAppTokenPrefix); !ok {
+			return false
+		}
+	}
+	if len(rest) < 32 || len(rest) > 256 {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // IsAdminToken reports whether tok looks like an admin API token, new or legacy.
 func IsAdminToken(tok string) bool {
 	return strings.HasPrefix(tok, AdminTokenPrefix) || strings.HasPrefix(tok, legacyAdminTokenPrefix)
