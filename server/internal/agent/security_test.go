@@ -98,7 +98,7 @@ func TestRegistrableDomain(t *testing.T) {
 		// Shared hosting: a tenant is its own domain, the platform is nobody's.
 		"acme.vercel.app": "acme.vercel.app", "api.acme.vercel.app": "api.acme.vercel.app",
 		"x.github.io": "x.github.io", "abc.supabase.co": "abc.supabase.co", "vercel.app": "",
-		"203.0.113.5": "203.0.113.5",
+		"203.0.113.5": "203.0.113.5", "a.web.val.run": "a.web.val.run", "co.uk": "",
 	} {
 		if got := RegistrableDomain(in); got != want {
 			t.Errorf("RegistrableDomain(%s) = %q, want %q", in, got, want)
@@ -112,7 +112,11 @@ func TestPinKeyHostOnSharedHosting(t *testing.T) {
 	for from, cases := range map[string]map[string]bool{
 		"https://acme.vercel.app/docs": {"https://acme.vercel.app": true, "https://api.acme.vercel.app": true, "https://evil.vercel.app": false},
 		"https://user.github.io":       {"https://user.github.io/api": true, "https://other.github.io": false},
-		"http://203.0.113.5/docs":      {"http://203.0.113.5": true, "http://198.51.113.5": false, "http://x.203.0.113.5": false},
+		// Platforms only the public suffix list names.
+		"https://acme.web.val.run/docs":              {"https://acme.web.val.run": true, "https://evil.web.val.run": false},
+		"https://y.lambda-url.us-east-1.on.aws/docs": {"https://y.lambda-url.us-east-1.on.aws": true, "https://x.lambda-url.us-east-1.on.aws": false},
+		"https://team.bitbucket.io":                  {"https://team.bitbucket.io/api": true, "https://other.bitbucket.io": false},
+		"http://203.0.113.5/docs":                    {"http://203.0.113.5": true, "http://198.51.113.5": false, "http://x.203.0.113.5": false},
 	} {
 		run, err := a.Store.CreateRun(ctx, &store.AgentRun{Kind: "create_provider", Status: "running",
 			Input: store.AgentInput{URLs: []string{from}}})
@@ -143,6 +147,30 @@ func TestPinKeyHostOnSharedHosting(t *testing.T) {
 	}
 	if msg := a.pinKeyHost(ctx, su, "https://xyz.supabase.co"); msg == "" {
 		t.Error("another supabase tenant allowed")
+	}
+}
+
+// The model picks base_url's scheme as well as its host: the test key goes
+// over plain http only to a host the operator gave as http.
+func TestPinKeyHostRefusesPlainHTTP(t *testing.T) {
+	a := newTestAgent(t)
+	ctx := context.Background()
+	for from, cases := range map[string]map[string]bool{
+		"https://docs.example.com":  {"https://api.example.com": true, "http://api.example.com": false, "http://docs.example.com": false},
+		"http://docs.example.com/a": {"http://docs.example.com/v1": true, "http://api.example.com": false, "https://api.example.com": true},
+		"http://10.0.0.5:8080/docs": {"http://10.0.0.5:8080": true},
+	} {
+		run, err := a.Store.CreateRun(ctx, &store.AgentRun{Kind: "create_provider", Status: "running",
+			Input: store.AgentInput{URLs: []string{from}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &runState{run: run, testKey: "sk-test"}
+		for u, ok := range cases {
+			if got := a.pinKeyHost(ctx, s, u) == ""; got != ok {
+				t.Errorf("from %s: pinKeyHost(%s) allowed=%v, want %v", from, u, got, ok)
+			}
+		}
 	}
 }
 

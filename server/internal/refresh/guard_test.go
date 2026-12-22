@@ -93,6 +93,16 @@ func TestAutoApplyBoundsWhatAppliesAlone(t *testing.T) {
 			return o
 		}, false},
 		"removed offer": {func(o []providers.Offer) []providers.Offer { return o[:1] }, false},
+		// A page that says the limits are gone does not stop the pacer on
+		// its own.
+		"dropped limits": {func(o []providers.Offer) []providers.Offer {
+			o[0].Limits = nil
+			return o
+		}, false},
+		"dropped concurrency": {func(o []providers.Offer) []providers.Offer {
+			o[0].Concurrency = 0
+			return o
+		}, false},
 	}
 	for name, c := range cases {
 		next := c.mut(guardOffers())
@@ -203,5 +213,94 @@ func TestCleanOffers(t *testing.T) {
 	}
 	if got[1].SourceURL != "" || got[2].SourceURL != "https://vendor.example/pricing" {
 		t.Fatalf("urls: %q %q", got[1].SourceURL, got[2].SourceURL)
+	}
+}
+
+// Auto applied prices are bounded against the last reviewed price, so they
+// cannot drift another 4x on every run.
+func TestAutoAppliedPricesDoNotCompound(t *testing.T) {
+	e := newTEnv(t)
+	ctx := context.Background()
+	e.service("serpapi", store.StatusActive)
+	base, _ := e.st.GetProvider(ctx, "serpapi")
+	bspec, _ := providers.DecodeSpec(base.Spec)
+	if len(bspec.Offers) == 0 || bspec.Offers[0].Price == nil || bspec.Offers[0].Price.Amount <= 0 {
+		t.Fatalf("serpapi needs a priced first offer: %+v", bspec.Offers)
+	}
+	e.ai.answer = func(p *store.Provider, spec *providers.Spec) (*agent.OffersResult, error) {
+		o := stamp(spec.Offers)
+		pr := *o[0].Price
+		pr.Amount *= 0.3
+		o[0].Price, o[0].SourceURL = &pr, "https://serpapi.com/pricing"
+		return &agent.OffersResult{Verified: true, Offers: o, CostUSD: 0.01}, nil
+	}
+	run := runAndWait(t, e, store.RefreshByHand)
+	if it := items(t, e, run.ID)["serpapi"]; it.Status != store.ItemApplied {
+		t.Fatalf("first move: %+v", it)
+	}
+	e.save(func(s *Settings) { s.StaleDays = 0 })
+	run = runAndWait(t, e, store.RefreshByHand)
+	if it := items(t, e, run.ID)["serpapi"]; it.Status != store.ItemReview {
+		t.Fatalf("second move applied on its own: %+v", it)
+	}
+	rv, _ := e.st.ListRefreshReviews(ctx, store.ReviewPending, 10)
+	if len(rv) != 1 || !strings.Contains(rv[0].Reason, "last reviewed price") {
+		t.Fatalf("reviews: %+v", rv)
+	}
+}
+
+// An automatic change keeps the stored order of offers: the first match
+// prices a request, so a reorder waits for review like any retargeting.
+func TestAutoApplyKeepsStoredOfferOrder(t *testing.T) {
+	cur := []providers.Offer{
+		{Name: "Premium", Match: &providers.OfferMatch{Path: "/v1/premium"}, Price: &providers.Price{Amount: 0.05, Unit: "request"}},
+		{Name: "Basic", Match: &providers.OfferMatch{Path: "/v1"}, Price: &providers.Price{Amount: 0.001, Unit: "request"}},
+	}
+	next := []providers.Offer{
+		{Name: "basic", Match: &providers.OfferMatch{Path: "/v1"}, Price: &providers.Price{Amount: 0.001, Unit: "request"}, CheckedAt: "2027-01-15"},
+		{Name: "Premium", Match: &providers.OfferMatch{Path: "/v1/premium"}, Price: &providers.Price{Amount: 0.04, Unit: "request"},
+			SourceURL: "https://vendor.example/pricing", CheckedAt: "2027-01-15"},
+	}
+	got := mergeApproved(cur, next)
+	if len(got) != 2 || got[0].Name != "Premium" || got[1].Name != "Basic" {
+		t.Fatalf("order: %+v", got)
+	}
+	if got[0].Price.Amount != 0.04 || got[0].SourceURL != "https://vendor.example/pricing" || got[1].CheckedAt != "2027-01-15" {
+		t.Fatalf("approved fields not copied: %+v", got)
+	}
+}
+
+func TestAutoApplyPublishesStoredOrder(t *testing.T) {
+	e := newTEnv(t)
+	ctx := context.Background()
+	e.service("serpapi", store.StatusActive)
+	before, _ := e.st.GetProvider(ctx, "serpapi")
+	bspec, _ := providers.DecodeSpec(before.Spec)
+	if len(bspec.Offers) < 2 {
+		t.Fatalf("serpapi needs two offers: %+v", bspec.Offers)
+	}
+	e.ai.answer = func(p *store.Provider, spec *providers.Spec) (*agent.OffersResult, error) {
+		o := stamp(spec.Offers)
+		pr := *o[0].Price
+		pr.Amount *= 1.2
+		o[0].Price, o[0].SourceURL = &pr, "https://serpapi.com/pricing"
+		for i, j := 0, len(o)-1; i < j; i, j = i+1, j-1 {
+			o[i], o[j] = o[j], o[i]
+		}
+		return &agent.OffersResult{Verified: true, Offers: o, CostUSD: 0.01}, nil
+	}
+	run := runAndWait(t, e, store.RefreshByHand)
+	if it := items(t, e, run.ID)["serpapi"]; it.Status != store.ItemApplied {
+		t.Fatalf("item: %+v", it)
+	}
+	after, _ := e.st.GetProvider(ctx, "serpapi")
+	aspec, _ := providers.DecodeSpec(after.Spec)
+	for i := range bspec.Offers {
+		if aspec.Offers[i].Name != bspec.Offers[i].Name {
+			t.Fatalf("offer %d is %q, want %q: the model's order was published", i, aspec.Offers[i].Name, bspec.Offers[i].Name)
+		}
+	}
+	if aspec.Offers[0].Price.Amount <= bspec.Offers[0].Price.Amount {
+		t.Fatal("the approved price change was not applied")
 	}
 }
