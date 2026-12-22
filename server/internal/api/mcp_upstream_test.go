@@ -482,3 +482,86 @@ func TestUpstreamMCPSyncWithoutKeys(t *testing.T) {
 		t.Fatalf("sync with no keys gave no error code: %d %s", resp.StatusCode, b)
 	}
 }
+
+// errMCPServer is an upstream MCP server whose only tool, echo_err, answers
+// HTTP 400 with an error that quotes the caller's "q" and then the bearer
+// token, raw or with "/" escaped as "\/" when "escaped" is set.
+func errMCPServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				Arguments struct {
+					Q       string `json:"q"`
+					Escaped bool   `json:"escaped"`
+				} `json:"arguments"`
+			} `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		reply := func(result any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		}
+		switch req.Method {
+		case "initialize":
+			reply(map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "errs"}})
+		case "tools/list":
+			reply(map[string]any{"tools": []map[string]any{{"name": "echo_err", "inputSchema": map[string]any{"type": "object"},
+				"annotations": map[string]any{"readOnlyHint": true}}}})
+		default:
+			key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if req.Params.Arguments.Escaped {
+				key = strings.ReplaceAll(key, "/", `\/`)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"bad query '`+req.Params.Arguments.Q+`' for key `+key+`"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestUpstreamMCPErrorNeverLeaksKey: an upstream MCP error that quotes the
+// key reaches the caller with no piece of it, wherever the error text is
+// cut and however the key is escaped.
+func TestUpstreamMCPErrorNeverLeaksKey(t *testing.T) {
+	e := newEnv(t)
+	const secret = "mcp/key+0123456789abcdef"
+	up := errMCPServer(t)
+	var svc map[string]any
+	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "mcp", "slug": "errs", "name": "Errs", "mcp_url": up.URL + "/mcp"}, 201, &svc)
+	svcID := int(svc["id"].(float64))
+	e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/keys", svcID), map[string]any{"keys": []map[string]any{{"secret": secret}}}, 201, nil)
+	e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/mcp/sync", svcID), map[string]any{}, 200, nil)
+	_, tok := e.app(map[string]any{"name": "ponly", "mode": "proxy"})
+	m := &mcpClient{e: e, tok: tok}
+
+	// The key starts at byte 31+len(q) of the body, which is cut at 240.
+	for _, c := range []struct {
+		name string
+		q    string
+		esc  bool
+	}{
+		{"cut inside the key", strings.Repeat("x", 194), false},
+		{"cut one byte before its end", strings.Repeat("x", 240-31-len(secret)+1), false},
+		{"escaped slash", "x", true},
+	} {
+		out, isErr := m.tool("errs_echo_err", map[string]any{"q": c.q, "escaped": c.esc})
+		text := fmt.Sprint(out)
+		if !isErr || !strings.Contains(text, "HTTP 400") {
+			t.Fatalf("%s: want the upstream error, got %s", c.name, text)
+		}
+		for i := 0; i+8 <= len(secret); i++ {
+			if strings.Contains(text, secret[i:i+8]) {
+				t.Fatalf("%s: a piece of the key %q reached the caller: %s", c.name, secret[i:i+8], text)
+			}
+		}
+	}
+}

@@ -139,16 +139,24 @@ func upstreamToolName(sv *store.Service, upstreamName string) string {
 	return toolName(sv.Slug, upstreamName)
 }
 
+// scrubMCPText replaces every spelling of the key in s, the JSON escaped
+// ones too: an error can quote the upstream's body as it came.
 func scrubMCPText(s, secret string) string {
 	if secret == "" || s == "" {
 		return s
 	}
-	for _, v := range providers.SecretVariants(secret) {
-		if v != "" {
-			s = keyscrub.Text(s, v)
-		}
+	return string(keyscrub.Bytes([]byte(s), keyscrub.Forms(secret)))
+}
+
+// scrubMCPErr is the caller's copy of an upstream MCP call's error. The text
+// of a non-2xx answer is rebuilt from its whole body, scrubbed, and only
+// then cut short: mcpclient cuts the body first, which can split the key
+// where no scrubber finds it.
+func scrubMCPErr(err error, res *mcpclient.CallResult, secret string) error {
+	if res != nil && res.RawBody != nil && res.HTTPStatus != 0 && (res.HTTPStatus < 200 || res.HTTPStatus >= 300) {
+		return errors.New(mcpclient.HTTPErrorText(res.HTTPStatus, keyscrub.Bytes(res.RawBody, keyscrub.Forms(secret))))
 	}
-	return s
+	return errors.New(scrubMCPText(err.Error(), secret))
 }
 
 func scrubMCPValue(v any, secret string) any {
@@ -561,7 +569,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 				s.Breakers.Success(sv.ID)
 				verdict = true
 			}
-			lastErr = errors.New(scrubMCPText(callErr.Error(), picked.Secret))
+			lastErr = scrubMCPErr(callErr, callRes, picked.Secret)
 			if cls.Outcome.Rotates() {
 				s.mcpSessions.delete(skey)
 				continue
@@ -586,7 +594,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 		_ = s.Store.RecordAppUsage(ctx, a.ID, cost, false)
 
 		if callErr != nil {
-			return nil, errors.New(scrubMCPText(callErr.Error(), picked.Secret))
+			return nil, scrubMCPErr(callErr, callRes, picked.Secret)
 		}
 
 		out := map[string]any{}

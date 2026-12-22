@@ -12,6 +12,9 @@
 - Token cost reads the request's `model` key exactly, so a `MODEL` the
   upstream ignores no longer sets the price, and when the answer names a
   dearer model than the request, the dearer one is charged.
+- An upstream MCP server's error is scrubbed of the key before it is cut
+  short, and its JSON escaped spellings are scrubbed too, so no piece of
+  the key reaches the caller.
 
 ### Errors and discovery for agents
 
