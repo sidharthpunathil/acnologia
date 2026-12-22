@@ -150,9 +150,12 @@ must never see. Two flags enforce this:
 
 - **`apps.lease_hidden`**: only apps a superadmin marked may use hidden keys,
   through a lease or the proxy. Admins cannot set it. When anyone other than a
-  superadmin rotates the app's tokens or adds a token, the flag is cleared,
-  because that person now holds a working token. An app edit writes only the
-  fields it sends, so a slow edit cannot bring the flag back after that.
+  superadmin rotates the app's tokens, adds a token or connects an MCP client
+  to the app, the flag is cleared, because that person now holds a working
+  credential. The clear is written with the token, and with the connection
+  when its code is redeemed, so a superadmin turning the flag on in the
+  meantime cannot leave it on. An app edit writes only the fields it sends,
+  so a slow edit cannot bring the flag back after that.
 - **`services.target_trusted`**: when a service's base URL, auth placement,
   provider or egress proxy changes without a superadmin confirming it, the
   service becomes untrusted, and hidden keys are not sent to it by the proxy,
@@ -212,7 +215,7 @@ the service's own base URL.
 | Provider keys | AES-256-GCM with a random nonce per write, plus a keyed HMAC fingerprint for duplicate detection |
 | AI run test keys | Same encryption, wiped when the run ends |
 | Passwords | bcrypt (10 to 72 characters) |
-| Session and app tokens | SHA-256 of 32 random bytes. An app can hold several tokens in `app_tokens`, each revocable and optionally expiring; a revoked or expired token gets 401. |
+| Session and app tokens | SHA-256 of 32 random bytes. An app can hold several tokens in `app_tokens`, each revocable and optionally expiring; a revoked or expired token gets 401. A token minted with an `Idempotency-Key` is also kept, encrypted with the master key, in the answer replayed to a retry with that key and caller for 24 hours. |
 | Share tokens | On the owner, the SHA-256 like any app token. On the receiver, encrypted like a provider key. |
 | Server identity | Ed25519 private key, encrypted with the master key in `meta` |
 | Forward proxy CA | ECDSA P-256 private key, encrypted with the master key in `meta`; made on first use, never leaves the server. The certificate is public. |
@@ -411,6 +414,10 @@ The CLI treats the server it talks to as untrusted input:
 - Tools call the dashboard API in process with your own session, so the
   assistant can never do more than you can, and its changes appear in the
   audit log under your name. Members are offered read tools only.
+- A turn can run for 15 minutes, so before each tool call it checks again
+  that your session or token still lets you in. Once you are disabled,
+  deleted or signed out, or the token is revoked, the turn stops without
+  another call; after a demotion, tools above your new role are refused.
 - Deleting keys, services or apps, rotating app tokens and revoking an app
   token run only after you press Confirm; a confirmation expires when you send another message.
 - So do changes that decide where keys go or who may use them, since text the
@@ -615,7 +622,11 @@ left part of `X-Forwarded-For` are the client's to write, so they are
 ignored, and a value that is no IP address falls back to the socket.
 Behind a reverse proxy, enable it, or every client shares one budget on each
 per address limit: sign in, the lock screen, the CLI sign in, invites, claim
-links and revoke pushes. An IPv6 address counts by its /64. Requests on the
+links and revoke pushes. An IPv6 address counts by its /64. On the routes
+that take a secret (OAuth token and revoke, invites, claim links, revoke
+pushes) a guess is counted before the secret is looked up and given back
+when it was right, so a parallel burst gets no more lookups than the budget
+allows. Requests on the
 `ACNOLOGIA_FORWARD_PROXY_ADDR` listener, and requests inside a `CONNECT`
 tunnel, never read these headers: no HTTP proxy of yours writes them there
 (a TCP proxy appends nothing), so they keep the socket's address, or the
