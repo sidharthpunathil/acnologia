@@ -35,5 +35,26 @@ if ! awk '/\[ -t 1 \]/{t=1} /Access password: \$PASSWORD/{ if (!t) exit 1 }' "$r
 	bad "install-server.sh prints the access password without checking for a terminal"
 fi
 
+# User data stays readable from the metadata service for the server's life,
+# so the Anthropic key never goes in it.
+if out="$("$root/deploy/lib/user-data.sh" --anthropic-key sk-test-123 2>/dev/null)"; then
+	bad "user-data.sh accepts --anthropic-key"
+fi
+case "$out" in *sk-test-123*) bad "user-data.sh writes the Anthropic key into user data" ;; esac
+if grep -q 'ANTHROPIC_API_KEY=' "$root/deploy/cloud-init.yaml"; then
+	bad "cloud-init.yaml has an ANTHROPIC_API_KEY field"
+fi
+pub="$(mktemp)"
+printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test\n' >"$pub"
+out="$(
+	# shellcheck source=deploy/lib/provision.sh
+	. "$root/deploy/lib/provision.sh"
+	need() { :; }
+	parse_common_args --anthropic-key sk-test-123 --ssh-key "$pub" --domain example.com
+	write_user_data
+)" || bad "provision.sh: write_user_data failed"
+rm -f "$pub"
+case "$out" in *sk-test-123*) bad "provision.sh puts the Anthropic key into user data" ;; esac
+
 [ "$fail" = 0 ] && echo "ok"
 exit "$fail"
