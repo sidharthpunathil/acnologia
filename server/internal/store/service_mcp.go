@@ -152,6 +152,7 @@ func (s *Store) SaveServiceMCP(ctx context.Context, m *ServiceMCP) error {
 		return err
 	}
 	tools := append([]ServiceMCPTool{}, m.Tools...)
+	lastErr := s.Scrub(ctx, m.LastError) // before the transaction (see Scrub)
 	var synced any
 	if m.SyncedAt != nil {
 		synced = m.SyncedAt.Unix()
@@ -186,7 +187,7 @@ func (s *Store) SaveServiceMCP(ctx context.Context, m *ServiceMCP) error {
 		tool_count=excluded.tool_count,
 		synced_at=excluded.synced_at,
 		last_error=excluded.last_error`,
-		m.ServiceID, m.ServerName, m.ServerVersion, m.ProtocolVersion, m.Instructions, string(raw), len(tools), synced, m.LastError); err != nil {
+		m.ServiceID, m.ServerName, m.ServerVersion, m.ProtocolVersion, m.Instructions, string(raw), len(tools), synced, lastErr); err != nil {
 		return err
 	}
 	return tx.Commit()

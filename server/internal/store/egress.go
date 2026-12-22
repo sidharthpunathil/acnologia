@@ -124,7 +124,7 @@ func (s *Store) DeleteEgress(ctx context.Context, id int64) error {
 }
 
 func (s *Store) RecordEgressCheck(ctx context.Context, id int64, ip, errMsg string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE egress_proxies SET last_checked_at=?, last_ip=?, last_error=? WHERE id=?`, now(), ip, errMsg, id)
+	_, err := s.DB.ExecContext(ctx, `UPDATE egress_proxies SET last_checked_at=?, last_ip=?, last_error=? WHERE id=?`, now(), ip, s.Scrub(ctx, errMsg), id)
 	return err
 }
 

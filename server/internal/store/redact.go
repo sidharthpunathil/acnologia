@@ -24,7 +24,10 @@ func (s *Store) Redactor() *redact.Redactor {
 }
 
 // Scrub removes known and pattern matched secrets from text before it is
-// stored, logged or sent anywhere.
+// stored, logged or sent anywhere. Call it before BeginTx, never inside a
+// transaction: a stale redactor reloads, and a reload that needed the one
+// writer connection the transaction holds would wait for it forever.
+// SecretBlobs reads through the read pool for the same reason.
 func (s *Store) Scrub(ctx context.Context, text string) string {
 	return s.Redactor().String(ctx, text)
 }
@@ -49,7 +52,9 @@ func (s *Store) SecretBlobs(ctx context.Context) ([][]byte, error) {
 		`SELECT refresh_enc FROM oauth_credentials WHERE refresh_enc IS NOT NULL`,
 		`SELECT access_enc FROM oauth_credentials WHERE access_enc IS NOT NULL`,
 	} {
-		rows, err := s.DB.QueryContext(ctx, q)
+		// The read pool: a reload must never wait for the writer, which
+		// the caller may be holding.
+		rows, err := s.rd.QueryContext(ctx, q)
 		if err != nil {
 			return nil, err
 		}
