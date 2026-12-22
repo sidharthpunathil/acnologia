@@ -39,7 +39,7 @@ acn oauth connect google
 
 For a provider whose sign in URLs take a tenant (Microsoft Graph), add `--tenant organizations`, `--tenant consumers`, or your tenant id or domain. Leave it out to keep the stored tenant, or pass `--tenant ""` to go back to the provider's default (`common`).
 
-`acn oauth connect` prints the sign in link, opens it in your browser, and waits until the sign in finishes. Pass `--no-browser` on a server over SSH, or `--no-wait` to print the link and return. Repeat `--field key=value` for the provider's extra fields.
+`acn oauth connect` prints the sign in link, opens it in your browser (only an http or https link), and waits until the sign in finishes. Pass `--no-browser` on a server over SSH, or `--no-wait` to print the link and return. Repeat `--field key=value` for the provider's extra fields.
 
 `acn oauth status <service>` lists the connected accounts, their state and when each access token expires.
 

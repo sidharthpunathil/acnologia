@@ -221,11 +221,14 @@ func AutoApply(d Diff, cur, next []providers.Offer, domains []string) (bool, str
 				}
 			case "limits":
 				if !limitsLooser(a.Limits, b.Limits) {
-					return false, fmt.Sprintf("the change tightens the limits of %q", c.Name)
+					return false, fmt.Sprintf("the change tightens or drops the limits of %q", c.Name)
 				}
 			case "concurrency":
 				if (b.Concurrency != 0 && b.Concurrency < a.Concurrency) || (a.Concurrency == 0 && b.Concurrency > 0) {
 					return false, fmt.Sprintf("the change tightens the concurrency of %q", c.Name)
+				}
+				if a.Concurrency > 0 && b.Concurrency == 0 {
+					return false, fmt.Sprintf("the change drops the concurrency limit of %q", c.Name)
 				}
 			case "match":
 				return false, fmt.Sprintf("the change moves which requests %q covers", c.Name)
@@ -267,20 +270,74 @@ func ratioWithin(from, to float64) bool {
 	return r <= maxAutoRatio && r >= 1/maxAutoRatio
 }
 
-// limitsLooser reports whether every new limit has an old one over the same
-// window and unit with a count at least as high. Dropping a limit loosens.
+// limitsLooser reports whether the new limits cover the same windows and
+// units as the old ones, each with a count at least as high. Dropping a
+// limit is not looser here: the pacer would stop holding keys under it, so
+// a page that says limits are gone waits for review.
 func limitsLooser(a, b []providers.Limit) bool {
 	old := map[string]int64{}
 	for _, l := range normLimits(a) {
 		old[l.Per+"|"+l.Unit] = l.Count
 	}
+	kept := 0
 	for _, l := range normLimits(b) {
 		c, ok := old[l.Per+"|"+l.Unit]
 		if !ok || l.Count < c {
 			return false
 		}
+		kept++
 	}
-	return true
+	return kept >= len(old)
+}
+
+// PriceDriftWithin bounds an automatic price move against base, the offers
+// of the last version a person or the built in catalog wrote, so prices the
+// refresh moved on its own cannot drift another maxAutoRatio every run.
+func PriceDriftWithin(d Diff, base, next []providers.Offer) (bool, string) {
+	was := map[string]providers.Offer{}
+	for _, o := range base {
+		was[offerKey(o)] = o
+	}
+	nu := map[string]providers.Offer{}
+	for _, o := range next {
+		nu[offerKey(o)] = o
+	}
+	for _, c := range d.Changed {
+		for _, f := range c.Fields {
+			if f.Field != "price" {
+				continue
+			}
+			k := offerKey(providers.Offer{Name: c.Name})
+			b, ok := was[k]
+			if !ok || !priceWithin(b.Price, nu[k].Price) {
+				return false, fmt.Sprintf("the price of %q would move more than %gx from its last reviewed price", c.Name, maxAutoRatio)
+			}
+		}
+	}
+	return true, ""
+}
+
+// mergeApproved is what an automatic change publishes: the stored offers in
+// stored order, with only the fields AutoApply may let through copied from
+// the proposal. The model's order never applies on its own, since the first
+// matching offer prices a request.
+func mergeApproved(cur, next []providers.Offer) []providers.Offer {
+	nu := map[string]providers.Offer{}
+	for _, o := range next {
+		if _, dup := nu[offerKey(o)]; !dup {
+			nu[offerKey(o)] = o
+		}
+	}
+	out := append([]providers.Offer{}, cur...)
+	for i := range out {
+		n, ok := nu[offerKey(out[i])]
+		if !ok {
+			continue
+		}
+		out[i].Price, out[i].Limits, out[i].Concurrency = n.Price, n.Limits, n.Concurrency
+		out[i].SourceURL, out[i].CheckedAt = n.SourceURL, n.CheckedAt
+	}
+	return out
 }
 
 // cleanOffers makes the model's offers safe to store and show: names and

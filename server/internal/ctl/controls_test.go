@@ -100,6 +100,9 @@ func newRecorder(t *testing.T) (*routeFake, func(args ...string) (int, string, s
 		"GET /api/admin/peers":                  `{"peers":[{"id":2,"peer_name":"Lab","prefix":"lab","status":"active","mode":"proxy","services":{"openai":5}}]}`,
 		"POST /api/admin/peers/2/sync":          `{"id":2,"peer_name":"Lab","status":"active","services":{"openai":5,"serp":6}}`,
 		"POST /api/admin/services/7/mcp/sync":   `{"tool_count":4,"last_error":""}`,
+		"GET /api/admin/usage/explain": `{"since":"2026-12-07","until":"2026-12-07","total_usd":1.5,"provider_usd":1,"ai_usd":0.5,"unpriced_requests":3,` +
+			`"reasons":[{"why":"tts called ElevenLabs Text to speech (POST /v1/text-to-speech/{id}) 12 times \u001b[31m","cost_usd":1,"share":0.6667},` +
+			`{"why":"The Assistant made 2 calls to Claude","cost_usd":0.5,"share":0.3333},{"why":"free","cost_usd":0,"share":0}]}`,
 	}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -278,5 +281,27 @@ func TestSyncCommands(t *testing.T) {
 	}
 	if code, _, _ := run("mcp", "sync", "missing"); code != 4 {
 		t.Fatalf("mcp sync of an unknown service: %d", code)
+	}
+}
+
+func TestSpendCommand(t *testing.T) {
+	f, run := newRecorder(t)
+	code, out, errs := run("spend", "--day", "2026-12-07")
+	if code != 0 {
+		t.Fatalf("spend: %d %s", code, errs)
+	}
+	if got := f.saw("GET /api/admin/usage/explain"); !strings.Contains(got, "day=2026-12-07") {
+		t.Fatalf("request: %q", got)
+	}
+	for _, want := range []string{"2026-12-07 (UTC): $1.5000", "66.7%  tts called ElevenLabs", "The Assistant made 2 calls", "3 requests had no price"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "\x1b") || strings.Contains(out, "free") {
+		t.Fatalf("escapes must be cleaned and free reasons skipped:\n%q", out)
+	}
+	if code, _, _ := run("spend", "--days", "7"); code != 0 || !strings.Contains(f.saw("GET /api/admin/usage/explain?days=7"), "days=7") {
+		t.Fatalf("spend --days: %d", code)
 	}
 }
