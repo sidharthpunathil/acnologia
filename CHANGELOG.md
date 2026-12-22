@@ -11,6 +11,10 @@
   `ACNOLOGIA_CLIENT_IP_HEADER`, even with `ACNOLOGIA_TRUST_PROXY_HEADERS` on.
   No HTTP proxy of the operator's writes those headers there, so a client
   could pick its address to dodge, or aim, the per address limits.
+- Service upstreams, health checks and egress proxies also refuse the IPv6
+  metadata endpoints of Google Cloud (`fd20:ce::254`) and Oracle Cloud
+  (`fd00:c1::a9fe:a9fe`), and any IPv6 address ending in 169.254.169.254.
+  Other `fc00::/7` addresses stay allowed.
 
 ### Errors and discovery for agents
 

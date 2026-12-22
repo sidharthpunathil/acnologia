@@ -596,8 +596,10 @@ flowchart LR
 
 A service's base URL is the admin's choice, so the proxy and health checks
 refuse to connect to link local addresses (169.254.0.0/16, fe80::/10), the
-cloud metadata endpoints (169.254.169.254, fd00:ec2::254, 100.100.100.200)
-and unspecified addresses, including IPv4 embedded in IPv6. The check runs in
+cloud metadata endpoints (169.254.169.254, AWS fd00:ec2::254, Google Cloud
+fd20:ce::254, Oracle Cloud fd00:c1::a9fe:a9fe, Alibaba 100.100.100.200, and
+any IPv6 address ending in 169.254.169.254) and unspecified addresses,
+including IPv4 embedded in IPv6. The check runs in
 the dialer on the resolved address of every connection, so a host name that
 resolves there, now or after a DNS change, is refused too. The proxy answers
 `502 upstream_blocked` with "refusing to connect to a link-local or metadata

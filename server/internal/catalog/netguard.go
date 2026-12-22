@@ -11,17 +11,27 @@ import (
 )
 
 // metadataAddrs are cloud metadata endpoints. 169.254.169.254 is link local
-// anyway; AWS also answers on fd00:ec2::254 and Alibaba on 100.100.100.200.
+// anyway; AWS also answers on fd00:ec2::254, Google Cloud on fd20:ce::254,
+// Oracle Cloud on fd00:c1::a9fe:a9fe and Alibaba on 100.100.100.200. The
+// IPv6 ones sit in fc00::/7, which stays allowed otherwise.
 var metadataAddrs = []netip.Addr{
 	netip.MustParseAddr("169.254.169.254"),
 	netip.MustParseAddr("fd00:ec2::254"),
+	netip.MustParseAddr("fd20:ce::254"),
+	netip.MustParseAddr("fd00:c1::a9fe:a9fe"),
 	netip.MustParseAddr("100.100.100.200"),
 }
+
+// metadataLow32 is 169.254.169.254 as the low 32 bits of an IPv6 address,
+// the way IPv4-compatible (::/96), NAT64 local use (64:ff9b:1::/48) and
+// cloud forms such as Oracle's embed it.
+var metadataLow32 = [4]byte{169, 254, 169, 254}
 
 // MetadataIP reports whether ip is an address no upstream may ever be: link
 // local (169.254.0.0/16, fe80::/10), a cloud metadata endpoint, unspecified
 // or invalid. IPv4 embedded in IPv6 (mapped, NAT64 or 6to4) is checked as
-// the IPv4 address. Loopback and private ranges are not refused: self
+// the IPv4 address, and any IPv6 address ending in 169.254.169.254 is
+// refused. Loopback and private ranges are not refused: self
 // hosters proxy to model servers on their own machine or network.
 func MetadataIP(ip netip.Addr) bool {
 	if !ip.IsValid() {
@@ -35,6 +45,8 @@ func MetadataIP(ip netip.Addr) bool {
 			return MetadataIP(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
 		case sixToFour.Contains(ip):
 			return MetadataIP(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
+		case [4]byte{b[12], b[13], b[14], b[15]} == metadataLow32:
+			return true
 		}
 	}
 	if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
