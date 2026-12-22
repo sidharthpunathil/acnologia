@@ -393,7 +393,7 @@ func (s *Server) mcpCall(ctx context.Context, r *http.Request, name string, raw 
 		if err != nil {
 			return nil, err
 		}
-		if err := s.Store.FillStats(ctx, svcs, true, s.Pool.InFlight()); err != nil {
+		if err := s.fillAppStats(ctx, a, svcs); err != nil {
 			return nil, err
 		}
 		list := []map[string]any{}
@@ -430,7 +430,8 @@ func (s *Server) mcpCall(ctx context.Context, r *http.Request, name string, raw 
 		}
 		defer release()
 		st, _ := s.Store.GetMCPSettings(ctx, a.ID)
-		exclusive := st.ExclusiveDefault
+		// The default does not apply where an exclusive lease is refused.
+		exclusive := st.ExclusiveDefault && sv.Strategy != pool.Sequential
 		if args.Exclusive != nil {
 			exclusive = *args.Exclusive
 		}

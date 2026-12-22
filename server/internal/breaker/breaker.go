@@ -10,6 +10,12 @@
 // Failures that arrive less than Spacing apart count as one strike: a burst
 // of concurrent requests that all fail at once is one outage seen many
 // times, not many outages.
+//
+// A caller shapes its own requests, and a request can make a provider fail
+// (a path or input it answers 5xx to). So when every strike came from one
+// app, the breaker opens for that app alone: the others keep going, and
+// their answers decide. A success from any app closes the breaker, and a
+// failure from a second app opens it for everyone.
 package breaker
 
 import (
@@ -38,6 +44,17 @@ type entry struct {
 	openedAt time.Time
 	probing  bool
 	reason   string
+	// apps holds each app's last failure in the window.
+	apps map[int64]time.Time
+	// solo is set while the breaker is open for app soloApp alone.
+	solo    bool
+	soloApp int64
+}
+
+// held reports whether the open or half open breaker holds app back. A
+// breaker one app opened alone holds back only that app.
+func (e *entry) held(app int64) bool {
+	return !e.solo || app == e.soloApp
 }
 
 // Status is a snapshot for the dashboard.
@@ -78,11 +95,11 @@ func (s *Set) get(id int64) *entry {
 	return e
 }
 
-// Allow reports whether a request may go to the service. When it returns
-// false, retryAfter says how long until the next probe. A true answer while
-// the breaker is half open makes the caller the probe: it must report
-// Success, Failure or Abort.
-func (s *Set) Allow(id int64, cfg Settings) (ok bool, retryAfter time.Duration) {
+// Allow reports whether a request by app may go to the service. When it
+// returns false, retryAfter says how long until the next probe. A true
+// answer while the breaker is half open makes the caller the probe: it must
+// report Success, Failure or Abort.
+func (s *Set) Allow(id, app int64, cfg Settings) (ok bool, retryAfter time.Duration) {
 	if cfg.Threshold <= 0 {
 		return true, 0
 	}
@@ -90,6 +107,9 @@ func (s *Set) Allow(id int64, cfg Settings) (ok bool, retryAfter time.Duration) 
 	defer s.mu.Unlock()
 	e := s.get(id)
 	now := s.now()
+	if e.state != Closed && !e.held(app) {
+		return true, 0
+	}
 	switch e.state {
 	case Open:
 		left := e.openedAt.Add(cfg.Reset).Sub(now)
@@ -118,14 +138,16 @@ func (s *Set) Success(id int64) {
 	}
 	was := e.state
 	e.state, e.failures, e.probing, e.reason = Closed, nil, false, ""
+	e.apps, e.solo = nil, false
 	s.mu.Unlock()
 	if was != Closed && s.OnChange != nil {
 		s.OnChange(id, false, "")
 	}
 }
 
-// Failure records a provider-side error (5xx, timeout, connection refused).
-func (s *Set) Failure(id int64, cfg Settings, reason string) {
+// Failure records a provider-side error (5xx, timeout, connection refused)
+// on a request by app.
+func (s *Set) Failure(id, app int64, cfg Settings, reason string) {
 	if cfg.Threshold <= 0 {
 		return
 	}
@@ -133,12 +155,19 @@ func (s *Set) Failure(id int64, cfg Settings, reason string) {
 	e := s.get(id)
 	now := s.now()
 	opened := false
-	switch e.state {
-	case HalfOpen:
+	switch {
+	case e.state != Closed && !e.held(app):
+		// A second app fails too: the provider is down for everyone.
+		e.state, e.openedAt, e.probing, e.reason, e.solo = Open, now, false, reason, false
+	case e.state == HalfOpen:
 		e.state, e.openedAt, e.probing, e.reason = Open, now, false, reason
-	case Open:
+	case e.state == Open:
 		// A request that started before the breaker opened. Nothing to change.
 	default:
+		if e.apps == nil {
+			e.apps = map[int64]time.Time{}
+		}
+		e.apps[app] = now
 		if n := len(e.failures); n > 0 && now.Sub(e.failures[n-1]) < s.Spacing {
 			// Part of the strike already counted.
 			break
@@ -153,6 +182,12 @@ func (s *Set) Failure(id int64, cfg Settings, reason string) {
 		e.failures = append(kept, now)
 		if len(e.failures) >= cfg.Threshold {
 			e.state, e.openedAt, e.reason = Open, now, reason
+			e.solo, e.soloApp = true, app
+			for a, t := range e.apps {
+				if a != app && t.After(cut) {
+					e.solo = false
+				}
+			}
 			opened = true
 		}
 	}
@@ -163,10 +198,11 @@ func (s *Set) Failure(id int64, cfg Settings, reason string) {
 }
 
 // Abort gives up the probe slot without a verdict, for example when no key
-// was available to make the probe request with.
-func (s *Set) Abort(id int64) {
+// was available to make the probe request with. Only an app the breaker
+// holds back can have the probe.
+func (s *Set) Abort(id, app int64) {
 	s.mu.Lock()
-	if e, ok := s.m[id]; ok && e.state == HalfOpen {
+	if e, ok := s.m[id]; ok && e.state == HalfOpen && e.held(app) {
 		e.probing = false
 	}
 	s.mu.Unlock()

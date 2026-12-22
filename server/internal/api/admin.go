@@ -1155,6 +1155,7 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.endLostLeases(r.Context(), id)
 	a, err := s.Store.GetApp(r.Context(), id)
 	if err != nil {
 		writeStoreErr(w, err)
@@ -1176,8 +1177,9 @@ func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	// Its idempotent proxy replays go now.
+	// Its idempotent proxy replays go now, and so do its leases.
 	s.Cache.PurgePrefix(idempotencyPrefix(id))
+	s.endLostLeases(r.Context(), id)
 	s.Store.AddAudit(r.Context(), userFrom(r), "app.delete", it.Name, trashDetail(it, ""))
 	writeJSON(w, 200, trashAnswer(it))
 }
@@ -1197,6 +1199,8 @@ func (s *Server) rotateAppToken(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
+	// A lost hidden key grant ends the leases on hidden keys.
+	s.endLostLeases(r.Context(), id)
 	a, err := s.Store.GetApp(r.Context(), id)
 	if err != nil {
 		writeStoreErr(w, err)

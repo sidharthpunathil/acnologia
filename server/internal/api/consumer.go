@@ -38,11 +38,38 @@ type authDTO struct {
 	Prefix string `json:"prefix,omitempty"`
 }
 
+// fillAppStats fills the key counts of svcs as the app sees them: hidden
+// keys count only where a pick for the app could hand them out, so an app
+// without the hidden key grant cannot tell from "available" whether a
+// hidden key exists.
+func (s *Server) fillAppStats(ctx context.Context, a *store.App, svcs []*store.Service) error {
+	var withHidden, visible []*store.Service
+	for _, sv := range svcs {
+		// The rule the proxy's pick applies (allowHidden in proxy.go, then
+		// the target check in pool.pick).
+		if (a.LeaseHidden || sv.Provider == providers.PeerSlug || isHandoverService(sv)) && sv.TargetTrusted {
+			withHidden = append(withHidden, sv)
+		} else {
+			visible = append(visible, sv)
+		}
+	}
+	inflight := s.Pool.InFlight()
+	if len(withHidden) > 0 {
+		if err := s.Store.FillStats(ctx, withHidden, true, inflight); err != nil {
+			return err
+		}
+	}
+	if len(visible) > 0 {
+		return s.Store.FillStats(ctx, visible, false, inflight)
+	}
+	return nil
+}
+
 func (s *Server) v1Services(w http.ResponseWriter, r *http.Request) {
 	a := appFrom(r)
 	svcs, err := s.Store.ListServices(r.Context())
 	if err == nil {
-		err = s.Store.FillStats(r.Context(), svcs, true, s.Pool.InFlight())
+		err = s.fillAppStats(r.Context(), a, svcs)
 	}
 	if err != nil {
 		writeStoreErr(w, err)
@@ -147,6 +174,11 @@ func peerServiceKeysProblem(sv *store.Service) string {
 	return "this service belongs to another server, which decides where it sends keys; add keys to a service of your own"
 }
 
+// errSequentialExclusive refuses an exclusive lease on a service using the
+// sequential strategy. Every request there waits on one key, so holding that
+// key alone would hold the whole service from every other caller.
+var errSequentialExclusive = errors.New("this service uses the sequential strategy, which keeps every caller on one key, so an exclusive lease would hold the whole service; lease without exclusive")
+
 // isHandoverService reports whether a service holds keys another server
 // handed over (made for a handover link, with the owner's provider).
 func isHandoverService(sv *store.Service) bool {
@@ -166,6 +198,9 @@ func (s *Server) issueLeaseOpts(ctx context.Context, a *store.App, sv *store.Ser
 	// inside this server's proxy.
 	if isHandoverService(sv) {
 		return nil, errHandoverLease
+	}
+	if exclusive && sv.Strategy == pool.Sequential {
+		return nil, errSequentialExclusive
 	}
 	ex := map[int64]bool{}
 	for _, id := range exclude {
@@ -193,6 +228,7 @@ func (s *Server) issueLeaseOpts(ctx context.Context, a *store.App, sv *store.Ser
 			ttl = 2 * time.Minute
 		}
 	}
+	ttl = capLeaseTTL(sv, ttl)
 	now := time.Now().UTC()
 	l := &store.Lease{ID: crypto.RandomToken("lse_", 16), KeyID: p.Key.ID, AppID: a.ID, ServiceID: sv.ID, CreatedAt: now, ExpiresAt: now.Add(ttl)}
 	if err := s.Store.CreateLease(ctx, l); err != nil {
@@ -200,7 +236,13 @@ func (s *Server) issueLeaseOpts(ctx context.Context, a *store.App, sv *store.Ser
 		return nil, err
 	}
 	if exclusive {
-		_ = s.Store.MarkLeaseExclusive(ctx, l.ID)
+		// Without the mark a restart would bring the lease back shared, so a
+		// lease that cannot be marked is not handed out.
+		if err := s.Store.MarkLeaseExclusive(ctx, l.ID); err != nil {
+			_ = s.Store.ClaimLeaseOutcome(ctx, l.ID, "revoked")
+			p.Release()
+			return nil, err
+		}
 	}
 	s.Pool.HoldLease(p, l.ID, l.ExpiresAt)
 	// A lease is charged as one request: Acnologia cannot see what the app does with the key.
@@ -236,16 +278,16 @@ func (s *Server) renewLease(ctx context.Context, a *store.App, id string, ttl ti
 		return time.Time{}, errReadOnlyLease
 	}
 	l, err := s.Store.GetLease(ctx, id)
+	if err == nil && l.AppID == a.ID && l.Outcome == "revoked" {
+		// An admin's change to the app ended it (endLostLeases).
+		return time.Time{}, errLeaseRevoked
+	}
 	if err != nil || l.AppID != a.ID || l.Outcome != "" || !time.Now().Before(l.ExpiresAt) {
 		return time.Time{}, errLeaseNotFound
 	}
-	sv, err := s.Store.GetService(ctx, l.ServiceID)
-	k, kerr := s.Store.GetKey(ctx, l.KeyID)
-	if err != nil || kerr != nil || !a.AllowsLease() || !a.CanUse(sv.Slug) || sv.Provider == providers.PeerSlug || isHandoverService(sv) ||
-		k.Status == store.StatusDisabled || k.Status == store.StatusBanned || !s.Pool.MayUse(ctx, sv, a.ID, a.LeaseHidden, k) {
-		if s.Store.ClaimLeaseOutcome(ctx, l.ID, "revoked") == nil {
-			s.Pool.ReleaseLease(l.ID)
-		}
+	sv := s.leaseService(ctx, a, l)
+	if sv == nil {
+		s.revokeLease(ctx, l.ID)
 		return time.Time{}, errLeaseRevoked
 	}
 	if ttl <= 0 {
@@ -254,12 +296,63 @@ func (s *Server) renewLease(ctx context.Context, a *store.App, id string, ttl ti
 	if ttl > 24*time.Hour {
 		ttl = 24 * time.Hour
 	}
+	ttl = capLeaseTTL(sv, ttl)
 	exp := time.Now().UTC().Add(ttl)
 	if err := s.Store.RenewLease(ctx, id, a.ID, exp); err != nil {
 		return time.Time{}, errLeaseNotFound
 	}
 	s.Pool.RenewLease(id, exp)
 	return exp, nil
+}
+
+// leaseService checks an open lease against the app's access now, as for a
+// new lease, and returns the lease's service, or nil when the app may no
+// longer hold the lease.
+func (s *Server) leaseService(ctx context.Context, a *store.App, l *store.Lease) *store.Service {
+	sv, err := s.Store.GetService(ctx, l.ServiceID)
+	k, kerr := s.Store.GetKey(ctx, l.KeyID)
+	if err == nil && kerr == nil && a.Active && a.AllowsLease() && a.CanUse(sv.Slug) && sv.Provider != providers.PeerSlug && !isHandoverService(sv) &&
+		k.Status != store.StatusDisabled && k.Status != store.StatusBanned && s.Pool.MayUse(ctx, sv, a.ID, a.LeaseHidden, k) {
+		return sv
+	}
+	return nil
+}
+
+// capLeaseTTL keeps a lease on a sequential service, new or renewed, within
+// pool.SequentialLeaseMax: there its slot holds the one key every caller
+// waits on.
+func capLeaseTTL(sv *store.Service, ttl time.Duration) time.Duration {
+	if sv.Strategy == pool.Sequential && ttl > pool.SequentialLeaseMax {
+		return pool.SequentialLeaseMax
+	}
+	return ttl
+}
+
+func (s *Server) revokeLease(ctx context.Context, id string) {
+	if s.Store.ClaimLeaseOutcome(ctx, id, "revoked") == nil {
+		s.Pool.ReleaseLease(id)
+	}
+}
+
+// endLostLeases ends the open leases of an app that an admin just changed or
+// removed, where the app may no longer hold them. Otherwise the app would
+// keep the key's slot, and an exclusive hold on it, until the lease expires
+// (up to 24 hours), and an admin could not take a key back from it.
+func (s *Server) endLostLeases(ctx context.Context, appID int64) {
+	a, err := s.Store.GetApp(ctx, appID)
+	gone := errors.Is(err, store.ErrNotFound)
+	if err != nil && !gone {
+		return
+	}
+	ls, err := s.Store.OpenLeases(ctx)
+	if err != nil {
+		return
+	}
+	for _, l := range ls {
+		if l.AppID == appID && (gone || s.leaseService(ctx, a, l) == nil) {
+			s.revokeLease(ctx, l.ID)
+		}
+	}
 }
 
 func (s *Server) v1Renew(w http.ResponseWriter, r *http.Request) {
@@ -318,6 +411,10 @@ func (s *Server) v1Lease(w http.ResponseWriter, r *http.Request) {
 	l, err := s.issueLeaseOpts(r.Context(), a, sv, body.ExcludeKeyIDs, time.Duration(body.TTLSec)*time.Second, wait, body.Exclusive)
 	if errors.Is(err, errPeerLease) || errors.Is(err, errHandoverLease) {
 		writeErr(w, 403, "lease_not_allowed", err.Error())
+		return
+	}
+	if errors.Is(err, errSequentialExclusive) {
+		writeErr(w, 409, "exclusive_not_allowed", err.Error())
 		return
 	}
 	if err != nil {
@@ -402,8 +499,12 @@ func (s *Server) report(ctx context.Context, a *store.App, leaseID string, in re
 	res := providers.Result{Outcome: out, RetryAfter: time.Duration(retry) * time.Second, Message: msg}
 	// A key an admin disabled (or a suspended one) keeps its state until a
 	// person changes it; the store also refuses to move its status.
+	// The verdict is the caller's word, like a proxied answer it shaped: a
+	// lasting one (invalid, banned, exhausted) lands only once the health
+	// check or another app agrees, so one app cannot take a key every app
+	// shares out of rotation.
 	if k.Status != store.StatusDisabled && k.Status != store.StatusBanned {
-		if err := s.Pool.Apply(wctx, sv, k, res); err != nil {
+		if err := s.Pool.ApplyProxied(wctx, sv, k, a.ID, a.ShareID != nil, res); err != nil {
 			return nil, 500, err
 		}
 	}
@@ -425,8 +526,10 @@ func (s *Server) report(ctx context.Context, a *store.App, leaseID string, in re
 	exclusive, _ := s.Store.IsLeaseExclusive(ctx, l.ID)
 	next, err := s.issueLeaseOpts(ctx, a, sv, []int64{k.ID}, 0, 0, exclusive)
 	if err != nil {
+		// No next key, or an exclusive lease that predates a switch to the
+		// sequential strategy: the report stands, without a new lease.
 		var nk *pool.NoKeyError
-		if errors.As(err, &nk) {
+		if errors.As(err, &nk) || errors.Is(err, errSequentialExclusive) {
 			return nil, 200, nil
 		}
 		return nil, 500, err

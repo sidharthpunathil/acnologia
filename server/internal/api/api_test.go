@@ -391,6 +391,46 @@ func TestHiddenKeysAndRoles(t *testing.T) {
 	e.do(http.DefaultClient, "GET", "/proxy/serpapi/search.json?q=a", nil, 200, nil, "Authorization", "Bearer "+trusted)
 }
 
+// An app learns from "available" only about keys it could be handed: a
+// hidden key counts for an app a superadmin cleared for hidden keys, never
+// for one without the grant, through the API, MCP or whoami.
+func TestServiceAvailabilityHidesHiddenKeys(t *testing.T) {
+	e := newEnv(t)
+	e.addKeys(map[string]any{"secret": "visible1"}, map[string]any{"secret": "hidden01", "hidden": true})
+	e.do(e.super, "PATCH", "/api/admin/keys/1", map[string]any{"status": "disabled"}, 200, nil)
+	plainID, plain := e.app(map[string]any{"name": "plain"})
+	clearedID, cleared := e.app(map[string]any{"name": "cleared", "lease_hidden": true})
+	for _, id := range []int64{plainID, clearedID} {
+		e.do(e.super, "PUT", "/api/admin/apps/"+itoa(int(id))+"/mcp", map[string]any{"core": true}, 200, nil)
+	}
+	for tok, want := range map[string]bool{plain: false, cleared: true} {
+		var list struct {
+			Services []struct {
+				Slug      string `json:"slug"`
+				Available bool   `json:"available"`
+			} `json:"services"`
+		}
+		e.do(http.DefaultClient, "GET", "/api/v1/services", nil, 200, &list, "Authorization", "Bearer "+tok)
+		if len(list.Services) != 1 || list.Services[0].Available != want {
+			t.Fatalf("/api/v1/services: want available=%v, got %+v", want, list.Services)
+		}
+		m := &mcpClient{e: e, tok: tok}
+		for _, tool := range []string{"list_services", "pool_status"} {
+			out, isErr := m.tool(tool, map[string]any{"service": "serpapi"})
+			if isErr {
+				t.Fatalf("%s: %v", tool, out)
+			}
+			got := out["available"]
+			if svcs, ok := out["services"].([]any); ok && len(svcs) == 1 {
+				got = svcs[0].(map[string]any)["available"]
+			}
+			if got != want {
+				t.Fatalf("%s: want available=%v, got %v", tool, want, out)
+			}
+		}
+	}
+}
+
 func TestHealthCheckAndDuplicates(t *testing.T) {
 	e := newEnv(t)
 	e.up.bad["badkey99"] = "Invalid API key. Your API key should be here"

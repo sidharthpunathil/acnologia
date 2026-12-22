@@ -717,6 +717,25 @@ func (s *Server) mcpKeyView(k *store.Key, sv *store.Service) map[string]any {
 	}
 }
 
+// appMaySee reports whether the app's insight and manage tools may touch a
+// key of sv: the keys the pool could hand the app. A key restricted to other
+// apps, or a hidden key without the superadmin grant on a confirmed target,
+// stays out of reach, so the app cannot read or disable it.
+func appMaySee(a *store.App, sv *store.Service, k *store.Key) bool {
+	return k.AllowsApp(a.ID) && (!k.Hidden || (a.LeaseHidden && sv.TargetTrusted))
+}
+
+// appSeenKeys keeps the keys of sv the app may see.
+func appSeenKeys(a *store.App, sv *store.Service, keys []*store.Key) []*store.Key {
+	out := keys[:0]
+	for _, k := range keys {
+		if appMaySee(a, sv, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // appKeys lists keys of services the app can use. Hidden keys are included
 // only when a superadmin cleared the app for hidden keys.
 func (s *Server) appKeys(ctx context.Context, a *store.App, service string) ([]*store.Key, map[int64]*store.Service, error) {
@@ -735,7 +754,7 @@ func (s *Server) appKeys(ctx context.Context, a *store.App, service string) ([]*
 			return nil, nil, err
 		}
 		bySvc[sv.ID] = sv
-		out = append(out, keys...)
+		out = append(out, appSeenKeys(a, sv, keys)...)
 	}
 	s.fillInFlight(out...)
 	return out, bySvc, nil
@@ -747,7 +766,7 @@ func (s *Server) appKey(ctx context.Context, a *store.App, id int64) (*store.Key
 		return nil, nil, fmt.Errorf("no key %d for this app; list_keys shows the key ids", id)
 	}
 	sv, err := s.Store.GetService(ctx, k.ServiceID)
-	if err != nil || !a.CanUse(sv.Slug) {
+	if err != nil || !a.CanUse(sv.Slug) || !appMaySee(a, sv, k) {
 		return nil, nil, fmt.Errorf("no key %d", id)
 	}
 	s.fillInFlight(k)
@@ -813,7 +832,7 @@ func (s *Server) mcpAdminCall(ctx context.Context, a *store.App, name string, ra
 		if err != nil {
 			return nil, fmt.Errorf("no service named %q", args.Service)
 		}
-		if err := s.Store.FillStats(ctx, []*store.Service{sv}, a.LeaseHidden, s.Pool.InFlight()); err != nil {
+		if err := s.fillAppStats(ctx, a, []*store.Service{sv}); err != nil {
 			return nil, err
 		}
 		return map[string]any{"service": sv.Slug, "name": sv.Name, "keys": sv.KeyCounts, "in_flight": sv.InFlight, "requests_24h": sv.Requests24h,
@@ -832,6 +851,7 @@ func (s *Server) mcpAdminCall(ctx context.Context, a *store.App, name string, ra
 		if err != nil {
 			return nil, err
 		}
+		keys = appSeenKeys(a, sv, keys)
 		s.fillInFlight(keys...)
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()

@@ -374,7 +374,7 @@ outcome has its own recovery:
 | `quota_exhausted` | out of searches, characters or credits | Parked as `exhausted` until its quota resets (or 24 hours), then back on its own. |
 | `invalid` | the provider rejects the key | Out of rotation until a health check passes. |
 | `banned` | the provider suspended the account | Out until an admin resets it. Health checks skip it. |
-| `error` | 5xx, timeouts, refused connections | Not penalized. Errors count toward the service's circuit breaker: 10 in 60 seconds open it, requests then get 503 `service_unavailable` at once, and one probe goes through every 30 seconds until the provider recovers. |
+| `error` | 5xx, timeouts, refused connections | Not penalized. Errors count toward the service's circuit breaker: 10 in 60 seconds open it, requests then get 503 `service_unavailable` at once, and one probe goes through every 30 seconds until the provider recovers. When every error came from one app, the breaker holds back that app alone, since its requests may be what fails: other apps keep going, a success from any of them closes it, and an error from a second app opens it for everyone. |
 
 An `error` outcome records the error and leaves the key's state alone.
 Separately, each key reports its **validity**: `invalid`, `valid` (it worked

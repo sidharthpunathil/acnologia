@@ -316,7 +316,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		bcfg := breakerSettings(prov)
-		if ok, ra := s.Breakers.Allow(sv.ID, bcfg); !ok {
+		if ok, ra := s.Breakers.Allow(sv.ID, a.ID, bcfg); !ok {
 			failErr = &serviceDownError{Service: sv.Name, RetryAfter: ra}
 			continue
 		}
@@ -415,7 +415,7 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 	verdict := false // whether the breaker heard about this service
 	defer func() {
 		if !verdict {
-			s.Breakers.Abort(sv.ID)
+			s.Breakers.Abort(sv.ID, a.ID)
 		}
 	}()
 	cost := costPerRequest(sv, prov, r.Method, "/"+path)
@@ -523,7 +523,7 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 				return out
 			}
 			if !gone && !blocked {
-				s.Breakers.Failure(sv.ID, bcfg, "could not connect: "+msg)
+				s.Breakers.Failure(sv.ID, a.ID, bcfg, "could not connect: "+msg)
 				verdict = true
 			}
 			return out // relay an earlier answer instead of hiding it behind a 502
@@ -545,7 +545,7 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 			out.mayHaveRun = true
 			s.Breakers.Success(sv.ID)
 			verdict = true
-			_ = s.Pool.ApplyProxied(r.Context(), sv, k, a.ID, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(resp.Header)})
+			_ = s.Pool.ApplyProxied(r.Context(), sv, k, a.ID, a.ShareID != nil, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(resp.Header)})
 			setHeader(w.Header(), "Service", sv.Slug)
 			// The slot stays held until the (possibly streamed) body is fully
 			// sent, or the upstream goes quiet for proxyIdleTimeout.
@@ -595,7 +595,7 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 			out.mayHaveRun = true // anything but a refusal may have done the work
 		}
 		if res.Outcome.ProviderFault() {
-			s.Breakers.Failure(sv.ID, bcfg, fmt.Sprintf("%d: %s", resp.StatusCode, res.Message))
+			s.Breakers.Failure(sv.ID, a.ID, bcfg, fmt.Sprintf("%d: %s", resp.StatusCode, res.Message))
 		} else {
 			s.Breakers.Success(sv.ID)
 		}
@@ -603,7 +603,7 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 		// The upstream has answered, so its verdict must land on the key even
 		// if the client hangs up now: a lost 429 leaves the key in rotation.
 		wctx := context.WithoutCancel(r.Context())
-		_ = s.Pool.ApplyProxied(wctx, sv, k, a.ID, res)
+		_ = s.Pool.ApplyProxied(wctx, sv, k, a.ID, a.ShareID != nil, res)
 		if res.Outcome != providers.OK {
 			s.Store.AddEvent(wctx, store.NewEvent{Kind: string(res.Outcome), ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, StatusCode: resp.StatusCode, Detail: res.Message})
 		}

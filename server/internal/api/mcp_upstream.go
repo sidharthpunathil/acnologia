@@ -435,7 +435,7 @@ func (s *Server) doSyncServiceMCP(ctx context.Context, sv *store.Service, allowH
 		return err
 	}
 	if picked != nil {
-		s.Pool.ApplyProxied(ctx, sv, picked.Key, 0, providers.Result{Outcome: providers.OK})
+		s.Pool.ApplyProxied(ctx, sv, picked.Key, 0, false, providers.Result{Outcome: providers.OK})
 	}
 	s.mcpSessions.deleteService(sv.ID)
 	s.catalogChanged()
@@ -494,7 +494,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 	}
 
 	bcfg := breakerSettings(prov)
-	if ok, ra := s.Breakers.Allow(sv.ID, bcfg); !ok {
+	if ok, ra := s.Breakers.Allow(sv.ID, a.ID, bcfg); !ok {
 		return nil, fmt.Errorf("%s keeps failing, retry in %.0f seconds", sv.Name, math.Ceil(ra.Seconds()))
 	}
 
@@ -506,7 +506,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 	verdict := false
 	defer func() {
 		if !verdict {
-			s.Breakers.Abort(sv.ID)
+			s.Breakers.Abort(sv.ID, a.ID)
 		}
 	}()
 
@@ -573,7 +573,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 			s.Store.AddEvent(ctx, store.NewEvent{Kind: "error", ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, LatencyMS: latency, Detail: detail + ": " + msg})
 			blocked := strings.Contains(msg, catalog.ErrMetadataAddr)
 			if ctx.Err() == nil && !blocked {
-				s.Breakers.Failure(sv.ID, bcfg, "could not connect: "+msg)
+				s.Breakers.Failure(sv.ID, a.ID, bcfg, "could not connect: "+msg)
 				verdict = true
 			}
 			if blocked {
@@ -592,9 +592,9 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 			cls := prov.Classify(status, callRes.Headers, callRes.RawBody)
 			cls.Message = scrubMCPText(cls.Message, picked.Secret)
 			s.Store.AddEvent(ctx, store.NewEvent{Kind: "proxy", ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, StatusCode: status, LatencyMS: latency, Detail: detail})
-			_ = s.Pool.ApplyProxied(ctx, sv, k, a.ID, cls)
+			_ = s.Pool.ApplyProxied(ctx, sv, k, a.ID, a.ShareID != nil, cls)
 			if cls.Outcome.ProviderFault() {
-				s.Breakers.Failure(sv.ID, bcfg, cls.Message)
+				s.Breakers.Failure(sv.ID, a.ID, bcfg, cls.Message)
 				verdict = true
 			} else if cls.Outcome == providers.OK {
 				s.Breakers.Success(sv.ID)
@@ -612,7 +612,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 		// HTTP 2xx: check JSON-RPC error vs tool result.
 		s.Breakers.Success(sv.ID)
 		verdict = true
-		_ = s.Pool.ApplyProxied(ctx, sv, k, a.ID, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(callRes.Headers)})
+		_ = s.Pool.ApplyProxied(ctx, sv, k, a.ID, a.ShareID != nil, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(callRes.Headers)})
 		if errors.Is(callErr, mcpclient.ErrTooLarge) {
 			// The key and the upstream are fine, but the app never got an
 			// answer: logged as an error, not billed to the app.
