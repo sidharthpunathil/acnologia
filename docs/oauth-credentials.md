@@ -9,7 +9,7 @@ This page covers OAuth for the APIs Acnologia calls. Signing MCP clients in to A
 1. You register an OAuth app with the provider (a Google Cloud OAuth client, a Microsoft Entra app registration and so on) and give it Acnologia's redirect URI.
 2. You enter that app's client id and secret on the service. They are stored encrypted, like keys.
 3. You press Connect account. Acnologia makes a single use sign in link, bound to you and the service, with a PKCE challenge when the provider supports it, and sends the browser to the provider.
-4. The account's owner signs in and approves. The provider sends the browser back to Acnologia, which trades the code for an access token and a refresh token, stores both encrypted, and adds the account as a key labelled with its email when the provider names it.
+4. The account's owner signs in and approves. The provider sends the browser back to Acnologia, which trades the code for an access token and a refresh token, stores both encrypted, and adds the account as a key labelled with its email when the provider names it. An account already connected to the service updates its key instead, except a hidden key when someone other than a superadmin started the connect: that sign in becomes a new key.
 5. Before each request Acnologia checks the access token. If it expires within 60 seconds it is refreshed first, once per key however many requests arrive together. A provider that rotates refresh tokens gets the new one stored at once.
 
 Connect more accounts to the same service and requests rotate across them, as they would across keys.
