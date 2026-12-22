@@ -414,6 +414,10 @@ The CLI treats the server it talks to as untrusted input:
 - Tools call the dashboard API in process with your own session, so the
   assistant can never do more than you can, and its changes appear in the
   audit log under your name. Members are offered read tools only.
+- A turn can run for 15 minutes, so before each tool call it checks again
+  that your session or token still lets you in. Once you are disabled,
+  deleted or signed out, or the token is revoked, the turn stops without
+  another call; after a demotion, tools above your new role are refused.
 - Deleting keys, services or apps, rotating app tokens and revoking an app
   token run only after you press Confirm; a confirmation expires when you send another message.
 - So do changes that decide where keys go or who may use them, since text the

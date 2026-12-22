@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"pgregory.net/rapid"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
@@ -186,5 +189,122 @@ func TestPropLeaseHiddenOnlyWithSuperadminCredentials(t *testing.T) {
 				}
 			},
 		})
+	})
+}
+
+// A running Assistant turn stops making calls once its user is disabled,
+// deleted, signed out or demoted below the tool's role: a fake model asks
+// for call_service again and again, the revoking write lands before one of
+// its replies, and no call reaches the provider after that write.
+func TestPropAssistantStopsWhenAccessEnds(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	var searches int
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search.json" {
+			mu.Lock()
+			searches++
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"search_metadata":{"status":"Success"},"total_searches_left":42}`))
+	}))
+	t.Cleanup(up.Close)
+	var svc store.Service
+	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "serpapi", "slug": "counted", "base_url": up.URL}, 201, &svc)
+	e.do(e.super, "POST", "/api/admin/services/"+itoa(int(svc.ID))+"/keys", map[string]any{"keys": []map[string]any{{"secret": "kc1"}}}, 201, nil)
+	waitCreationChecks(t, e, svc.ID, 1)
+
+	// The model the server calls; each check sets the script it plays.
+	var script func(context.Context, string, []anthropic.BetaMessageParam, []anthropic.BetaToolUnionParam) (*anthropic.BetaMessage, error)
+	e.api.chatModel = func(ctx context.Context, sys string, msgs []anthropic.BetaMessageParam, tools []anthropic.BetaToolUnionParam) (*anthropic.BetaMessage, error) {
+		mu.Lock()
+		f := script
+		mu.Unlock()
+		return f(ctx, sys, msgs, tools)
+	}
+	// One call as the superadmin first makes the Assistant app, so every
+	// check below reaches the proxy.
+	warm := &fakeClaude{replies: []string{toolUse("tu_w", "call_service", `{"service":"counted","path":"/search.json"}`), text("ok")}}
+	script = warm.converse
+	e.do(e.super, "POST", "/api/admin/chat/threads/"+itoa(int(e.newChat(e.super)))+"/messages", map[string]any{"text": "warm up"}, 200, nil)
+	mu.Lock()
+	warmed := searches
+	mu.Unlock()
+	if warmed != 1 {
+		t.Fatalf("the warm up call did not reach the provider: %d", warmed)
+	}
+	round := 0
+	fewChecks(t, 20)
+	rapid.Check(t, func(rt *rapid.T) {
+		round++
+		email := "turn" + itoa(round) + "@x.io"
+		e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": email, "password": "adminpass12", "role": "admin"}, 201, nil)
+		c := client()
+		e.do(c, "POST", "/api/auth/login", map[string]any{"email": email, "password": "adminpass12"}, 200, nil)
+		u, _ := e.st.GetUserByEmail(ctx, email)
+		id := e.newChat(c)
+
+		n := rapid.IntRange(1, 6).Draw(rt, "calls")
+		k := rapid.IntRange(0, n).Draw(rt, "revoke_before_reply")
+		event := rapid.SampledFrom([]string{"disable", "delete", "sign_out", "demote"}).Draw(rt, "event")
+		replies := []string{}
+		for i := 0; i < n; i++ {
+			replies = append(replies, toolUse("tu_"+itoa(i), "call_service", `{"service":"counted","path":"/search.json","query":{"q":"x`+itoa(i)+`"}}`))
+		}
+		replies = append(replies, text("done"))
+		f := &fakeClaude{replies: replies}
+		modelCalls := 0
+		var before int
+		mu.Lock()
+		start := searches
+		script = func(ctx context.Context, sys string, msgs []anthropic.BetaMessageParam, tools []anthropic.BetaToolUnionParam) (*anthropic.BetaMessage, error) {
+			mu.Lock()
+			i := modelCalls
+			modelCalls++
+			if i == k {
+				before = searches - start
+			}
+			mu.Unlock()
+			if i == k {
+				var err error
+				switch event {
+				case "disable":
+					yes := true
+					err = e.st.UpdateUser(ctx, u.ID, store.UserPatch{Disabled: &yes})
+				case "delete":
+					err = e.st.DeleteUser(ctx, u.ID)
+				case "sign_out":
+					err = e.st.DeleteUserSessions(ctx, u.ID, "")
+				case "demote":
+					member := store.RoleMember
+					err = e.st.UpdateUser(ctx, u.ID, store.UserPatch{Role: &member})
+				}
+				if err != nil {
+					return nil, err
+				}
+			}
+			return f.converse(ctx, sys, msgs, tools)
+		}
+		mu.Unlock()
+
+		if st, body := e.send(c, "POST", "/api/admin/chat/threads/"+itoa(int(id))+"/messages", []byte(`{"text":"search a lot"}`)); st != 200 {
+			rt.Fatalf("send: %d %s", st, body)
+		}
+		mu.Lock()
+		after, calls := searches-start, modelCalls
+		mu.Unlock()
+		if before != k {
+			rt.Fatalf("%d searches before the %s, want %d", before, event, k)
+		}
+		if after != before {
+			rt.Fatalf("%d searches ran after the %s", after-before, event)
+		}
+		// Once the credential stops letting the user in, the model is not
+		// called again; a demoted user's turn goes on without the tool.
+		if want := n + 1; event == "demote" && calls != want || event != "demote" && k < n && calls != k+1 {
+			rt.Fatalf("%d model calls after %s before reply %d of %d", calls, event, k, n)
+		}
 	})
 }
