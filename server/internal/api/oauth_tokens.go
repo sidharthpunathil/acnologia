@@ -318,27 +318,32 @@ func (s *Server) oauthResolve(ctx context.Context, sv *store.Service, k *store.K
 // the answer to use, and updates picked.Secret to the credential that got
 // it, so the scrub covers the token actually sent. When no fresh token can
 // be had, the 401 stands and the rules mark the key.
+//
+// ctx should carry a fresh sentTrace: when the retry itself fails, its error
+// is returned instead of the stale 401, since the retry may have reached the
+// provider and done the work, and the caller's resend rule must see that.
 func (s *Server) oauthRetryUnauthorized(ctx context.Context, r *http.Request, sv *store.Service, picked *pool.Picked,
-	path string, body []byte, client *http.Client, resp *http.Response) *http.Response {
+	path string, body []byte, client *http.Client, resp *http.Response) (*http.Response, error) {
 	if sv.AuthType != providers.AuthOAuth2 || resp.StatusCode != http.StatusUnauthorized {
-		return resp
+		return resp, nil
 	}
 	wire, ok := s.oauthFreshWire(ctx, sv, picked)
 	if !ok {
-		return resp
+		return resp, nil
 	}
 	req, err := buildUpstream(ctx, r, sv, path, body, wire)
 	if err != nil {
-		return resp
+		return resp, nil
 	}
 	again, err := client.Do(req)
-	if err != nil {
-		return resp
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	// The stale 401 is closed unread: draining it could wait on a provider
+	// that went quiet, holding the key's slot.
 	resp.Body.Close()
 	picked.Secret = wire
-	return again
+	if err != nil {
+		return nil, err
+	}
+	return again, nil
 }
 
 // oauthFreshWire is the refresh half of the 401 retry, shared by the proxy

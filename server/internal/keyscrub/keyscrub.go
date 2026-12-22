@@ -97,13 +97,34 @@ func Bytes(b []byte, forms [][]byte) []byte {
 	}
 }
 
+// Longest is the length of the longest form.
+func Longest(forms [][]byte) int {
+	n := 0
+	for _, f := range forms {
+		n = max(n, len(f))
+	}
+	return n
+}
+
+// Clip scrubs a body and cuts it to at most n bytes. Read it Longest(forms)
+// bytes past n, so a key that n would split is still replaced whole. When
+// the read stopped before the end (cut), a tail that could begin a form is
+// dropped too: the rest of the key never arrived to be matched.
+func Clip(b []byte, forms [][]byte, n int, cut bool) []byte {
+	b = Bytes(b, forms)
+	if len(b) > n {
+		b, cut = b[:n], true
+	}
+	if cut {
+		b = b[:len(b)-keyPrefixTail(b, forms)]
+	}
+	return b
+}
+
 // keyPrefixTail is how many trailing bytes of b could be the start of a form
 // that the next read completes.
 func keyPrefixTail(b []byte, forms [][]byte) int {
-	longest := 0
-	for _, f := range forms {
-		longest = max(longest, len(f))
-	}
+	longest := Longest(forms)
 	for j := max(0, len(b)-longest+1); j < len(b); j++ {
 		for _, f := range forms {
 			if bytes.HasPrefix(f, b[j:]) {

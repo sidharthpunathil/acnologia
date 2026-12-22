@@ -43,7 +43,7 @@ var proxyMethods = map[string]bool{
 
 // errBadProxyPath means the wildcard path could change the query or escape
 // the service's base path.
-var errBadProxyPath = errors.New("path may not contain a literal ?, #, or . and .. segments")
+var errBadProxyPath = errors.New("path may not contain a literal ?, #, or . and .. segments, also not written as ..%2F, ..%5C or ..;x")
 
 // upstreamURL joins the service base URL with the proxied path and query.
 // It works on parsed URLs, never by concatenation, so an encoded ? or # in
@@ -57,11 +57,19 @@ func upstreamURL(base, rawPath string, q url.Values) (string, error) {
 		return "", errBadProxyPath
 	}
 	// An encoded ? or # is fine: the URL is built from parts, so it stays in
-	// the path. Dot segments are refused so a base path prefix holds.
+	// the path. Dot segments are refused so a base path prefix holds, also
+	// the ones an upstream would still see after splitting on an encoded
+	// / or \ or cutting a ;parameter (..%2F, ..%5C, ..;x).
 	segs := strings.Split(strings.TrimPrefix(rawPath, "/"), "/")
 	for _, sg := range segs {
-		if dec, err := url.PathUnescape(sg); err != nil || dec == "." || dec == ".." {
+		dec, err := url.PathUnescape(sg)
+		if err != nil {
 			return "", errBadProxyPath
+		}
+		for _, part := range strings.FieldsFunc(dec, func(c rune) bool { return c == '/' || c == '\\' }) {
+			if part, _, _ = strings.Cut(part, ";"); part == "." || part == ".." {
+				return "", errBadProxyPath
+			}
 		}
 	}
 	dec, err := url.PathUnescape(rawPath)
@@ -177,9 +185,22 @@ var hopHeaders = []string{
 
 // buildUpstream creates the upstream request for one attempt.
 func buildUpstream(ctx context.Context, r *http.Request, sv *store.Service, path string, body []byte, secret string) (*http.Request, error) {
+	own := requestToken(r)
 	q := r.URL.Query()
 	delTokenParams(q)
 	auth := serviceAuth(sv)
+	// The credential owns its names: a client value under one would ride
+	// along with the key, as an optional part the key leaves empty does.
+	for _, n := range auth.QueryNames() {
+		q.Del(n)
+	}
+	for k, vs := range q {
+		if kept := dropTokenValues(vs, false, own); len(kept) > 0 {
+			q[k] = kept
+		} else {
+			delete(q, k)
+		}
+	}
 	auth.ApplyQuery(q, secret)
 	target, err := serviceURL(sv, path, q)
 	if err != nil {
@@ -190,17 +211,56 @@ func buildUpstream(ctx context.Context, r *http.Request, sv *store.Service, path
 		return nil, err
 	}
 	for k, vs := range r.Header {
-		req.Header[k] = append([]string(nil), vs...)
+		if kept := dropTokenValues(vs, http.CanonicalHeaderKey(k) == "Authorization", own); len(kept) > 0 {
+			req.Header[k] = kept
+		}
 	}
 	for _, h := range hopHeaders {
 		req.Header.Del(h)
 	}
-	if isBearerAppToken(req.Header.Get("Authorization")) {
-		req.Header.Del("Authorization")
+	for _, n := range auth.HeaderNames() {
+		req.Header.Del(n)
 	}
 	auth.ApplyHeaders(req.Header, secret)
 	req.ContentLength = int64(len(body))
 	return req, nil
+}
+
+// requestToken is the app or OAuth token the request authenticated with.
+func requestToken(r *http.Request) string {
+	if tok, ok := oauthBearer(r); ok {
+		return tok
+	}
+	return appToken(r)
+}
+
+// dropTokenValues returns vs without the values that would hand an
+// Acnologia token to the provider: any holding own, the token the request
+// authenticated with, and for Authorization any value with an app or OAuth
+// token in it, whatever its scheme, case or place among several values.
+func dropTokenValues(vs []string, authorization bool, own string) []string {
+	var kept []string
+	for _, v := range vs {
+		if len(own) >= 8 && strings.Contains(v, own) {
+			continue
+		}
+		if authorization && holdsAppToken(v) {
+			continue
+		}
+		kept = append(kept, v)
+	}
+	return kept
+}
+
+// holdsAppToken reports whether a header value has an app or OAuth access
+// token among its words.
+func holdsAppToken(v string) bool {
+	for _, f := range strings.FieldsFunc(v, func(c rune) bool { return c == ' ' || c == ',' || c == '\t' }) {
+		if store.IsAppToken(f) || strings.HasPrefix(f, oauthAccessPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
@@ -269,6 +329,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		// the same endpoint join it, each with the path in its own form.
 		targets = s.rotationTargets(r, a, svcs[0], path)
 	}
+	targets = s.boundTargets(r, a, targets, body)
 	for _, t := range targets {
 		if _, err := serviceURL(t.sv, t.path, nil); err != nil {
 			writeErr(w, 400, "bad_path", err.Error())
@@ -327,6 +388,12 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		safe := resend || !ran
 		if res.resp == nil {
 			failErr = res.err
+			if res.mayHaveRun && !resend {
+				// This service may have done the work and lost the answer: an
+				// earlier service's refusal no longer tells the caller the
+				// truth, so the failure (a 502) goes back instead.
+				last = nil
+			}
 			if safe {
 				continue
 			}
@@ -395,6 +462,10 @@ type capture struct {
 }
 
 var errUpstreamUnreachable = errors.New("upstream unreachable")
+
+// maxErrorBody is the most of an upstream error answer that is read,
+// classified and relayed.
+const maxErrorBody = 2 << 20
 
 // errUpstreamBlocked is a connection the dialer refused: the base URL
 // resolves to a link local or cloud metadata address.
@@ -487,8 +558,11 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 		start := time.Now()
 		resp, err := client.Do(req)
 		if err == nil && resp.StatusCode == http.StatusUnauthorized && sv.AuthType == providers.AuthOAuth2 {
-			// An OAuth access token may be revoked early: refresh once and retry (oauth_tokens.go).
-			resp = s.oauthRetryUnauthorized(trace.with(ctx), r, sv, picked, path, body, client, resp)
+			// An OAuth access token may be revoked early: refresh once and retry
+			// (oauth_tokens.go). The 401 was a refusal; from here the retry's
+			// own trace says whether the request may have run.
+			trace = &sentTrace{}
+			resp, err = s.oauthRetryUnauthorized(trace.with(ctx), r, sv, picked, path, body, client, resp)
 		}
 		latency := time.Since(start).Milliseconds()
 		if err != nil {
@@ -503,7 +577,12 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 			if sent {
 				out.mayHaveRun = true
 			}
-			if out.resp == nil {
+			// An earlier refusal is relayed only while it is still true that
+			// nothing ran. Once this attempt may have done the work, a request
+			// that may not be repeated gets a 502: a 429 would tell the caller
+			// it is safe to send it again.
+			if out.resp == nil || (sent && !resend) {
+				out.resp, out.body = nil, nil
 				out.err = errUpstreamUnreachable
 				if blocked {
 					out.err = errUpstreamBlocked
@@ -521,7 +600,7 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 				s.Breakers.Failure(sv.ID, a.ID, bcfg, "could not connect: "+msg)
 				verdict = true
 			}
-			return out // relay an earlier answer instead of hiding it behind a 502
+			return out // an earlier refusal, when it still holds, or the failure
 		}
 		// Headers lose the key and any Acnologia header a non-Acnologia
 		// upstream made up, before anything reads or stores them.
@@ -540,7 +619,9 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 			out.mayHaveRun = true
 			s.Breakers.Success(sv.ID)
 			verdict = true
-			_ = s.Pool.ApplyProxied(r.Context(), sv, k, a.ID, a.ShareID != nil, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(resp.Header)})
+			// The quota the answer reports lands on the key even if the client
+			// hangs up now, as a refusal's verdict does below.
+			_ = s.Pool.ApplyProxied(context.WithoutCancel(r.Context()), sv, k, a.ID, a.ShareID != nil, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(resp.Header)})
 			setHeader(w.Header(), "Service", sv.Slug)
 			// The slot stays held until the (possibly streamed) body is fully
 			// sent, or the upstream goes quiet for proxyIdleTimeout.
@@ -568,13 +649,19 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 			out.served, out.cost = true, cost
 			return out
 		}
-		rb, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		// The error body is read under the idle timer a streamed answer has,
+		// so a provider that goes quiet mid-body cannot hold the key's slot.
+		idle := time.AfterFunc(proxyIdleTimeout, cancel)
+		raw, rb := readErrorBody(idleReader{resp.Body, idle}, keyscrub.Forms(picked.Secret), maxErrorBody)
+		idle.Stop()
 		resp.Body.Close()
 		cancel()
 		picked.Release()
+		// Classify sees the scrubbed body, so the message it cuts from it
+		// cannot end in part of the key.
 		res := prov.Classify(resp.StatusCode, resp.Header, rb)
-		if !mayReadKey(a, sv) {
-			rb = keyscrub.Bytes(rb, keyscrub.Forms(picked.Secret))
+		if mayReadKey(a, sv) {
+			rb = raw
 		}
 		if sv.Provider == providers.PeerSlug && sv.PeerLinkID != nil && resp.StatusCode == 403 {
 			// The owner says the share is revoked, paused or expired: mark
@@ -602,7 +689,7 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 		if res.Outcome != providers.OK {
 			s.Store.AddEvent(wctx, store.NewEvent{Kind: string(res.Outcome), ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, StatusCode: resp.StatusCode, Detail: res.Message})
 		}
-		// rb was scrubbed above, right after it was classified.
+		// rb was scrubbed above, unless the caller may read the key.
 		out.resp, out.body, out.keyID, out.attempts, out.outcome, out.err = resp, rb, k.ID, len(tried), res.Outcome, nil
 		if !res.Outcome.Rotates() {
 			s.affinityAnswered(r.Context(), sv, &aff, k.ID)
@@ -610,6 +697,17 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 		}
 	}
 	return out
+}
+
+// readErrorBody reads up to limit bytes of an error answer, as sent (raw)
+// and with every form of the key replaced (scrubbed). It reads a key's
+// length past the limit, so a key the limit would split is still replaced
+// whole, and a read cut short (the upstream went quiet) loses any tail that
+// could be the start of the key.
+func readErrorBody(r io.Reader, forms [][]byte, limit int) (raw, scrubbed []byte) {
+	raw, err := io.ReadAll(io.LimitReader(r, int64(limit+keyscrub.Longest(forms))))
+	scrubbed = keyscrub.Clip(raw, forms, limit, err != nil || len(raw) > limit)
+	return raw[:min(len(raw), limit)], scrubbed
 }
 
 // deliver sends a successful upstream response to the client. When the

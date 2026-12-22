@@ -124,8 +124,8 @@ func appToken(r *http.Request) string {
 	if v := reqHeader(r, "Token"); v != "" {
 		return v
 	}
-	if v := r.Header.Get("Authorization"); isBearerAppToken(v) {
-		return strings.TrimPrefix(v, "Bearer ")
+	if tok, ok := bearerAppToken(r.Header.Get("Authorization")); ok {
+		return tok
 	}
 	q := r.URL.Query()
 	if v := q.Get(tokenParam); v != "" {
@@ -137,8 +137,17 @@ func appToken(r *http.Request) string {
 // isBearerAppToken reports whether an Authorization value carries an app
 // token, with the new acn_ prefix or the old cog_ one.
 func isBearerAppToken(v string) bool {
-	tok, ok := strings.CutPrefix(v, "Bearer ")
-	return ok && store.IsAppToken(tok)
+	_, ok := bearerAppToken(v)
+	return ok
+}
+
+// bearerAppToken is the app token in an Authorization value. The scheme
+// matches in any case (RFC 9110), so "bearer acn_..." is the token too and
+// is never mistaken for a provider credential.
+func bearerAppToken(v string) (string, bool) {
+	scheme, tok, ok := strings.Cut(strings.TrimSpace(v), " ")
+	tok = strings.TrimSpace(tok)
+	return tok, ok && strings.EqualFold(scheme, "Bearer") && store.IsAppToken(tok)
 }
 
 // authFail says why an app token was refused. Share is set when the token

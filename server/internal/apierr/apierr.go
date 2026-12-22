@@ -226,7 +226,7 @@ var registry = map[string]Help{
 		"Send Content-Type: application/json."),
 	"bad_id": eh(400, false, areaRequest, "An id in the path is not a number.",
 		"Use the numeric id from the matching list route."),
-	"bad_path": eh(400, false, areaRequest, "The proxy path has a literal ?, #, or a . or .. segment.",
+	"bad_path": eh(400, false, areaRequest, "The proxy path has a literal ?, #, or a . or .. segment, also one written with an encoded slash or backslash or a ;parameter (..%2F, ..%5C, ..;x).",
 		"Send the query string as query parameters and drop dot segments."),
 	"bad_body": eh(400, false, areaRequest, "The server could not read the request body: it broke off, or did not arrive within 30 seconds (a proxied body: at 8 KB/s on average after that).",
 		"Resend the request with a complete body."),

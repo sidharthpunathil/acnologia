@@ -287,7 +287,7 @@ X-Acnologia-Service: serpapi  which service answered (useful with groups)
 X-Acnologia-Cache: hit        hit, miss or bypass, on services with caching
 ```
 
-Allowed methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS (others get 405). A path containing a literal `?` or `#`, or a `.` or `..` segment, gets 400 `bad_path`; percent encoded characters such as `%2F` are forwarded as sent. Provider redirects are returned to you rather than followed, with the key removed from response headers. Responses carry `Content-Security-Policy: sandbox`, so they cannot run script on the Acnologia origin.
+Allowed methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS (others get 405). A path containing a literal `?` or `#`, or a `.` or `..` segment, gets 400 `bad_path`, also when an encoded slash or backslash or a `;parameter` hides it (`..%2F`, `..%5C`, `..;x`); other percent encoded characters such as `%2F` are forwarded as sent. Provider redirects are returned to you rather than followed, with the key removed from response headers. Responses carry `Content-Security-Policy: sandbox`, so they cannot run script on the Acnologia origin.
 
 If no key is available the proxy answers 503 `no_key_available` with `retry_after_sec`, like the lease endpoint. On a service with a concurrency limit, a request that finds every key busy waits in a queue for up to the service `queue_timeout_sec` (ElevenLabs default 30s); if no slot frees up in time the proxy answers 503 `all_keys_busy`. The proxy never sends more than a key's limit in parallel, so you do not need your own throttling. It also keeps each key under the rate limits its provider publishes in `offers` (for example TinyFish Search: 30 requests a minute and 500 an hour per key): a key at a limit is skipped, then the request waits up to `queue_timeout_sec`, then it gets 503 `all_keys_busy` with `retry_after_sec`.
 
@@ -1195,7 +1195,7 @@ A lease of an OAuth key returns the current access token (with extra fields, a J
 
 | Status | Code | Meaning |
 |---|---|---|
-| 400 | `bad_path` | Proxy path with a literal `?`, `#`, or a `.` / `..` segment. |
+| 400 | `bad_path` | Proxy path with a literal `?`, `#`, or a `.` / `..` segment, also one behind an encoded slash or backslash or a `;parameter` (`..%2F`, `..%5C`, `..;x`). |
 | 400 | `bad_body` | The proxy could not read the request body. |
 | 401 | `unauthenticated` | Token missing or wrong. |
 | 407 | `proxy_auth_required` | Forward proxy: no or a wrong token in the proxy URL. |
