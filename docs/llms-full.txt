@@ -1213,6 +1213,7 @@ A lease of an OAuth key returns the current access token (with extra fields, a J
 | 503 | `all_keys_busy` | Usable keys exist but all are at their concurrency limit or at a rate limit their provider publishes. Retry after `retry_after_sec` or lease with `wait_sec`. |
 | 503 | `service_unavailable` | The provider keeps failing and its circuit breaker is open. Wait `retry_after_sec`. |
 | 503 | `empty_group` | The group has no services left. |
+| 503 | `proxy_bodies_busy` | The proxy already holds as many request bodies in memory as it allows, for the server or for this app. Retry after `retry_after_sec`. |
 | 400 | `bad_params` | A capability call is missing a required param, or one has the wrong type. |
 | 503 | `no_route` | No route of the capability can take these params (or `_service` names none). |
 | 503 | `no_route_worked` | Every route of the capability failed before reaching a provider. |

@@ -101,7 +101,8 @@ the problem, Acnologia retries on the next key.
 1. The proxy looks up the app by its token hash and checks that it is
    active, that its mode allows proxying, and that the service and method
    are allowed.
-2. It reads the body (up to `ACNOLOGIA_MAX_BODY_MB`) and validates the path.
+2. It reads the body (up to `ACNOLOGIA_MAX_BODY_MB`, within the server's and the
+   app's budget of bodies held at once) and validates the path.
 3. It asks the pool for a key, excluding keys already tried. When every
    usable key is at its concurrency cap, it waits up to `queue_timeout_sec`
    for a slot. With no key at all, the app gets 503 `no_key_available` or

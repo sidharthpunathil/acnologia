@@ -429,6 +429,14 @@ What to do: Put the app token in the proxy URL: http://app:acn_...@host:port. GE
 
 Next step: command `acn proxy env`, `/api/v1/proxy`.
 
+### `proxy_bodies_busy`
+
+HTTP 503. Retry: yes, after `retry_after_sec` when the error gives one.
+
+The proxy already holds as many request bodies in memory as it allows, for the server or for this app.
+
+What to do: Retry after retry_after_sec, or send fewer large bodies at once.
+
 ### `proxy_ca`
 
 HTTP 503. Retry: yes, after `retry_after_sec` when the error gives one.

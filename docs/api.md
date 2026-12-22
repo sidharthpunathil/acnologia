@@ -90,6 +90,7 @@ Status codes an app should handle (every code is in [Error codes](errors.md)):
 | 400 | `bad_body` | The proxy could not read the request body. |
 | 405 | `method_not_allowed` | Proxy method other than GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS. |
 | 413 | `body_too_large` | Proxy body over `ACNOLOGIA_MAX_BODY_MB`. |
+| 503 | `proxy_bodies_busy` | The proxy already holds as many request bodies in memory as it allows, for the server or for this app. Retry after `retry_after_sec`. |
 | 503 | `no_key_available` | Every usable key is cooling down, exhausted or disabled. Wait `retry_after_sec`. |
 | 503 | `all_keys_busy` | Usable keys exist but all are at their concurrency limit or at a rate limit their provider publishes in `offers`. Retry after `retry_after_sec` or lease with `wait_sec`. |
 | 503 | `service_unavailable` | The provider keeps failing and its circuit breaker is open. Wait `retry_after_sec`. |

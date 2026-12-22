@@ -559,9 +559,9 @@ How the test key stays on that domain:
 | Sign in attempts | 10 per 10 minutes per client address (an IPv6 /64 counts as one) and per existing account, counted before the password check so a parallel burst gets no more; a success clears them. Account counters are never dropped to make room |
 | Dashboard JSON body | 4 MB, read within 30 s or the connection closes |
 | Connections | headers within 15 s; an idle keep-alive closes after 2 minutes. No overall read or write timeout, so long streams are not cut |
-| Proxy request body | `ACNOLOGIA_MAX_BODY_MB` (default 50) |
+| Proxy request body | `ACNOLOGIA_MAX_BODY_MB` (default 50), sent at 8 KB/s on average after the first 30 s or the connection closes. Bodies held at once: 8 times that for the server (at least 256 MB) and 4 times for one app (at least 64 MB), past which a request gets 503 `proxy_bodies_busy` |
 | Proxy methods | GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS |
-| Proxy idle stream | 5 minutes without bytes ends the response and frees the slot |
+| Proxy idle stream | 5 minutes without bytes from the provider, or a client that takes 5 minutes to accept the next piece, ends the response and frees the slot |
 | Cooldown from a report or `Retry-After` | 24 hours |
 | Lease wait / TTL | 60 s / 24 h |
 | Late lease report | refused 10 minutes after expiry |

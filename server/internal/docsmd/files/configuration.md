@@ -55,7 +55,7 @@ Details in [Access password](#access-password) below.
 |---|---|---|
 | `ACNOLOGIA_HEALTH_INTERVAL` | `6h` | How often each key is re-checked with its provider, as a Go duration. `0` or `off` turns background checks off. An interval saved under Settings wins over it, see [Health checks](#health-checks). |
 | `ACNOLOGIA_EVENT_RETENTION_DAYS` | `30` | How long request events are kept. `0` or less keeps them forever. |
-| `ACNOLOGIA_MAX_BODY_MB` | `50` | Largest proxied request body. Bodies are buffered in memory up to this size. |
+| `ACNOLOGIA_MAX_BODY_MB` | `50` | Largest proxied request body. Bodies are buffered in memory up to this size. The bodies held at once are capped too: 8 times this value for the server (at least 256 MB) and 4 times for one app (at least 64 MB). Past that a request gets 503 `proxy_bodies_busy` before its body is read. |
 | `ACNOLOGIA_CACHE_MB` | `64` | Memory for cached GET responses and idempotent replays. `0` turns caching off. |
 | `ACNOLOGIA_DAILY_SPEND_CEILING_USD` | `0` (none) | Server-wide spend ceiling for one UTC day, in US dollars. Once every app together reaches it (by the estimated cost of their calls), every app is refused with 503 `server_spend_ceiling` until midnight UTC. A value saved under Settings wins over it, see [Daily spend ceiling](#daily-spend-ceiling). |
 | `ACNOLOGIA_WEBHOOK_ALLOW_PRIVATE` | `false` | Let webhooks reach private, loopback and link-local addresses, for a receiver on your own network. |

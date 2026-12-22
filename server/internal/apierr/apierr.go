@@ -158,6 +158,8 @@ var registry = map[string]Help{
 		"Drop the tag from X-Acnologia-Meta, or send the pinned value. GET /api/v1/me shows the token."),
 	"denied_by_rule": eh(403, false, areaConsumer, "One of the app's deny rules covers this request; rule names it.",
 		"Call a different method, service or path, or ask an admin to change the app's deny rules."),
+	"proxy_bodies_busy": eh(503, true, areaConsumer, "The proxy already holds as many request bodies in memory as it allows, for the server or for this app.",
+		"Retry after retry_after_sec, or send fewer large bodies at once."),
 	"too_many_streams": eh(503, true, areaConsumer, "Too many event streams are open on this server, or for this person or app.",
 		"Close a stream you no longer read, then retry after retry_after_sec."),
 	"empty_group": eh(503, false, areaConsumer, "The service group has no services left.",

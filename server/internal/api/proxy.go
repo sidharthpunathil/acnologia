@@ -233,16 +233,11 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.Cfg.MaxBodyBytes))
-	if err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
-			writeErr(w, 413, "body_too_large", "request body is too large")
-		} else {
-			writeErr(w, 400, "bad_body", "could not read the request body")
-		}
+	body, releaseBody, ok := s.readProxyBody(w, r, a.ID)
+	if !ok {
 		return
 	}
+	defer releaseBody()
 	// The escaped form keeps %2F and friends as the client sent them.
 	path := r.URL.EscapedPath()
 	if i := strings.Index(path, "/proxy/"+slug); i >= 0 {

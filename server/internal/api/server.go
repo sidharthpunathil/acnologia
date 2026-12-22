@@ -62,6 +62,8 @@ type Server struct {
 	// admitted counts each app's admitted requests not yet in its usage
 	// (proxy_extras.go), keyed by app id.
 	admitted sync.Map
+	// bodies counts the proxied request bodies held in memory (proxy_body.go).
+	bodies bodyBudget
 	// devices holds pending CLI sign ins (clidevice.go).
 	devices *deviceStore
 	// gate is the site-wide access password lock (gate.go); off when
