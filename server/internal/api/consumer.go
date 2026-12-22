@@ -424,8 +424,12 @@ func (s *Server) report(ctx context.Context, a *store.App, leaseID string, in re
 	res := providers.Result{Outcome: out, RetryAfter: time.Duration(retry) * time.Second, Message: msg}
 	// A key an admin disabled (or a suspended one) keeps its state until a
 	// person changes it; the store also refuses to move its status.
+	// The verdict is the caller's word, like a proxied answer it shaped: a
+	// lasting one (invalid, banned, exhausted) lands only once the health
+	// check or another app agrees, so one app cannot take a key every app
+	// shares out of rotation.
 	if k.Status != store.StatusDisabled && k.Status != store.StatusBanned {
-		if err := s.Pool.Apply(wctx, sv, k, res); err != nil {
+		if err := s.Pool.ApplyProxied(wctx, sv, k, a.ID, res); err != nil {
 			return nil, 500, err
 		}
 	}

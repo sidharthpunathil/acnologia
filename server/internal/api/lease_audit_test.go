@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,4 +157,39 @@ func TestRenewRechecksAccess(t *testing.T) {
 		e.do(e.super, "PATCH", "/api/admin/keys/"+itoa(int(l.KeyID)), map[string]any{"status": "disabled"}, 200, nil)
 		e.do(http.DefaultClient, "POST", "/api/v1/leases/"+l.LeaseID+"/renew", map[string]any{"ttl_sec": 600}, 403, nil, auth...)
 	})
+}
+
+// A lease report is the app's word, like a proxied answer it shaped: one app
+// alone cannot retire a key every app shares. A lasting verdict lands once a
+// second app reports the same, through the API or MCP.
+func TestReportNeedsCorroboration(t *testing.T) {
+	ctx := context.Background()
+	for _, outcome := range []string{"quota_exhausted", "invalid", "banned"} {
+		t.Run(outcome, func(t *testing.T) {
+			e := newEnv(t)
+			e.addKeys(map[string]any{"secret": "shared01"})
+			waitCreationChecks(t, e, 1, 1)
+			_, tokA := e.app(map[string]any{"name": "a", "mode": "lease"})
+			appB, tokB := e.app(map[string]any{"name": "b", "mode": "lease"})
+			e.do(e.super, "PUT", "/api/admin/apps/"+itoa(int(appB))+"/mcp", map[string]any{"core": true}, 200, nil)
+
+			var l leaseDTO
+			e.do(http.DefaultClient, "POST", "/api/v1/lease", map[string]any{"service": "serpapi"}, 200, &l, "Authorization", "Bearer "+tokA)
+			e.do(http.DefaultClient, "POST", "/api/v1/leases/"+l.LeaseID+"/report", map[string]any{"outcome": outcome, "rotate": true}, 200, nil, "Authorization", "Bearer "+tokA)
+			k, _ := e.st.GetKey(ctx, l.KeyID)
+			if k.Status != store.StatusActive || !strings.HasPrefix(k.LastError, "unconfirmed "+outcome) {
+				t.Fatalf("one app's %s report retired the key: status %s, last error %q", outcome, k.Status, k.LastError)
+			}
+
+			// Another app still gets the key, and its report confirms the verdict.
+			m := &mcpClient{e: e, tok: tokB}
+			e.do(http.DefaultClient, "POST", "/api/v1/lease", map[string]any{"service": "serpapi"}, 200, &l, "Authorization", "Bearer "+tokB)
+			if out, isErr := m.tool("report_key", map[string]any{"lease_id": l.LeaseID, "outcome": outcome}); isErr {
+				t.Fatalf("report_key: %v", out)
+			}
+			if k, _ := e.st.GetKey(ctx, l.KeyID); k.Status == store.StatusActive {
+				t.Fatalf("two apps reported %s and the key is still %s", outcome, k.Status)
+			}
+		})
+	}
 }
