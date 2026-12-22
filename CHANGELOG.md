@@ -276,6 +276,11 @@
 - `key.cooling` goes out once per rest across restarts too: each reported
   rest is recorded with its end time, so a server restarted during a rest
   no longer reports it again.
+- A service edit that decides nothing about trust, a rotation switch and a
+  handover sync no longer write back `target_trusted` from the copy of
+  the service they read first. A provider spec edit that untrusted the
+  service in between stays in force, so hidden keys keep waiting for a
+  superadmin.
 
 ### Errors and discovery for agents
 

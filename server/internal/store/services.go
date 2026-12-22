@@ -59,11 +59,43 @@ func (s *Store) CreateService(ctx context.Context, sv *Service) (*Service, error
 	return s.GetService(ctx, id)
 }
 
+// UpdateService writes a service's settings from sv. It leaves
+// target_trusted as stored: sv may have been read before an untrust
+// (UntrustProviderServices), and writing its copy back would trust the
+// target again. Trust changes go through UpdateServiceTrust,
+// SetServiceTrusted and UntrustProviderServices only.
 func (s *Store) UpdateService(ctx context.Context, sv *Service) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE services SET slug=?,name=?,provider=?,category=?,description=?,base_url=?,auth_type=?,auth_name=?,strategy=?,cooldown_sec=?,max_attempts=?,icon=?,max_concurrency=?,queue_timeout_sec=?,target_trusted=?,egress_id=?,cache_ttl_sec=?,cost_per_request=?,rotation=?,mcp_url=? WHERE id=? AND deleted_at IS NULL`,
+	return s.updateService(ctx, sv, nil)
+}
+
+// UpdateServiceTrust writes sv's settings and sets target_trusted to
+// trusted in the same statement, for an edit that decides trust: a
+// superadmin's explicit answer, or a change of target that revokes it.
+func (s *Store) UpdateServiceTrust(ctx context.Context, sv *Service, trusted bool) error {
+	return s.updateService(ctx, sv, &trusted)
+}
+
+func (s *Store) updateService(ctx context.Context, sv *Service, trusted *bool) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE services SET slug=?,name=?,provider=?,category=?,description=?,base_url=?,auth_type=?,auth_name=?,strategy=?,cooldown_sec=?,max_attempts=?,icon=?,max_concurrency=?,queue_timeout_sec=?,target_trusted=COALESCE(?,target_trusted),egress_id=?,cache_ttl_sec=?,cost_per_request=?,rotation=?,mcp_url=? WHERE id=? AND deleted_at IS NULL`,
 		sv.Slug, sv.Name, sv.Provider, sv.Category, sv.Description, sv.BaseURL, sv.AuthType, sv.AuthName,
-		sv.Strategy, sv.CooldownSec, sv.MaxAttempts, sv.Icon, sv.MaxConcurrency, sv.QueueTimeoutSec, b2i(sv.TargetTrusted),
+		sv.Strategy, sv.CooldownSec, sv.MaxAttempts, sv.Icon, sv.MaxConcurrency, sv.QueueTimeoutSec, trustArg(trusted),
 		fromInt(sv.EgressID), fromInt(sv.CacheTTLSec), fromFloat(sv.CostPerRequest), sv.Rotation, sv.MCPURL, sv.ID)
+	if err == nil && trusted != nil {
+		sv.TargetTrusted = *trusted
+	}
+	return err
+}
+
+func trustArg(trusted *bool) any {
+	if trusted == nil {
+		return nil
+	}
+	return b2i(*trusted)
+}
+
+// SetServiceRotation sets a service's rotation mode and nothing else.
+func (s *Store) SetServiceRotation(ctx context.Context, id int64, mode string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE services SET rotation=? WHERE id=? AND deleted_at IS NULL`, mode, id)
 	return err
 }
 

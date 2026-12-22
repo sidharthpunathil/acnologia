@@ -369,18 +369,31 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "forbidden", msg)
 		return
 	}
+	// An edit that decides nothing about trust leaves it as stored: sv was
+	// read before the edit, and a provider spec change may have revoked
+	// trust since.
+	var trust *bool
 	if in.TargetTrusted != nil {
-		sv.TargetTrusted = *in.TargetTrusted
+		trust = in.TargetTrusted
 	} else if targetOf(sv) != before {
-		sv.TargetTrusted = false
+		trust = new(bool)
 	}
 	if _, err := s.Store.GetProvider(r.Context(), sv.Provider); err != nil {
 		writeErr(w, 400, "unknown_provider", "no provider named "+sv.Provider)
 		return
 	}
-	if err := s.Store.UpdateService(r.Context(), sv); err != nil {
+	var err error
+	if trust != nil {
+		err = s.Store.UpdateServiceTrust(r.Context(), sv, *trust)
+	} else {
+		err = s.Store.UpdateService(r.Context(), sv)
+	}
+	if err != nil {
 		writeStoreErr(w, err)
 		return
+	}
+	if again, err := s.Store.GetService(r.Context(), sv.ID); err == nil {
+		sv = again
 	}
 	s.Store.AddAudit(r.Context(), userFrom(r), "service.update", sv.Slug, "")
 	s.forgetRotating()

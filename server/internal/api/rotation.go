@@ -354,8 +354,9 @@ func (s *Server) setServicesRotation(w http.ResponseWriter, r *http.Request) {
 		if sv.Rotation == mode {
 			continue
 		}
-		sv.Rotation = mode
-		if err := s.Store.UpdateService(r.Context(), sv); err != nil {
+		// Only the mode: sv was read before, and a whole row write would put
+		// back what changed since (target trust among it).
+		if err := s.Store.SetServiceRotation(r.Context(), sv.ID, mode); err != nil {
 			writeStoreErr(w, err)
 			return
 		}
