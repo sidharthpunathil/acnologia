@@ -350,6 +350,7 @@ var migrations = []migration{
 	{"oauth grant usage", migrateOAuthGrantUsage},                 // version 3
 	{"elevenlabs one key at a time", migrateElevenLabsSequential}, // version 4
 	{"hidden key late events", migrateHiddenKeyTombstones},        // version 5
+	{"idempotency by app", migrateIdempotencyByApp},               // version 6
 }
 
 // migrateElevenLabsSequential moves ElevenLabs services still on the old

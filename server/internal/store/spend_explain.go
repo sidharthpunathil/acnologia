@@ -36,15 +36,44 @@ const spendGroupsSQL = `SELECT COALESCE(e.app_id,0), COALESCE(e.service_id,0), C
 	FROM events e INDEXED BY events_ts
 	WHERE e.ts>=? AND e.ts<? AND e.kind IN ('proxy','lease')`
 
+// SpendTotal sums the provider traffic of a range over every group.
+type SpendTotal struct {
+	Groups, Requests int64
+	CostUSD          float64
+	// UnpricedRequests are the requests of groups that cost nothing.
+	UnpricedRequests int64
+	First, Last      int64
+}
+
+// SpendTotals sums what SpendGroups would return without its limit. The
+// grouping runs in SQLite, so a range with very many request lines costs
+// no memory here.
+func (s *Store) SpendTotals(ctx context.Context, from, to time.Time, includeHidden bool) (SpendTotal, error) {
+	q := `SELECT COUNT(*) AS n, COALESCE(SUM(e.cost),0) AS c, MIN(e.ts) AS f, MAX(e.ts) AS l
+		FROM events e INDEXED BY events_ts
+		WHERE e.ts>=? AND e.ts<? AND e.kind IN ('proxy','lease')`
+	if !includeHidden {
+		q += notHidden
+	}
+	q += ` GROUP BY COALESCE(e.app_id,0), COALESCE(e.service_id,0), COALESCE(e.key_id,0), e.kind, e.detail`
+	var t SpendTotal
+	err := s.r.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(n),0), COALESCE(SUM(c),0), COALESCE(SUM(CASE WHEN c=0 THEN n ELSE 0 END),0),
+		COALESCE(MIN(f),0), COALESCE(MAX(l),0) FROM (`+q+`)`, from.Unix(), to.Unix()).
+		Scan(&t.Groups, &t.Requests, &t.CostUSD, &t.UnpricedRequests, &t.First, &t.Last)
+	return t, err
+}
+
 // SpendGroups is the provider traffic of [from, to) grouped by app, service,
-// key and request line. Events of hidden keys are left out unless
-// includeHidden is set.
-func (s *Store) SpendGroups(ctx context.Context, from, to time.Time, includeHidden bool) ([]SpendGroup, error) {
+// key and request line, the costliest (then busiest) limit groups. Apps
+// choose their paths, so there may be one group per request; SpendTotals
+// sums them all. Events of hidden keys are left out unless includeHidden is
+// set.
+func (s *Store) SpendGroups(ctx context.Context, from, to time.Time, includeHidden bool, limit int) ([]SpendGroup, error) {
 	q := spendGroupsSQL
 	if !includeHidden {
 		q += notHidden
 	}
-	rows, err := s.r.QueryContext(ctx, q+` GROUP BY 1, 2, 3, 4, 5`, from.Unix(), to.Unix())
+	rows, err := s.r.QueryContext(ctx, q+` GROUP BY 1, 2, 3, 4, 5 ORDER BY 7 DESC, 6 DESC LIMIT ?`, from.Unix(), to.Unix(), limit)
 	if err != nil {
 		return nil, err
 	}

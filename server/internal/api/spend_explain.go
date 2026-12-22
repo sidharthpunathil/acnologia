@@ -20,6 +20,11 @@ const spendReasonLimit = 100
 // spendKeyLimit bounds the keys listed per reason.
 const spendKeyLimit = 5
 
+// spendGroupLimit bounds the request lines read to build the reasons, the
+// costliest first. Apps choose their paths, so a range may hold one request
+// line per request; the traffic of the rest is summed in Other.
+var spendGroupLimit = 5000
+
 type spendRef struct {
 	ID   int64  `json:"id,omitempty"`
 	Slug string `json:"slug,omitempty"`
@@ -123,7 +128,7 @@ func spendRange(r *http.Request, now time.Time) (time.Time, time.Time, error) {
 
 func (s *Server) buildSpendExplanation(ctx context.Context, from, to time.Time, super bool, viewer int64) (*spendExplanation, error) {
 	ex := &spendExplanation{Since: from.UTC().Format("2006-01-02"), Until: to.UTC().AddDate(0, 0, -1).Format("2006-01-02"), Reasons: []spendReason{}}
-	groups, err := s.Store.SpendGroups(ctx, from, to, super)
+	groups, err := s.Store.SpendGroups(ctx, from, to, super, spendGroupLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -223,6 +228,21 @@ func (s *Server) buildSpendExplanation(ctx context.Context, from, to time.Time, 
 		a.r.Why = providerWhy(a.r)
 		ex.Reasons = append(ex.Reasons, a.r)
 	}
+	// Past the limit, the totals come from SQLite and the request lines not
+	// read are summed in Other.
+	var rest *spendReason
+	var restLines int64
+	if len(groups) >= spendGroupLimit {
+		t, err := s.Store.SpendTotals(ctx, from, to, super)
+		if err != nil {
+			return nil, err
+		}
+		if restLines = t.Groups - int64(len(groups)); restLines > 0 {
+			rest = &spendReason{Requests: max(t.Requests-ex.Requests, 0), CostUSD: max(t.CostUSD-ex.ProviderUSD, 0),
+				FirstAt: time.Unix(t.First, 0).UTC(), LastAt: time.Unix(t.Last, 0).UTC()}
+		}
+		ex.Requests, ex.ProviderUSD, ex.UnpricedCalls = t.Requests, t.CostUSD, t.UnpricedRequests
+	}
 
 	ai, err := s.Store.AISpendGroups(ctx, from, to)
 	if err != nil {
@@ -253,9 +273,19 @@ func (s *Server) buildSpendExplanation(ctx context.Context, from, to time.Time, 
 		}
 		return a.Why < b.Why
 	})
-	if len(ex.Reasons) > spendReasonLimit {
+	if extra := len(ex.Reasons) - spendReasonLimit; extra > 0 || rest != nil {
+		var others []spendReason
+		if extra > 0 {
+			others = ex.Reasons[spendReasonLimit:]
+			ex.Reasons = ex.Reasons[:spendReasonLimit]
+		}
+		if rest != nil {
+			// Its times span all of the range's traffic: the lines it sums
+			// were not read one by one.
+			others = append(others, *rest)
+		}
 		other := &spendReason{Kind: "other"}
-		for i, r := range ex.Reasons[spendReasonLimit:] {
+		for i, r := range others {
 			other.CostUSD += r.CostUSD
 			other.Requests += r.Requests
 			other.Calls += r.Calls
@@ -266,8 +296,14 @@ func (s *Server) buildSpendExplanation(ctx context.Context, from, to time.Time, 
 				other.LastAt = r.LastAt
 			}
 		}
-		other.Why = fmt.Sprintf("%d smaller reasons together", len(ex.Reasons)-spendReasonLimit)
-		ex.Reasons = ex.Reasons[:spendReasonLimit]
+		switch {
+		case rest == nil:
+			other.Why = fmt.Sprintf("%d smaller reasons together", extra)
+		case extra > 0:
+			other.Why = fmt.Sprintf("%d smaller reasons and %s to %s together", extra, countOf(rest.Requests, "request"), countOf(restLines, "more request line"))
+		default:
+			other.Why = fmt.Sprintf("%s to %s together", countOf(rest.Requests, "request"), countOf(restLines, "more request line"))
+		}
 		ex.Other = other
 	}
 	if ex.TotalUSD > 0 {

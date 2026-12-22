@@ -91,7 +91,7 @@ func untrustedIP(ctx context.Context) bool {
 func (s *Server) forwardEntry(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isForwardRequest(r) {
-			s.serveForward(w, r)
+			bodyDeadline(http.HandlerFunc(s.serveForward)).ServeHTTP(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)

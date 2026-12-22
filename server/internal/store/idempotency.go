@@ -41,6 +41,13 @@ func migrateIdempotency(db *sql.DB) error {
 	return err
 }
 
+// migrateIdempotencyByApp indexes the records by app, so the size of an
+// app's stored answers is read without scanning the table.
+func migrateIdempotencyByApp(db *sql.DB) error {
+	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS idempotency_app ON idempotency(app_id, expires_at)`)
+	return err
+}
+
 // Idempotency record states.
 const (
 	IdemPending = "pending"
@@ -108,6 +115,14 @@ func (s *Store) FinishIdempotency(ctx context.Context, hash, owner, state string
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// IdempotencyBytes is the size of the stored answers of an app's records
+// that have not expired.
+func (s *Store) IdempotencyBytes(ctx context.Context, appID int64, now time.Time) (int64, error) {
+	var n int64
+	err := s.r.QueryRowContext(ctx, `SELECT COALESCE(SUM(length(payload)),0) FROM idempotency WHERE app_id=? AND expires_at>?`, appID, now.Unix()).Scan(&n)
+	return n, err
 }
 
 // ReleaseIdempotency deletes the owner's pending record, so a retry with

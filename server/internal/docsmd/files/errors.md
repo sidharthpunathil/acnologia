@@ -305,7 +305,7 @@ What to do: Use a new Idempotency-Key for a different request.
 
 HTTP 422. Retry: no, not without a change.
 
-The first answer for this Idempotency-Key was over 4 MB or a stream, so it was delivered once and cannot be replayed.
+The first answer for this Idempotency-Key was over 4 MB, a stream, or past the app's 256 MB of kept answers, so it was delivered once and cannot be replayed.
 
 What to do: Treat the first call as done. Use a new Idempotency-Key only for a new logical request.
 
@@ -438,6 +438,14 @@ The forward proxy URL carries no app token, or a wrong one.
 What to do: Put the app token in the proxy URL: http://app:acn_...@host:port. GET /api/v1/proxy returns the URL.
 
 Next step: command `acn proxy env`, `/api/v1/proxy`.
+
+### `proxy_bodies_busy`
+
+HTTP 503. Retry: yes, after `retry_after_sec` when the error gives one.
+
+The proxy already holds as many request bodies in memory as it allows, for the server or for this app.
+
+What to do: Retry after retry_after_sec, or send fewer large bodies at once.
 
 ### `proxy_ca`
 
@@ -603,7 +611,7 @@ Next step: tool `acnologia_search_tools`.
 
 HTTP 400. Retry: no, not without a change.
 
-The proxy could not read the request body.
+The server could not read the request body: it broke off, or did not arrive within 30 seconds (a proxied body: at 8 KB/s on average after that).
 
 What to do: Resend the request with a complete body.
 

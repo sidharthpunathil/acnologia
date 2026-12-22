@@ -654,7 +654,14 @@ func (s *Server) denyMCPTool(ctx context.Context, a *store.App, sv *store.Servic
 // a token), the target and the request line. The body is checked apart,
 // through the entry's fingerprint, so a reused key with another body is an
 // error rather than a new request.
+//
+// A GET, HEAD or OPTIONS has none: running one again does no harm, and the
+// response cache serves repeats, so nothing is stored for it.
 func idempotencyKey(r *http.Request, a *store.App, slug, path string) string {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return ""
+	}
 	k := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if k == "" || len(k) > 200 {
 		return ""

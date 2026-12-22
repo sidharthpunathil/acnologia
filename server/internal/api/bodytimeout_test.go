@@ -91,3 +91,56 @@ func TestDecodeLiftsDeadlineForTheResponse(t *testing.T) {
 		t.Fatalf("status %d: %s", resp.StatusCode, b)
 	}
 }
+
+// TestBodyDeadlineEverywhere: a body trickled in a byte at a time is cut off
+// on routes that read it outside decode (OAuth) and on routes that never
+// read it, whose body net/http would otherwise wait for before answering.
+func TestBodyDeadlineEverywhere(t *testing.T) {
+	shortBodyTimeout(t)
+	e := newGateEnv(t)
+	for _, path := range []string{"/oauth/token", "/oauth/register", "/oauth/revoke", "/healthz", "/api/admin/services"} {
+		status, closed := rawPost(t, e.srv.URL, path, "{")
+		if status == 0 || !closed {
+			t.Fatalf("%s: status %d, closed %v", path, status, closed)
+		}
+	}
+}
+
+// TestBodyDeadlineLiftsForTheResponse: once the body is in, a handler may
+// run past the body deadline without its context ending, small body or
+// large, whether or not it reads the body itself.
+func TestBodyDeadlineLiftsForTheResponse(t *testing.T) {
+	d := shortBodyTimeout(t)
+	srv := httptest.NewServer(bodyDeadline(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/read" {
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+		}
+		w.(http.Flusher).Flush()
+		time.Sleep(3 * d)
+		if r.Context().Err() != nil {
+			http.Error(w, "context ended", 500)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	})))
+	defer srv.Close()
+	for _, path := range []string{"/read", "/ignore"} {
+		for _, size := range []int{10, bodyPrefetch + 10<<10} {
+			resp, err := http.Post(srv.URL+path, "application/octet-stream", strings.NewReader(strings.Repeat("x", size)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if path == "/ignore" && size > bodyPrefetch {
+				continue // a large body nobody reads: net/http closes the connection
+			}
+			if resp.StatusCode != 200 || string(b) != "ok" {
+				t.Fatalf("%s %d bytes: %d %s", path, size, resp.StatusCode, b)
+			}
+		}
+	}
+}

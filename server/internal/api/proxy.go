@@ -233,16 +233,11 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.Cfg.MaxBodyBytes))
-	if err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
-			writeErr(w, 413, "body_too_large", "request body is too large")
-		} else {
-			writeErr(w, 400, "bad_body", "could not read the request body")
-		}
+	body, releaseBody, ok := s.readProxyBody(w, r, a.ID)
+	if !ok {
 		return
 	}
+	defer releaseBody()
 	// The escaped form keeps %2F and friends as the client sent them.
 	path := r.URL.EscapedPath()
 	if i := strings.Index(path, "/proxy/"+slug); i >= 0 {
@@ -758,8 +753,48 @@ func copyResponseHeaders(w http.ResponseWriter, resp *http.Response, v relayView
 func relay(w http.ResponseWriter, resp *http.Response, v relayView, body []byte) {
 	copyResponseHeaders(w, resp, v)
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
+	cw := newClientWriter(w)
+	defer cw.done()
+	_, _ = cw.Write(body)
 }
+
+// clientWriter gives each piece of a relayed answer proxyIdleTimeout to
+// reach the client. The key's concurrency slot is held until the relay
+// returns, so without a write deadline a client that stops reading but
+// keeps its socket open would hold the slot for as long as it likes.
+type clientWriter struct {
+	w  http.ResponseWriter
+	rc *http.ResponseController
+}
+
+func newClientWriter(w http.ResponseWriter) clientWriter {
+	return clientWriter{w: w, rc: http.NewResponseController(w)}
+}
+
+// Write sends p in relayBufSize pieces with a fresh deadline each, so a
+// slow client that keeps reading is never cut off, only a stalled one.
+func (cw clientWriter) Write(p []byte) (int, error) {
+	n := 0
+	for len(p) > 0 {
+		c := min(len(p), relayBufSize)
+		// Not every writer supports deadlines; those just write as before.
+		_ = cw.rc.SetWriteDeadline(time.Now().Add(proxyIdleTimeout))
+		m, err := cw.w.Write(p[:c])
+		n += m
+		if err != nil {
+			return n, err
+		}
+		p = p[c:]
+	}
+	return n, nil
+}
+
+// flush sends what is buffered, under the deadline of the last Write.
+func (cw clientWriter) flush() { _ = cw.rc.Flush() }
+
+// done lifts the deadline, so it does not carry over to the next request
+// on a kept-alive connection.
+func (cw clientWriter) done() { _ = cw.rc.SetWriteDeadline(time.Time{}) }
 
 // relayBufSize is the copy buffer of a streamed relay.
 const relayBufSize = 32 << 10
@@ -769,7 +804,8 @@ const relayBufSize = 32 << 10
 var relayBufs = sync.Pool{New: func() any { b := make([]byte, relayBufSize); return &b }}
 
 // relayStream streams the upstream body to the client. If no bytes arrive for
-// proxyIdleTimeout it calls cancel, which aborts the upstream read.
+// proxyIdleTimeout it calls cancel, which aborts the upstream read. A client
+// that takes longer than that to accept a piece is cut off (clientWriter).
 //
 // pooled takes the copy buffer from relayBufs. Only the unscrubbed relay
 // sets it; the buffer goes back, cleared, after the last Write has returned.
@@ -777,7 +813,8 @@ func relayStream(w http.ResponseWriter, resp *http.Response, v relayView, cancel
 	defer resp.Body.Close()
 	copyResponseHeaders(w, resp, v)
 	w.WriteHeader(resp.StatusCode)
-	rc := http.NewResponseController(w)
+	cw := newClientWriter(w)
+	defer cw.done()
 	idle := time.AfterFunc(proxyIdleTimeout, cancel)
 	defer idle.Stop()
 	var buf []byte
@@ -797,10 +834,10 @@ func relayStream(w http.ResponseWriter, resp *http.Response, v relayView, cancel
 		used = max(used, n)
 		if n > 0 {
 			idle.Reset(proxyIdleTimeout)
-			if _, werr := w.Write(buf[:n]); werr != nil {
+			if _, werr := cw.Write(buf[:n]); werr != nil {
 				return
 			}
-			_ = rc.Flush()
+			cw.flush()
 		}
 		if err != nil {
 			return

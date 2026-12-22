@@ -62,6 +62,8 @@ type Server struct {
 	// admitted counts each app's admitted requests not yet in its usage
 	// (proxy_extras.go), keyed by app id.
 	admitted sync.Map
+	// bodies counts the proxied request bodies held in memory (proxy_body.go).
+	bodies bodyBudget
 	// devices holds pending CLI sign ins (clidevice.go).
 	devices *deviceStore
 	// gate is the site-wide access password lock (gate.go); off when
@@ -209,7 +211,7 @@ func (s *Server) Router() http.Handler {
 		r.Use(s.proxyClientIP)
 	}
 	// privateSite runs before the gate so a locked answer is no-index too.
-	r.Use(middleware.Recoverer, requestLog, s.privateSite, s.gateRequests)
+	r.Use(middleware.Recoverer, requestLog, bodyDeadline, s.privateSite, s.gateRequests)
 
 	r.Get("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -908,8 +910,9 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 	}
 }
 
-// bodyReadTimeout bounds how long decode waits for a JSON body, so a client
-// that sends its body a byte at a time cannot hold a connection open. The
+// bodyReadTimeout bounds how long decode, and bodyDeadline for every other
+// body, waits for a request body, so a client that sends its body a byte at
+// a time cannot hold a connection open. The
 // server has no ReadTimeout because that would cancel long streaming
 // responses (chat, MCP, proxied streams) when it passes.
 var bodyReadTimeout = 30 * time.Second
