@@ -18,7 +18,7 @@ import (
 // Every caller waits until the transaction holding its write has committed,
 // so a write is as durable when the call returns as a direct one, and limits
 // and counters read afterwards include it. When nothing else is queued the
-// write runs directly, with no transaction around it.
+// write runs directly, in a transaction only when it has several statements.
 //
 // There is no background goroutine: the first caller to find the writer
 // free runs one batch (its own write first), then hands the next batch to
@@ -215,14 +215,36 @@ func (g *groupWriter) abandon(ctx context.Context, tx *sql.Tx, ran, rest []*wjob
 	}
 }
 
-// direct runs one job's statements outside any group transaction.
+// direct runs one job outside any group transaction. A job of several
+// statements gets a transaction of its own, so it is all or nothing here
+// too, as it is under its savepoint in a batch.
 func (g *groupWriter) direct(ctx context.Context, j *wjob) error {
+	if len(j.stmts) == 1 {
+		_, err := g.c.ExecContext(ctx, j.stmts[0].q, j.stmts[0].args...)
+		return err
+	}
+	// Prepare first, as run does: inside the transaction the pool has no
+	// connection to prepare on.
 	for _, st := range j.stmts {
-		if _, err := g.c.ExecContext(ctx, st.q, st.args...); err != nil {
+		g.c.stmt(ctx, st.q)
+	}
+	tx, err := g.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for _, st := range j.stmts {
+		var err error
+		if p := g.c.peek(st.q); p != nil {
+			_, err = tx.StmtContext(ctx, p).ExecContext(ctx, st.args...)
+		} else {
+			_, err = tx.ExecContext(ctx, st.q, st.args...)
+		}
+		if err != nil {
+			_ = tx.Rollback()
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // close refuses new writes and waits until every queued one has committed.

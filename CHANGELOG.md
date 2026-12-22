@@ -260,6 +260,9 @@
   again. Since schema step 2 they were failed only on databases still at
   the baseline, so on the rest a dead job stayed running and every new
   request for the same work joined it.
+- A group write of several statements that runs alone is all or nothing,
+  as it already was inside a batch: a failing statement no longer leaves
+  the ones before it committed.
 
 ### Errors and discovery for agents
 
