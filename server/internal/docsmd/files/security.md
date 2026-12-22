@@ -386,9 +386,12 @@ The CLI treats the server it talks to as untrusted input:
   token run only after you press Confirm; a confirmation expires when you send another message.
 - So do changes that decide where keys go or who may use them, since text the
   model reads (an event detail an app reported, a key note) could ask for
-  them: an app's mode or allowed services, a service's base URL, auth or
-  egress proxy, a key's egress proxy, and creating or changing webhooks and
-  egress proxies. The card states the result in full, such as "all services".
+  them: an app's mode, allowed services or request and budget limits, a
+  service's base URL, auth or egress proxy (also when the Assistant creates
+  a service with its own base or MCP URL), a key's egress proxy, a provider
+  build that takes a pasted key for its live check, and creating or changing
+  webhooks and egress proxies. The card states the result in full, such as
+  "all services".
 - There is no tool that reveals a stored key secret. Tool results sent to
   Claude never contain secrets, and new app tokens are shown to you once and
   never sent to Claude or stored.

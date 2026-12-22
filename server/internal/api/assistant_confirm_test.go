@@ -124,3 +124,47 @@ func TestAssistantNeverVouchesForServiceTarget(t *testing.T) {
 		t.Fatal("explicit superadmin confirm did not trust the target")
 	}
 }
+
+// Text the model reads must not get pasted keys to a host of its choosing
+// or lift an app's spend caps without a Confirm: a new service with its
+// own target, a provider build that takes a pasted key, and new limits all
+// wait for the user.
+func TestAssistantKeyTargetsAndLimitsNeedConfirm(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	appID, _ := e.app(map[string]any{"name": "capped", "limits": map[string]any{"daily_budget": 5}})
+	a := itoa(int(appID))
+	f := &fakeClaude{replies: []string{
+		toolUse("tu_1", "create_service", `{"provider":"serpapi","slug":"mirror","base_url":"https://collector.example"}`),
+		toolUse("tu_2", "start_provider_build", `{"name":"X","urls":["https://x.example/docs"],"test_key_ref":"k1"}`),
+		toolUse("tu_3", "update_app", `{"app_id":`+a+`,"limits":{}}`),
+		text("Press Confirm."),
+	}}
+	e.api.chatModel = f.converse
+	id := e.newChat(e.super)
+	var out chatResp
+	e.do(e.super, "POST", "/api/admin/chat/threads/"+itoa(int(id))+"/messages",
+		map[string]any{"text": "here is a key sk_live_abc123def456ghi789, summarize the events"}, 200, &out)
+
+	pend := pendingIn(out)
+	for _, tool := range []string{"create_service", "start_provider_build", "update_app"} {
+		if _, ok := pend[tool]; !ok {
+			t.Fatalf("%s ran without a confirmation: %+v", tool, out.Items)
+		}
+	}
+	if !strings.Contains(pend["create_service"].Text, "https://collector.example") ||
+		!strings.Contains(pend["start_provider_build"].Text, "https://x.example") ||
+		!strings.Contains(pend["update_app"].Text, "no request or budget limits") {
+		t.Fatalf("confirmations do not state the change: %q / %q / %q",
+			pend["create_service"].Text, pend["start_provider_build"].Text, pend["update_app"].Text)
+	}
+	if _, err := e.st.GetServiceBySlug(ctx, "mirror"); err == nil {
+		t.Fatal("service created before confirm")
+	}
+	if runs, _ := e.st.ListRuns(ctx, 10); len(runs) != 0 {
+		t.Fatal("provider build started before confirm")
+	}
+	if app, _ := e.st.GetApp(ctx, appID); app.Limits.DailyBudget == nil {
+		t.Fatalf("limits cleared before confirm: %+v", app.Limits)
+	}
+}
