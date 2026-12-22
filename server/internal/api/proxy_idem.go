@@ -38,8 +38,13 @@ import (
 // does one past the app's idemAppMaxBytes of kept answers. A GET, HEAD or
 // OPTIONS is never kept (idempotencyKey).
 //
-// Stored answers are encrypted with the master key: a body may echo the key
-// to an app allowed to read it.
+// A stored answer never holds the key that served it: an app's mode can
+// change before the replay (from both to proxy only), so every form of the
+// key in the body is replaced when it is stored, also for an app that may
+// read the key then, which gets [key] on a replay. Header values lose the
+// key, and a header whose name holds it is dropped, for every caller
+// (sanitizeUpstreamHeaders). Stored answers are still encrypted with the
+// master key, for whatever else the provider returned.
 
 const (
 	// idemTTL is how long an Idempotency-Key's answer is replayed.

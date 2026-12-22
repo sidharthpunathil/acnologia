@@ -344,7 +344,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	if last != nil {
 		_ = s.Store.RecordAppUsage(r.Context(), a.ID, 0, false)
 		setHeader(w.Header(), "Service", last.service)
-		idem.settle(last.resp.StatusCode, last.resp.Header, last.body, last.keyID)
+		idem.settle(last.resp.StatusCode, last.resp.Header, last.kept, last.keyID)
 		relay(w, last.resp, view(a, last.keyID, last.attempts), last.body)
 		return
 	}
@@ -370,11 +370,14 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 
 // serviceResult is how one service handled a proxied request.
 type serviceResult struct {
-	served   bool // the response was already written to the client
-	cost     float64
-	service  string
-	resp     *http.Response // final upstream answer to relay, body already read
-	body     []byte
+	served  bool // the response was already written to the client
+	cost    float64
+	service string
+	resp    *http.Response // final upstream answer to relay, body already read
+	body    []byte
+	// kept is body with every form of the key replaced, whoever asked: what
+	// an Idempotency-Key replay may later hand to the app.
+	kept     []byte
 	keyID    int64
 	attempts int
 	outcome  providers.Outcome
@@ -573,8 +576,9 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 		cancel()
 		picked.Release()
 		res := prov.Classify(resp.StatusCode, resp.Header, rb)
+		kept := keyscrub.Bytes(rb, keyscrub.Forms(picked.Secret))
 		if !mayReadKey(a, sv) {
-			rb = keyscrub.Bytes(rb, keyscrub.Forms(picked.Secret))
+			rb = kept
 		}
 		if sv.Provider == providers.PeerSlug && sv.PeerLinkID != nil && resp.StatusCode == 403 {
 			// The owner says the share is revoked, paused or expired: mark
@@ -603,7 +607,7 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 			s.Store.AddEvent(wctx, store.NewEvent{Kind: string(res.Outcome), ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, StatusCode: resp.StatusCode, Detail: res.Message})
 		}
 		// rb was scrubbed above, right after it was classified.
-		out.resp, out.body, out.keyID, out.attempts, out.outcome, out.err = resp, rb, k.ID, len(tried), res.Outcome, nil
+		out.resp, out.body, out.kept, out.keyID, out.attempts, out.outcome, out.err = resp, rb, kept, k.ID, len(tried), res.Outcome, nil
 		if !res.Outcome.Rotates() {
 			s.affinityAnswered(r.Context(), sv, &aff, k.ID)
 			return out
@@ -670,7 +674,13 @@ func (s *Server) deliver(w http.ResponseWriter, resp *http.Response, k *store.Ke
 		setHeader(w.Header(), "Cache", "bypass")
 	}
 	if cap.idem != nil {
-		cap.idem.settle(resp.StatusCode, resp.Header, buf, k.ID)
+		// The app's mode may change before a replay, so the stored answer
+		// never holds the key, even for an app that may read it now.
+		kept := buf
+		if !scrubBody {
+			kept = keyscrub.Bytes(buf, keyscrub.Forms(secret))
+		}
+		cap.idem.settle(resp.StatusCode, resp.Header, kept, k.ID)
 	}
 	relay(w, resp, v, buf)
 }
@@ -847,11 +857,15 @@ func relayStream(w http.ResponseWriter, resp *http.Response, v relayView, cancel
 
 // sanitizeUpstreamHeaders removes the secret from upstream response headers
 // (a redirect that keeps the query string would otherwise hand a query-auth
-// key to the app in Location). Unless the upstream is another Acnologia (the
+// key to the app in Location), and drops a header whose name holds it. Unless the upstream is another Acnologia (the
 // owner of a shared service), it also drops X-Acnologia-* and X-Cogito-*
 // headers: a provider has no business stating share status or key ids, and
 // a made up X-Acnologia-Share would make a receiving server drop its link.
 func sanitizeUpstreamHeaders(h http.Header, secret string, fromPeer bool) {
+	var forms [][]byte
+	if secret != "" {
+		forms = keyscrub.Forms(secret)
+	}
 	for k, vs := range h {
 		ck := http.CanonicalHeaderKey(k)
 		if !fromPeer && (strings.HasPrefix(ck, headerPrefix) || strings.HasPrefix(ck, legacyHeaderPrefix)) {
@@ -861,11 +875,28 @@ func sanitizeUpstreamHeaders(h http.Header, secret string, fromPeer bool) {
 		if secret == "" {
 			continue
 		}
+		if nameHoldsKey(ck, forms) {
+			delete(h, k)
+			continue
+		}
 		for i, v := range vs {
 			vs[i] = keyscrub.Text(v, secret)
 		}
 		h[k] = vs
 	}
+}
+
+// nameHoldsKey reports whether a header name holds a form of the key, in
+// any case: names arrive canonicalized. Forms shorter than 8 bytes are
+// left out, as they would match ordinary names ("a" is in X-Ratelimit-Limit).
+func nameHoldsKey(name string, forms [][]byte) bool {
+	lower := strings.ToLower(name)
+	for _, f := range forms {
+		if len(f) >= 8 && strings.Contains(lower, strings.ToLower(string(f))) {
+			return true
+		}
+	}
+	return false
 }
 
 // errorCodeOf returns error.code from an Acnologia error body, or "".
