@@ -498,3 +498,26 @@ func TestEgressProxyCarriesTraffic(t *testing.T) {
 		t.Fatalf("deleting the proxy should go direct again: proxy=%d up=%d", fp.n.Load(), up.total.Load())
 	}
 }
+
+// A service on an untrusted peer link keeps the public address client even
+// when it or its key has an egress proxy: the proxy would resolve the peer
+// owner's host itself, where the dial check cannot see it.
+func TestEgressDoesNotBypassPublicOnly(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	var p store.EgressProxy
+	e.do(e.super, "POST", "/api/admin/egress", map[string]any{"name": "corp", "url": "http://127.0.0.1:9"}, 201, &p)
+	link := int64(1)
+	sv := &store.Service{Slug: "peer", EgressID: &p.ID, PeerLinkID: &link}
+	k := &store.Key{EgressID: &p.ID}
+	for _, key := range []*store.Key{k, nil} {
+		c, err := e.api.upstreamClient(ctx, sv, key)
+		if err != nil || c != e.api.PublicUpClient {
+			t.Fatalf("untrusted peer service (key set %v): got %v, %v; want PublicUpClient", key != nil, c, err)
+		}
+	}
+	sv.PeerTrusted = true
+	if c, err := e.api.upstreamClient(ctx, sv, k); err != nil || c == e.api.PublicUpClient || c == e.api.UpClient {
+		t.Fatalf("trusted peer service: got %v, %v; want the egress client", c, err)
+	}
+}

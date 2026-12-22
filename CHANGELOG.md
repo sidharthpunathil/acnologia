@@ -80,6 +80,29 @@
   so callers on the same key never share the state an upstream keeps per
   session (browser tabs, files, memory).
 
+**forward-egress**
+
+- The `ACNOLOGIA_FORWARD_PROXY_ADDR` listener and requests inside a
+  `CONNECT` tunnel no longer take the client IP from `X-Forwarded-For` or
+  `ACNOLOGIA_CLIENT_IP_HEADER`, even with `ACNOLOGIA_TRUST_PROXY_HEADERS` on.
+  No HTTP proxy of the operator's writes those headers there, so a client
+  could pick its address to dodge, or aim, the per address limits.
+- Service upstreams, health checks and egress proxies also refuse the IPv6
+  metadata endpoints of Google Cloud (`fd20:ce::254`) and Oracle Cloud
+  (`fd00:c1::a9fe:a9fe`), and any IPv6 address ending in 169.254.169.254.
+  Other `fc00::/7` addresses stay allowed.
+- Proxied calls and health checks for a service on a peer link that is not
+  on a private network no longer go through an egress proxy set on it or
+  its keys. The proxy resolved the owner's host itself, so the check that
+  keeps those calls on public addresses never saw where they went.
+- An open forward proxy passthrough tunnel checks its token, app and deny
+  rules again every minute and closes when one fails, so revoking the token,
+  disabling the app or adding a deny rule ends it. It also closes after 10
+  minutes with no traffic.
+- Host deny rules on a passthrough tunnel also match the TLS server name the
+  client sends, so a `CONNECT` to the host's address or an alias no longer
+  slips past them.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

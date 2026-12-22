@@ -177,14 +177,36 @@ func NewRedactor(st *store.Store, box *crypto.Box) *redact.Redactor {
 	})
 }
 
+// proxyClientIP sets RemoteAddr to the client IP the trusted proxy headers
+// name (clientAddr).
+func (s *Server) proxyClientIP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = s.clientAddr(r)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// clientAddr is the client address the router gives r: with
+// ACNOLOGIA_TRUST_PROXY_HEADERS, the one the operator's proxies wrote
+// (clientip), except on a request marked untrustedIP, whose headers no such
+// proxy wrote.
+func (s *Server) clientAddr(r *http.Request) string {
+	if s.Cfg.TrustProxyHeaders && !untrustedIP(r.Context()) {
+		if ip := clientip.Forwarded(r.Header, s.Cfg.TrustedProxyHops, s.Cfg.ClientIPHeader); ip != "" {
+			return ip
+		}
+	}
+	return r.RemoteAddr
+}
+
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
 	s.static.Store(newStaticSite(s.WebFS))
 	// Client IP headers are attacker controlled unless a proxy sets them, and
-	// the login limiter keys on the client IP. clientip.Middleware reads only
-	// what the operator's own proxies wrote.
+	// the login limiter keys on the client IP. clientAddr reads only what the
+	// operator's own proxies wrote.
 	if s.Cfg.TrustProxyHeaders {
-		r.Use(clientip.Middleware(s.Cfg.TrustedProxyHops, s.Cfg.ClientIPHeader))
+		r.Use(s.proxyClientIP)
 	}
 	// privateSite runs before the gate so a locked answer is no-index too.
 	r.Use(middleware.Recoverer, requestLog, s.privateSite, s.gateRequests)

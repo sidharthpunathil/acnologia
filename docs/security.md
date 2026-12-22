@@ -309,8 +309,11 @@ What is particular to it:
   host without opening it and without a key. It needs a valid app token,
   reaches public addresses only (the same checks as `SafeClient`) on port
   443 or 8443, and is never offered to a share's token or a read-only
-  token. Turn it off to keep app traffic other than service calls off the
-  server.
+  token. An open tunnel checks its token, app and deny rules again every
+  minute (host rules against the TLS server name too) and closes when one
+  fails, so revoking the token or disabling the app ends it; it also closes
+  after 10 minutes with no traffic. Turn it off to keep app traffic other
+  than service calls off the server.
 - **The token rides in the proxy URL.** `http://app:acn_...@host:port` sits in
   the app's environment, where process listings, crash dumps and some
   client logs can show it. Over the internet, prefer an `https://` proxy URL
@@ -581,7 +584,11 @@ left part of `X-Forwarded-For` are the client's to write, so they are
 ignored, and a value that is no IP address falls back to the socket.
 Behind a reverse proxy, enable it, or every client shares one budget on each
 per address limit: sign in, the lock screen, the CLI sign in, invites, claim
-links and revoke pushes. An IPv6 address counts by its /64.
+links and revoke pushes. An IPv6 address counts by its /64. Requests on the
+`ACNOLOGIA_FORWARD_PROXY_ADDR` listener, and requests inside a `CONNECT`
+tunnel, never read these headers: no HTTP proxy of yours writes them there
+(a TCP proxy appends nothing), so they keep the socket's address, or the
+address the `CONNECT` came from.
 
 ## Outbound requests
 
@@ -609,8 +616,10 @@ flowchart LR
 
 A service's base URL is the admin's choice, so the proxy and health checks
 refuse to connect to link local addresses (169.254.0.0/16, fe80::/10), the
-cloud metadata endpoints (169.254.169.254, fd00:ec2::254, 100.100.100.200)
-and unspecified addresses, including IPv4 embedded in IPv6. The check runs in
+cloud metadata endpoints (169.254.169.254, AWS fd00:ec2::254, Google Cloud
+fd20:ce::254, Oracle Cloud fd00:c1::a9fe:a9fe, Alibaba 100.100.100.200, and
+any IPv6 address ending in 169.254.169.254) and unspecified addresses,
+including IPv4 embedded in IPv6. The check runs in
 the dialer on the resolved address of every connection, so a host name that
 resolves there, now or after a DNS change, is refused too. The proxy answers
 `502 upstream_blocked` with "refusing to connect to a link-local or metadata
@@ -719,7 +728,9 @@ section.
   Proxied calls and health checks go to the service's base URL, and for a
   link not on a private network they use a client that refuses non public
   addresses on every dial, so an owner whose host looked public at sync
-  cannot rebind it to this server's network later.
+  cannot rebind it to this server's network later. An egress proxy set on
+  such a service or its keys is not used, since the proxy would resolve the
+  owner's host itself, out of that check's reach.
 - **Syncs never wait on the owner under a lock.** The manifest, handed over
   keys, usage reports and logos are fetched with their own timeouts and
   without the sync lock, which covers only local changes; logo fetches share

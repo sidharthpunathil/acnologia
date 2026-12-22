@@ -171,8 +171,10 @@ value for a pinned key gets 400 `tag_pinned` (on `/mcp`, a tool result with
 - `host`: an upstream hostname, matched against the full path on that host.
   This covers the forward proxy, and `/proxy` calls whose service lives on
   that host. A rule for a whole host (path `/`, method `*` or `CONNECT`) also
-  blocks a passthrough tunnel to it; inside a blind tunnel nothing else can
-  be seen.
+  blocks a passthrough tunnel to it, matched against the `CONNECT` name and
+  the TLS server name the client sends, so an address or an alias of the
+  host is refused too. An open tunnel runs these checks again every minute
+  and closes once one fails; inside a blind tunnel nothing else can be seen.
 - neither: every target.
 
 The path prefix matches itself and everything under it on whole segments

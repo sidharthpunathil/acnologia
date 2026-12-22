@@ -4,13 +4,17 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -216,5 +220,181 @@ func TestForwardPlainHTTPReachesHTTPSService(t *testing.T) {
 	e.api.forwardDispatch(rec, req, a, tok, "http", "svc.test")
 	if rec.Code == 403 && strings.Contains(rec.Body.String(), "not_a_service") {
 		t.Fatalf("http:// did not reach the https service: %s", rec.Body)
+	}
+}
+
+// No HTTP proxy of the operator's sits in front of the dedicated forward
+// listener, so with proxy headers trusted a client there still cannot pick
+// its address: rotating X-Forwarded-For does not dodge the login limiter.
+func TestForwardListenerIgnoresClientIPHeaders(t *testing.T) {
+	e := newEnv(t)
+	e.api.Cfg.TrustProxyHeaders = true
+	e.api.Cfg.TrustedProxyHops = 1
+	e.api.routerOnce = sync.Once{}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = e.api.ServeForwardProxy(ctx, ln) }()
+	got429 := false
+	for i := 0; i < 15 && !got429; i++ {
+		c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+		body := `{"email":"nobody` + itoa(i) + `@x.io","password":"wrongwrong1"}`
+		req, _ := http.NewRequest("POST", "http://"+ln.Addr().String()+"/api/auth/login", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", "198.51.100."+itoa(i))
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		got429 = resp.StatusCode == 429
+	}
+	if !got429 {
+		t.Fatal("a client-sent X-Forwarded-For on the forward listener gave each attempt a fresh limiter bucket")
+	}
+}
+
+// A request inside a CONNECT tunnel carries the client's own headers, so
+// /proxy sees the address the CONNECT came from, not the inner
+// X-Forwarded-For.
+func TestForwardTunnelKeepsConnectAddress(t *testing.T) {
+	e := newEnv(t)
+	e.api.Cfg.TrustProxyHeaders = true
+	e.api.Cfg.TrustedProxyHops = 1
+	tlsUp := httptest.NewTLSServer(e.up)
+	t.Cleanup(tlsUp.Close)
+	e.api.UpClient = tlsUp.Client()
+	var svc store.Service
+	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "serpapi", "slug": "serp-tls", "base_url": tlsUp.URL}, 201, &svc)
+	e.do(e.super, "POST", "/api/admin/services/"+itoa(int(svc.ID))+"/keys", map[string]any{"keys": []map[string]any{{"secret": "tlskey1"}}}, 201, nil)
+	_, tok := e.app(map[string]any{"name": "fwd", "mode": "proxy"})
+	roots := e.proxyCA()
+
+	e.api.routerOnce = sync.Once{}
+	router := e.api.handler()
+	var mu sync.Mutex
+	var seen []string
+	e.api.routerH = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/proxy/") {
+			mu.Lock()
+			seen = append(seen, e.api.clientAddr(r))
+			mu.Unlock()
+		}
+		router.ServeHTTP(w, r)
+	})
+
+	pu, _ := url.Parse(e.srv.URL)
+	pu.User = url.UserPassword("app", tok)
+	c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		Proxy:              http.ProxyURL(pu),
+		TLSClientConfig:    &tls.Config{RootCAs: roots},
+		ProxyConnectHeader: http.Header{"X-Forwarded-For": {"198.51.100.20"}},
+	}}
+	req, _ := http.NewRequest("GET", tlsUp.URL+"/search.json?q=ip", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if resp.StatusCode != 200 || len(seen) != 1 || seen[0] != "198.51.100.20" {
+		t.Fatalf("status %d, /proxy saw %v, want the CONNECT's 198.51.100.20", resp.StatusCode, seen)
+	}
+}
+
+// An open passthrough tunnel ends once its checks fail (a revoked token, a
+// disabled app, a new deny rule) and once nothing crossed it for a while.
+func TestJoinTunnelEndsWhenNoLongerAllowedOrIdle(t *testing.T) {
+	open := func(allowed func() bool, idle time.Duration) (net.Conn, net.Conn, chan struct{}) {
+		app, client := net.Pipe()
+		up, far := net.Pipe()
+		done := make(chan struct{})
+		go func() { joinTunnel(client, up, allowed, 10*time.Millisecond, idle); close(done) }()
+		t.Cleanup(func() { app.Close(); far.Close() })
+		return app, far, done
+	}
+	ended := func(done chan struct{}, app net.Conn, why string) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the tunnel stayed open: %s", why)
+		}
+		_ = app.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := app.Read(make([]byte, 1)); err == nil {
+			t.Fatalf("the client side is still open: %s", why)
+		}
+	}
+
+	var ok atomic.Bool
+	ok.Store(true)
+	app, far, done := open(ok.Load, time.Hour)
+	go func() { _, _ = app.Write([]byte("ping")) }()
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(far, buf); err != nil || string(buf) != "ping" {
+		t.Fatalf("relay: %q %v", buf, err)
+	}
+	ok.Store(false)
+	ended(done, app, "after its token was revoked")
+
+	app, _, done = open(func() bool { return true }, 50*time.Millisecond)
+	ended(done, app, "while idle")
+}
+
+// The tunnel's checks run the CONNECT's again: the token, the app and the
+// deny rules, against the CONNECT host and the TLS server name.
+func TestTunnelAllowedChecksAgain(t *testing.T) {
+	e := newEnv(t)
+	appID, tok := e.app(map[string]any{"name": "fwd", "mode": "proxy"})
+	probe := httptest.NewRequest("CONNECT", "http://203.0.113.7:443", nil)
+	probe.Host = "203.0.113.7:443"
+	probe.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("app:"+tok)))
+	if !e.api.tunnelAllowed(probe, "203.0.113.7", "") || !e.api.tunnelAllowed(probe, "203.0.113.7", "files.example.com") {
+		t.Fatal("a valid token with no rules was refused")
+	}
+	e.do(e.super, "POST", fmt.Sprintf("/api/admin/apps/%d/deny-rules", appID), map[string]any{"method": "*", "host": "files.example.com"}, 201, nil)
+	if e.api.tunnelAllowed(probe, "203.0.113.7", "files.example.com") {
+		t.Fatal("a host deny rule did not cover the TLS server name behind an address CONNECT")
+	}
+	if !e.api.tunnelAllowed(probe, "203.0.113.7", "other.example.com") {
+		t.Fatal("a rule for another host refused the tunnel")
+	}
+	ctx := context.Background()
+	a, tt, err := e.st.AppByToken(ctx, crypto.SHA256(tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RevokeAppToken(ctx, a.ID, tt.ID); err != nil {
+		t.Fatal(err)
+	}
+	if e.api.tunnelAllowed(probe, "203.0.113.7", "") {
+		t.Fatal("a revoked token kept its tunnel")
+	}
+}
+
+// The server name comes from the ClientHello, and every byte read is kept
+// for the upstream.
+func TestPeekServerName(t *testing.T) {
+	srv, cli := net.Pipe()
+	defer srv.Close()
+	go func() {
+		_ = tls.Client(cli, &tls.Config{ServerName: "files.example.com"}).Handshake()
+		cli.Close()
+	}()
+	name, hello := peekServerName(srv, 5*time.Second)
+	if name != "files.example.com" || len(hello) == 0 || hello[0] != 0x16 {
+		t.Fatalf("got %q and %d bytes", name, len(hello))
+	}
+
+	srv, cli = net.Pipe()
+	defer srv.Close()
+	go func() { _, _ = cli.Write([]byte("GET / HTTP/1.1\r\n\r\n")); cli.Close() }()
+	if name, rest := peekServerName(srv, 5*time.Second); name != "" || !strings.HasPrefix("GET / HTTP/1.1\r\n\r\n", string(rest)) || len(rest) == 0 {
+		t.Fatalf("not TLS: got %q and %q", name, rest)
 	}
 }
