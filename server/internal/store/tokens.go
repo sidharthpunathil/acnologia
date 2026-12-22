@@ -103,6 +103,37 @@ func (s *Store) DeleteToken(ctx context.Context, id int64) error {
 	return err
 }
 
+// RevokeUserCredentials ends what a session can mint that outlives it, for
+// a password change or reset: the user's admin API tokens (CLI sign ins
+// included), their control MCP connections, and control codes not yet
+// exchanged. Ending only the sessions would leave a stolen session's tokens
+// working. keepToken and keepGrant spare the caller's own credential. It
+// returns how many tokens and connections it ended.
+func (s *Store) RevokeUserCredentials(ctx context.Context, userID, keepToken int64, keepGrant string) (int64, int64, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+	t := now()
+	res, err := tx.ExecContext(ctx, `DELETE FROM admin_tokens WHERE user_id=? AND id<>?`, userID, keepToken)
+	if err != nil {
+		return 0, 0, err
+	}
+	tokens, _ := res.RowsAffected()
+	res, err = tx.ExecContext(ctx, `UPDATE oauth_grants SET revoked_at=? WHERE user_id=? AND app_id IS NULL AND revoked_at IS NULL AND id<>?`,
+		t, userID, keepGrant)
+	if err != nil {
+		return 0, 0, err
+	}
+	grants, _ := res.RowsAffected()
+	if _, err := tx.ExecContext(ctx, `UPDATE oauth_codes SET expires_at=MIN(expires_at,?) WHERE user_id=? AND app_id IS NULL AND used_at IS NULL`,
+		t-1, userID); err != nil {
+		return 0, 0, err
+	}
+	return tokens, grants, tx.Commit()
+}
+
 // TokenByHash finds a live token and its owner. Expired tokens and tokens of
 // disabled users are not found.
 func (s *Store) TokenByHash(ctx context.Context, hash string) (*AdminToken, *User, error) {

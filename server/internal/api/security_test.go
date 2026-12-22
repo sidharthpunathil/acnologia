@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -114,6 +115,60 @@ func TestPasswordResetEndsTargetSessions(t *testing.T) {
 	e.do(m, "POST", "/api/auth/login", map[string]any{"email": "m@x.io", "password": "memberpass1"}, 200, nil)
 	e.do(e.super, "PATCH", "/api/admin/users/"+itoa(int(u.ID)), map[string]any{"password": "brandnewpass1"}, 200, nil)
 	e.do(m, "GET", "/api/admin/me", nil, 401, nil)
+}
+
+// A password change or reset ends the API tokens and control MCP
+// connections a stolen session could have minted, not only the sessions.
+func TestPasswordChangeRevokesTokensAndConnections(t *testing.T) {
+	e := newEnv(t)
+	tok := adminToken(e, "admin")
+	f := registerClient(t, e)
+	conn := f.controlConnect(t, e.super, "admin")
+	access, refresh := conn["access_token"].(string), conn["refresh_token"].(string)
+	// A control code approved but not yet exchanged must not redeem later.
+	pending := f.controlCode(t, e.super, "admin")
+	e.do(http.DefaultClient, "GET", "/api/admin/me", nil, 200, nil, "Authorization", "Bearer "+tok)
+	if st, _ := controlStatus(t, e, access); st != 200 {
+		t.Fatalf("control before: %d", st)
+	}
+
+	s2 := client()
+	e.do(s2, "POST", "/api/auth/login", map[string]any{"email": "root@x.io", "password": "supersecret1"}, 200, nil)
+	e.do(s2, "PATCH", "/api/admin/me", map[string]any{"current_password": "supersecret1", "password": "brandnewpass1"}, 200, nil)
+
+	e.do(http.DefaultClient, "GET", "/api/admin/me", nil, 401, nil, "Authorization", "Bearer "+tok)
+	if st, _ := controlStatus(t, e, access); st != 401 {
+		t.Fatalf("control access token after the change: %d, want 401", st)
+	}
+	if st, out := f.refresh(t, refresh); st != 400 || out["error"] != "invalid_grant" {
+		t.Fatalf("refresh after the change: %d %v", st, out)
+	}
+	if st, _ := f.exchange(t, pending, url.Values{"resource": {controlURL(e)}}); st != 400 {
+		t.Fatalf("pending code after the change: %d, want 400", st)
+	}
+	e.do(s2, "GET", "/api/admin/me", nil, 200, nil)
+	e.super = s2 // the change ended the first session
+
+	// A superadmin's reset ends the target's tokens. Resetting your own
+	// password with a token keeps that token and ends the others.
+	m, mid := signedIn(e, "m@x.io", store.RoleMember)
+	var mt struct {
+		Token string `json:"token"`
+	}
+	e.do(m, "POST", "/api/admin/tokens", map[string]any{"name": "ci", "scope": "read"}, 201, &mt)
+	e.do(s2, "PATCH", "/api/admin/users/"+itoa(int(mid)), map[string]any{"password": "memberpass99"}, 200, nil)
+	e.do(http.DefaultClient, "GET", "/api/admin/me", nil, 401, nil, "Authorization", "Bearer "+mt.Token)
+
+	var own, other struct {
+		Token string `json:"token"`
+	}
+	e.do(s2, "POST", "/api/admin/tokens", map[string]any{"name": "own", "scope": "admin"}, 201, &own)
+	e.do(s2, "POST", "/api/admin/tokens", map[string]any{"name": "other", "scope": "admin"}, 201, &other)
+	var me store.User
+	e.do(s2, "GET", "/api/admin/me", nil, 200, &me)
+	e.do(http.DefaultClient, "PATCH", "/api/admin/users/"+itoa(int(me.ID)), map[string]any{"password": "anotherpass1"}, 200, nil, "Authorization", "Bearer "+own.Token)
+	e.do(http.DefaultClient, "GET", "/api/admin/me", nil, 200, nil, "Authorization", "Bearer "+own.Token)
+	e.do(http.DefaultClient, "GET", "/api/admin/me", nil, 401, nil, "Authorization", "Bearer "+other.Token)
 }
 
 func TestDisabledSuperadminCanBeDeleted(t *testing.T) {

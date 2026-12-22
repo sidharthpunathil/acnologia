@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Security fixes
+
+**accounts-lifecycle**
+
+- A password change or reset now also revokes the user's admin API tokens
+  (CLI sign ins included) and control MCP sign ins, so a stolen session can
+  no longer mint a token that outlives the change. Resetting your own
+  password keeps the token or session you send it with.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`
