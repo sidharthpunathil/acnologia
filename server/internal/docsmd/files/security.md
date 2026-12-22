@@ -558,6 +558,7 @@ How the test key stays on that domain:
 |---|---|
 | Sign in attempts | 10 per 10 minutes per client address (an IPv6 /64 counts as one) and per existing account, counted before the password check so a parallel burst gets no more; a success clears them. Account counters are never dropped to make room |
 | Dashboard JSON body | 4 MB, read within 30 s or the connection closes |
+| Any other request body | read within 30 s on every route, whether or not the route reads it, or the connection closes (proxied bodies: see below) |
 | Connections | headers within 15 s; an idle keep-alive closes after 2 minutes. No overall read or write timeout, so long streams are not cut |
 | Proxy request body | `ACNOLOGIA_MAX_BODY_MB` (default 50), sent at 8 KB/s on average after the first 30 s or the connection closes. Bodies held at once: 8 times that for the server (at least 256 MB) and 4 times for one app (at least 64 MB), past which a request gets 503 `proxy_bodies_busy` |
 | Proxy methods | GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS |

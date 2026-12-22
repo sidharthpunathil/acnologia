@@ -601,7 +601,7 @@ Next step: tool `acnologia_search_tools`.
 
 HTTP 400. Retry: no, not without a change.
 
-The proxy could not read the request body.
+The server could not read the request body: it broke off, or did not arrive within 30 seconds (a proxied body: at 8 KB/s on average after that).
 
 What to do: Resend the request with a complete body.
 
