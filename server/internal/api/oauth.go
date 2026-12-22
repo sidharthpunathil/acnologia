@@ -71,7 +71,9 @@ const (
 	// oauthRequestTTL is how long a consent page stays good.
 	oauthRequestTTL = 10 * time.Minute
 	// oauthPendingCap bounds memory: at most this many consent pages open,
-	// and oauthPendingPerClient from one address.
+	// and oauthPendingPerClient from one address. A full table makes room
+	// by dropping the oldest request of the address holding the most, so a
+	// flood loses its own requests first and never blocks anyone else.
 	oauthPendingCap       = 500
 	oauthPendingPerClient = 20
 	// oauthScope is the app MCP's scope: an app's MCP surface.
@@ -84,6 +86,9 @@ const (
 	// A client ID metadata document is fetched again after this long.
 	oauthCIMDFresh = 5 * time.Minute
 	oauthCIMDMax   = 64 << 10
+	// oauthCIMDIDMax caps a metadata document URL. Real ones are short, and
+	// the id is stored as the client's key.
+	oauthCIMDIDMax = 2048
 	oauthBodyMax   = 64 << 10
 )
 
@@ -97,6 +102,11 @@ type oauthState struct {
 	pending map[string]*oauthPending
 	// register limits client registrations per address.
 	register *clientLimit
+	// authorize limits new consent requests per address.
+	authorize *clientLimit
+	// fetches limits client ID metadata document fetches per address: each
+	// is an outbound request and a stored client.
+	fetches *clientLimit
 	// misses limits failed token and revoke requests per address.
 	misses *clientLimit
 	// fetch loads client ID metadata documents (public addresses only).
@@ -119,8 +129,13 @@ func (s *Server) oauthSt() *oauthState {
 	o.once.Do(func() {
 		o.pending = map[string]*oauthPending{}
 		// 10 registrations a minute and 100 a day from one address, 60 a
-		// minute and 2000 a day from all.
-		o.register = newClientLimit(10, 100, 60, 2000)
+		// minute from all. No global daily cap: a flood could spend it and
+		// block every new connection until tomorrow. Unused clients are
+		// pruned instead (Store.Prune).
+		o.register = newClientLimit(10, 100, 60, 0)
+		// Sign ins: no global ceiling, the pending table makes room instead.
+		o.authorize = newClientLimit(10, 100, 0, 0)
+		o.fetches = newClientLimit(10, 100, 60, 0)
 		o.misses = newClientLimit(30, 500, 300, 20000)
 		c := catalog.SafeClient(8 * time.Second)
 		c.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("redirects are not followed") }
@@ -437,6 +452,9 @@ func redirectMatches(registered []string, got string) bool {
 // isMetadataClientID reports whether a client_id is a client ID metadata
 // document URL: https, a host, a path, no fragment, query or user info.
 func isMetadataClientID(id string) bool {
+	if len(id) > oauthCIMDIDMax {
+		return false
+	}
 	u, err := url.Parse(id)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Contains(id, "#") {
 		return false
@@ -568,8 +586,14 @@ func (s *Server) oauthRegister(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// errOAuthFetchLimit is oauthClient refusing to fetch another metadata
+// document for this address for now.
+var errOAuthFetchLimit = errors.New("too many client metadata documents were fetched for this address; try again in a few minutes")
+
 // oauthClient finds a client: a registered one, or a client ID metadata
-// document, fetched again when the copy is older than oauthCIMDFresh.
+// document, fetched again when the copy is older than oauthCIMDFresh. A
+// fetch counts against the address's fetch limit, since each is an
+// outbound request and a stored client; a fresh cached copy costs nothing.
 func (s *Server) oauthClient(r *http.Request, id string) (*store.OAuthClient, error) {
 	ctx := r.Context()
 	if !isMetadataClientID(id) {
@@ -582,6 +606,9 @@ func (s *Server) oauthClient(r *http.Request, id string) (*store.OAuthClient, er
 	cached, _ := s.Store.GetOAuthClient(ctx, id)
 	if cached != nil && cached.FetchedAt != nil && time.Since(*cached.FetchedAt) < oauthCIMDFresh {
 		return cached, nil
+	}
+	if !s.oauthSt().fetches.take(clientKey(r), time.Now()) {
+		return nil, errOAuthFetchLimit
 	}
 	m, err := s.fetchClientMetadata(r, id)
 	if err != nil {
@@ -678,6 +705,11 @@ func (s *Server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	q := r.URL.Query()
 	c, err := s.oauthClient(r, q.Get("client_id"))
+	if errors.Is(err, errOAuthFetchLimit) {
+		w.Header().Set("Retry-After", "60")
+		oauthPage(w, http.StatusTooManyRequests, "Too many sign ins from this network. Try again in a few minutes.")
+		return
+	}
 	if err != nil {
 		oauthPage(w, 400, err.Error())
 		return
@@ -729,23 +761,42 @@ func (s *Server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	id := crypto.RandomToken("", 24)
 	now := time.Now()
 	o.mu.Lock()
-	mine := 0
+	held := map[string]int{}
 	for k, p := range o.pending {
 		if now.Sub(p.created) > oauthRequestTTL {
 			delete(o.pending, k)
-		} else if p.source == src {
-			mine++
+		} else {
+			held[p.source]++
 		}
 	}
-	if len(o.pending) >= oauthPendingCap || mine >= oauthPendingPerClient {
+	if held[src] >= oauthPendingPerClient || !o.authorize.take(src, now) {
 		o.mu.Unlock()
 		fail("temporarily_unavailable", "too many sign ins in progress; try again in a few minutes")
 		return
+	}
+	if len(o.pending) >= oauthPendingCap {
+		o.dropBusiestPending(held)
 	}
 	o.pending[id] = &oauthPending{client: c, redirectURI: redirect, state: state, challenge: q.Get("code_challenge"),
 		resource: resource, scope: scope, source: src, created: now}
 	o.mu.Unlock()
 	http.Redirect(w, r, "/oauth/consent?request="+url.QueryEscape(id), http.StatusFound)
+}
+
+// dropBusiestPending drops the oldest request of the address holding the
+// most (held counts them by source). Caller holds mu.
+func (o *oauthState) dropBusiestPending(held map[string]int) {
+	var victim string
+	var vp *oauthPending
+	for k, p := range o.pending {
+		if vp == nil || held[p.source] > held[vp.source] ||
+			(held[p.source] == held[vp.source] && p.created.Before(vp.created)) {
+			victim, vp = k, p
+		}
+	}
+	if vp != nil {
+		delete(o.pending, victim)
+	}
 }
 
 // Token endpoint.

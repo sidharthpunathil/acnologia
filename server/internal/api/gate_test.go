@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -341,34 +342,117 @@ func TestGateLimitPerClient(t *testing.T) {
 		if i > 0 && i%gateFailLimit == 0 {
 			now = now.Add(gateFailWindow)
 		}
-		if _, limited, _ := g.tryUnlock("203.0.113.9", "wrong-guess"); limited {
+		if _, limited, _ := g.tryUnlock("203.0.113.9", "wrong-guess", false); limited {
 			t.Fatalf("guess %d limited early", i)
 		}
 	}
 	now = now.Add(gateFailWindow)
-	if ok, limited, wait := g.tryUnlock("203.0.113.9", testAccessPassword); ok || !limited || wait <= gateFailWindow {
+	if ok, limited, wait := g.tryUnlock("203.0.113.9", testAccessPassword, false); ok || !limited || wait <= gateFailWindow {
 		t.Fatalf("attacker after its daily cap: ok=%v limited=%v wait=%v", ok, limited, wait)
 	}
 	// The owner, elsewhere, is not locked out.
-	if ok, limited, _ := g.tryUnlock("198.51.100.7", testAccessPassword); !ok || limited {
+	if ok, limited, _ := g.tryUnlock("198.51.100.7", testAccessPassword, false); !ok || limited {
 		t.Fatalf("owner refused: ok=%v limited=%v", ok, limited)
 	}
 
 	// A rotating guesser meets the global ceiling within the minute...
 	now = now.Add(gateFailWindow)
 	for i := 0; i < gateGlobalFailLimit; i++ {
-		if _, limited, _ := g.tryUnlock(fmt.Sprintf("192.0.2.%d", i), "wrong-guess"); limited {
+		if _, limited, _ := g.tryUnlock(fmt.Sprintf("192.0.2.%d", i), "wrong-guess", false); limited {
 			t.Fatalf("rotating guess %d limited early", i)
 		}
 	}
-	ok, limited, wait := g.tryUnlock("198.51.100.7", testAccessPassword)
+	ok, limited, wait := g.tryUnlock("198.51.100.7", testAccessPassword, false)
 	if ok || !limited || wait > gateFailWindow {
 		t.Fatalf("global ceiling: ok=%v limited=%v wait=%v", ok, limited, wait)
 	}
 	// ...which lasts a minute, not a day.
 	now = now.Add(gateFailWindow)
-	if ok, limited, _ := g.tryUnlock("198.51.100.7", testAccessPassword); !ok || limited {
+	if ok, limited, _ := g.tryUnlock("198.51.100.7", testAccessPassword, false); !ok || limited {
 		t.Fatalf("owner still refused after a minute: ok=%v limited=%v", ok, limited)
+	}
+}
+
+// TestGateKnownClientSkipsGlobalCeiling: a flood of wrong guesses from
+// rotating addresses spends the global ceiling, which still refuses a new
+// browser, but not one that unlocked before (the known cookie) or an unlock
+// that carries an admin API token. Forged known cookies get nothing, and a
+// known client's own misses still count.
+func TestGateKnownClientSkipsGlobalCeiling(t *testing.T) {
+	e := newGateEnv(t)
+	now := time.Unix(1_800_000_000, 0)
+	e.api.gate.now = func() time.Time { return now }
+	g := e.api.gate
+	owner := client()
+	e.unlock(owner)
+	e.unlock(e.super)
+	var tok struct {
+		Token string `json:"token"`
+	}
+	e.do(e.super, "POST", "/api/admin/tokens", map[string]any{"name": "ci", "scope": "read"}, 201, &tok)
+	srvURL, _ := url.Parse(e.srv.URL)
+	var known string
+	for _, c := range owner.Jar.Cookies(srvURL) {
+		if c.Name == gateKnownCookie {
+			known = c.Value
+		}
+	}
+	if !g.known(known) || g.valid(known) {
+		t.Fatalf("unlock set no usable known cookie: %q", known)
+	}
+	// The owner locks the browser: the gate cookie goes, the known one stays.
+	e.do(owner, "POST", "/api/gate/lock", nil, 200, nil)
+	var st gateStateBody
+	if e.do(owner, "GET", "/api/gate", nil, 200, &st); !st.Locked {
+		t.Fatal("the known cookie alone passed the gate")
+	}
+
+	// The flood: the global ceiling from addresses that never hit their own.
+	for i := 0; i < gateGlobalFailLimit; i++ {
+		if _, limited, _ := g.tryUnlock(fmt.Sprintf("2001:db8:%x::/64", i/gateFailLimit), "wrong-guess", false); limited {
+			t.Fatalf("flood guess %d limited early", i)
+		}
+	}
+	unlockWith := func(want int, hdr ...string) {
+		t.Helper()
+		resp := e.do(client(), "POST", "/api/gate/unlock", map[string]any{"password": testAccessPassword}, want, nil, hdr...)
+		if c := gateCookieFrom(resp); (want == 200) != (c != nil && g.valid(c.Value)) {
+			t.Fatalf("status %d with gate cookie %+v", want, c)
+		}
+	}
+	unlockWith(429)
+	resp := e.do(owner, "POST", "/api/gate/unlock", map[string]any{"password": testAccessPassword}, 200, nil)
+	if c := gateCookieFrom(resp); c == nil || !g.valid(c.Value) {
+		t.Fatalf("known browser got no gate cookie: %+v", c)
+	}
+	if e.do(owner, "GET", "/api/gate", nil, 200, &st); st.Locked {
+		t.Fatal("the known browser is still locked")
+	}
+	unlockWith(200, "Cookie", gateKnownCookie+"="+known)
+	unlockWith(200, "Authorization", "Bearer "+tok.Token)
+	issued, mac, _ := strings.Cut(known, ".")
+	for name, v := range map[string]string{
+		"tampered":    issued + "." + strings.Repeat("0", len(mac)),
+		"gate cookie": g.issue(now),
+		"too old":     g.issueKnown(now.Add(-gateKnownTTL - time.Hour)),
+		"other pass":  newAccessGate("another-fake-password", nil).issueKnown(now),
+	} {
+		if g.known(v) {
+			t.Fatalf("%s: accepted as known", name)
+		}
+		unlockWith(429, "Cookie", gateKnownCookie+"="+v)
+	}
+	unlockWith(429, "Authorization", "Bearer acnadm_made_up_and_wrong")
+
+	// A known client's misses count against its own budget even with the
+	// global window spent.
+	for i := 0; i < gateFailLimit; i++ {
+		if ok, limited, _ := g.tryUnlock("198.51.100.7", "wrong-guess", true); ok || limited {
+			t.Fatalf("known miss %d: ok=%v limited=%v", i, ok, limited)
+		}
+	}
+	if ok, limited, _ := g.tryUnlock("198.51.100.7", testAccessPassword, true); ok || !limited {
+		t.Fatalf("known client past its own limit: ok=%v limited=%v", ok, limited)
 	}
 }
 
@@ -382,7 +466,7 @@ func TestGateLimitIsAtomic(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, limited, _ := g.tryUnlock("203.0.113.9", "wrong-guess"); !limited {
+			if _, limited, _ := g.tryUnlock("203.0.113.9", "wrong-guess", false); !limited {
 				seen.Add(1)
 			}
 		}()

@@ -103,6 +103,27 @@
   client sends, so a `CONNECT` to the host's address or an alias no longer
   slips past them.
 
+**oauth-limiters**
+
+- A flood of wrong access passwords from rotating addresses no longer keeps
+  the owner out. An unlock now also sets an `acnologia_gate_known` cookie
+  that opens nothing, and a browser holding it, or an unlock carrying a
+  valid admin API token, skips the global 20 a minute ceiling while keeping
+  its own per address limit.
+- `/oauth/authorize` allows 10 new sign ins a minute and 100 a day per
+  address. When 500 sign ins are already waiting on the consent page, a new
+  one drops the oldest request of the address holding the most, so a flood
+  from many addresses no longer blocks every MCP OAuth sign in.
+- Fetching a client ID metadata document now counts against a limit of 10 a
+  minute and 100 a day per address and 60 a minute across all addresses,
+  and a `client_id` URL over 2048 bytes is refused. Anonymous callers can no
+  longer make the server fetch any URL or store a client on every request.
+- `/oauth/register` no longer has a global daily cap of 2000, which a flood
+  could spend to block new MCP client registrations for a day.
+- OAuth clients that no connection or code refers to are pruned a day after
+  they registered or were last fetched, so registered and fetched clients no
+  longer pile up in the database.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

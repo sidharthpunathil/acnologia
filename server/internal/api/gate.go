@@ -55,6 +55,13 @@ const (
 	gateClockSkew = 5 * time.Minute
 	// accessHeader carries the password for scripts.
 	accessHeader = "X-Acnologia-Access"
+	// gateKnownCookie marks a browser that unlocked with the current
+	// password before. It opens nothing: it only exempts that browser's
+	// next unlock from the global ceiling on wrong guesses, so a flood from
+	// rotating addresses cannot keep the owner out. It outlives the gate
+	// cookie, since an unlock is needed exactly when that one has expired.
+	gateKnownCookie = "acnologia_gate_known"
+	gateKnownTTL    = 365 * 24 * time.Hour
 )
 
 // Wrong passwords are limited per client address (clientKey), on the lock
@@ -63,8 +70,10 @@ const (
 // wrong guesses a minute bounds a guesser that rotates addresses (or spoofs
 // X-Forwarded-For where a proxy passes it through). It is a minute, not a
 // day, so a flood can make the owner wait but never lock them out until
-// tomorrow. A right password never counts, and an admin API token is never
-// limited here, so the acn CLI keeps working during a flood.
+// tomorrow, and a client that showed it knew the password before (the known
+// cookie, or an admin API token on the unlock) skips it altogether. A right
+// password never counts, and an admin API token is never limited here, so
+// the acn CLI keeps working during a flood.
 const (
 	gateFailLimit       = 5
 	gateFailWindow      = time.Minute
@@ -124,27 +133,44 @@ func (s *Server) setAccessPassword(password string) {
 // on reports whether a password is configured.
 func (g *accessGate) on() bool { return g != nil && g.key != nil }
 
-func (g *accessGate) mac(issued string) string {
+// Labels for the two cookies' MACs, so one can never pass as the other.
+const (
+	gateCookieLabel = "acnologia/gate-cookie/v1\x00"
+	gateKnownLabel  = "acnologia/gate-known/v1\x00"
+)
+
+func (g *accessGate) mac(label, issued string) string {
 	m := hmac.New(sha256.New, g.key)
-	m.Write([]byte("acnologia/gate-cookie/v1\x00"))
+	m.Write([]byte(label))
 	m.Write([]byte(issued))
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// issue is the cookie value for a browser unlocked at t.
-func (g *accessGate) issue(t time.Time) string {
+func (g *accessGate) sign(label string, t time.Time) string {
 	issued := strconv.FormatInt(t.Unix(), 10)
-	return issued + "." + g.mac(issued)
+	return issued + "." + g.mac(label, issued)
 }
+
+// issue is the cookie value for a browser unlocked at t.
+func (g *accessGate) issue(t time.Time) string { return g.sign(gateCookieLabel, t) }
+
+// issueKnown is the known cookie's value for a browser unlocked at t.
+func (g *accessGate) issueKnown(t time.Time) string { return g.sign(gateKnownLabel, t) }
 
 // valid reports whether v is a cookie this gate issued within its ttl. The
 // MAC is compared, in constant time, before the time is trusted.
-func (g *accessGate) valid(v string) bool {
+func (g *accessGate) valid(v string) bool { return g.signed(v, gateCookieLabel, g.ttl) }
+
+// known reports whether v is a known cookie this gate issued within
+// gateKnownTTL.
+func (g *accessGate) known(v string) bool { return g.signed(v, gateKnownLabel, gateKnownTTL) }
+
+func (g *accessGate) signed(v, label string, ttl time.Duration) bool {
 	issued, mac, ok := strings.Cut(v, ".")
 	if !ok || issued == "" {
 		return false
 	}
-	if subtle.ConstantTimeCompare([]byte(mac), []byte(g.mac(issued))) != 1 {
+	if subtle.ConstantTimeCompare([]byte(mac), []byte(g.mac(label, issued))) != 1 {
 		return false
 	}
 	secs, err := strconv.ParseInt(issued, 10, 64)
@@ -152,7 +178,13 @@ func (g *accessGate) valid(v string) bool {
 		return false
 	}
 	age := g.now().Sub(time.Unix(secs, 0))
-	return age >= -gateClockSkew && age <= g.ttl
+	return age >= -gateClockSkew && age <= ttl
+}
+
+// knownClient reports whether r carries a known cookie.
+func (g *accessGate) knownClient(r *http.Request) bool {
+	c, err := r.Cookie(gateKnownCookie)
+	return err == nil && g.known(c.Value)
 }
 
 // matches reports whether secret is the password, in constant time.
@@ -173,7 +205,7 @@ func (g *accessGate) authorised(r *http.Request) bool {
 		return true
 	}
 	if v := r.Header.Get(accessHeader); v != "" {
-		ok, _, _ := g.tryUnlock(clientKey(r), v)
+		ok, _, _ := g.tryUnlock(clientKey(r), v, g.knownClient(r))
 		return ok
 	}
 	return false
@@ -236,18 +268,28 @@ func (s *Server) docsTokenPasses(r *http.Request) bool {
 // one lock, so a burst of parallel guesses cannot all slip past the check
 // before any is counted. limited means the guess was refused unseen, so a
 // limited guesser learns nothing even when it is right; wait is how long
-// until another guess is taken.
-func (g *accessGate) tryUnlock(client, secret string) (ok, limited bool, wait time.Duration) {
+// until another guess is taken. A known client showed it knew the password
+// before, so only its own budget is checked: a flood of misses from other
+// addresses cannot refuse it, and its own misses still count.
+func (g *accessGate) tryUnlock(client, secret string, known bool) (ok, limited bool, wait time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
-	if free, wait := g.fails.ok(client, now); !free {
+	check := g.fails.ok
+	if known {
+		check = g.fails.own
+	}
+	if free, wait := check(client, now); !free {
 		return false, true, wait
 	}
 	if g.matches(secret) {
 		return true, false, 0
 	}
-	g.fails.take(client, now)
+	if known {
+		g.fails.takeOwn(client, now)
+	} else {
+		g.fails.take(client, now)
+	}
 	return false, false, 0
 }
 
@@ -384,7 +426,8 @@ func (s *Server) gateUnlock(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"required": false, "locked": false})
 		return
 	}
-	ok, limited, wait := s.gate.tryUnlock(clientKey(r), body.Password)
+	known := s.gate.knownClient(r) || s.validAdminToken(r)
+	ok, limited, wait := s.gate.tryUnlock(clientKey(r), body.Password, known)
 	if limited {
 		secs := max(1, int(wait.Round(time.Second).Seconds()))
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
@@ -415,6 +458,12 @@ func (s *Server) gateUnlock(w http.ResponseWriter, r *http.Request) {
 		Secure:   s.secureCookie(r),
 		Expires:  now.Add(s.gate.ttl),
 		MaxAge:   int(s.gate.ttl.Seconds()),
+	})
+	// Lock and sign out leave this one: it opens nothing.
+	http.SetCookie(w, &http.Cookie{
+		Name: gateKnownCookie, Value: s.gate.issueKnown(now), Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, Secure: s.secureCookie(r),
+		Expires: now.Add(gateKnownTTL), MaxAge: int(gateKnownTTL.Seconds()),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"required": true, "locked": false})
 }

@@ -171,6 +171,21 @@ func (s *Store) SaveOAuthClient(ctx context.Context, c *OAuthClient) error {
 	return err
 }
 
+// oauthClientUnused is how long a client that no connection or code refers
+// to is kept: from its registration, or for a metadata document client from
+// its last fetch (it is fetched again when used). Anyone can register or
+// name a metadata document, so such clients must not pile up.
+const oauthClientUnused = 24 * time.Hour
+
+// pruneOAuthClients deletes clients unused for oauthClientUnused. A client
+// with a connection, revoked ones included, stays.
+func (s *Store) pruneOAuthClients(ctx context.Context, now time.Time) error {
+	return s.pruneBatched(ctx, `DELETE FROM oauth_clients WHERE rowid IN (SELECT c.rowid FROM oauth_clients c
+		WHERE COALESCE(c.fetched_at, c.created_at)<?
+		AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id=c.id)
+		AND NOT EXISTS (SELECT 1 FROM oauth_codes o WHERE o.client_id=c.id) LIMIT ?)`, now.Add(-oauthClientUnused).Unix())
+}
+
 // GetOAuthClient returns a client by its client_id.
 func (s *Store) GetOAuthClient(ctx context.Context, id string) (*OAuthClient, error) {
 	var c OAuthClient

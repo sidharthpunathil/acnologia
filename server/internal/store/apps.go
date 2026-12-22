@@ -355,6 +355,9 @@ func (s *Store) Prune(ctx context.Context, eventRetention time.Duration) error {
 	if err := s.pruneTagUsage(ctx, t); err != nil {
 		return err
 	}
+	if err := s.pruneOAuthClients(ctx, t); err != nil {
+		return err
+	}
 	optimize(ctx, s.DB)
 	s.warnLargeWAL(ctx)
 	return nil

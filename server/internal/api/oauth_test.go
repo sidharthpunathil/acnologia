@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -452,5 +454,150 @@ func TestOAuthClientMetadataDocument(t *testing.T) {
 	g := &oauthFlow{e: e, clientID: doc.URL + "/other.json", verifier: f.verifier, redirect: testRedirect}
 	if resp := g.authorize(t, nil); resp.StatusCode != 400 {
 		t.Fatalf("mismatched document: %d", resp.StatusCode)
+	}
+}
+
+// authorizeFrom calls the authorize handler as the address addr, so tests
+// can play many sources at once.
+func (f *oauthFlow) authorizeFrom(t *testing.T, addr string, extra url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {f.clientID},
+		"redirect_uri":          {f.redirect},
+		"code_challenge":        {f.challenge()},
+		"code_challenge_method": {"S256"},
+		"state":                 {"st4te"},
+	}
+	for k, v := range extra {
+		q[k] = v
+	}
+	r := httptest.NewRequest("GET", f.e.srv.URL+"/oauth/authorize?"+q.Encode(), nil)
+	r.RemoteAddr = addr
+	w := httptest.NewRecorder()
+	f.e.api.oauthAuthorize(w, r)
+	return w
+}
+
+// TestOAuthPendingFloodCannotBlockSignIns: with the pending table full from
+// many flooding addresses, a new sign in still reaches the consent page,
+// at the cost of the busiest address's oldest request. One address meets
+// its own creation limit while others still pass.
+func TestOAuthPendingFloodCannotBlockSignIns(t *testing.T) {
+	e := newEnv(t)
+	f := registerClient(t, e)
+	o := e.api.oauthSt()
+	c, err := e.st.GetOAuthClient(context.Background(), f.clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 25 addresses at their cap of 20 each fill the table; 2001:db8:3::/64
+	// started first, so its first request is the oldest of the busiest.
+	start := time.Now().Add(-time.Minute)
+	o.mu.Lock()
+	for i := 0; i < oauthPendingCap; i++ {
+		src := fmt.Sprintf("2001:db8:%x::/64", i/oauthPendingPerClient+3)
+		o.pending[fmt.Sprint("flood-", i)] = &oauthPending{client: c, redirectURI: f.redirect, source: src,
+			created: start.Add(time.Duration(i) * time.Millisecond)}
+	}
+	o.mu.Unlock()
+
+	w := f.authorizeFrom(t, "198.51.100.7:4000", nil)
+	if loc := w.Header().Get("Location"); w.Code != 302 || !strings.HasPrefix(loc, "/oauth/consent?request=") {
+		t.Fatalf("sign in with the table full: %d %q", w.Code, loc)
+	}
+	o.mu.Lock()
+	_, oldest := o.pending["flood-0"]
+	n := len(o.pending)
+	o.mu.Unlock()
+	if oldest || n != oauthPendingCap {
+		t.Fatalf("after the sign in: oldest flood request kept %v, %d pending", oldest, n)
+	}
+
+	// The per address creation limit: 10 a minute from one address.
+	for i := 0; i < 10; i++ {
+		if w := f.authorizeFrom(t, "203.0.113.9:4000", nil); w.Code != 302 || !strings.HasPrefix(w.Header().Get("Location"), "/oauth/consent") {
+			t.Fatalf("request %d: %d %q", i, w.Code, w.Header().Get("Location"))
+		}
+	}
+	w = f.authorizeFrom(t, "203.0.113.9:4000", nil)
+	if loc, _ := url.Parse(w.Header().Get("Location")); w.Code != 302 || loc.Query().Get("error") != "temporarily_unavailable" {
+		t.Fatalf("past the address's limit: %d %s", w.Code, loc)
+	}
+	if w := f.authorizeFrom(t, "192.0.2.1:4000", nil); !strings.HasPrefix(w.Header().Get("Location"), "/oauth/consent") {
+		t.Fatalf("another address was refused: %d %q", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// TestOAuthMetadataFetchLimit: each metadata document fetch counts against
+// the address, so distinct client_id URLs from one address stop at the
+// limit without a fetch or a stored client, a fresh cached client still
+// works, and an overlong client_id is never fetched.
+func TestOAuthMetadataFetchLimit(t *testing.T) {
+	e := newEnv(t)
+	var hits atomic.Int32
+	doc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		writeJSON(w, 200, map[string]any{"client_id": "https://" + r.Host + r.URL.Path, "client_name": "Test Client",
+			"redirect_uris": []string{testRedirect}, "token_endpoint_auth_method": "none"})
+	}))
+	t.Cleanup(doc.Close)
+	e.api.oauthSt().fetch = doc.Client()
+	flow := func(path string) *oauthFlow {
+		return &oauthFlow{e: e, clientID: doc.URL + path, verifier: strings.Repeat("m", 60), redirect: testRedirect}
+	}
+	// No PKCE: each request fetches and stores its client, then stops
+	// before a consent request, so only the fetch limit is in play.
+	noPKCE := url.Values{"code_challenge": {""}}
+	const limit = 10
+	for i := 0; i < limit; i++ {
+		resp := flow(fmt.Sprintf("/c/%d", i)).authorize(t, noPKCE)
+		if loc, _ := url.Parse(resp.Header.Get("Location")); resp.StatusCode != 302 || loc.Query().Get("error") != "invalid_request" {
+			t.Fatalf("fetch %d: %d %s", i, resp.StatusCode, loc)
+		}
+	}
+	resp := flow("/c/over").authorize(t, noPKCE)
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("past the fetch limit: %d", resp.StatusCode)
+	}
+	var stored int
+	if err := e.st.DB.QueryRow(`SELECT COUNT(*) FROM oauth_clients WHERE kind='cimd'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if n := hits.Load(); n != limit || stored != limit {
+		t.Fatalf("%d fetches and %d stored clients, want %d", n, stored, limit)
+	}
+	// A fresh cached client needs no fetch, so it still signs in.
+	if id := flow("/c/0").requestID(t); id == "" || hits.Load() != limit {
+		t.Fatalf("cached client: request %q after %d fetches", id, hits.Load())
+	}
+	// An overlong client_id is not a metadata document URL at all.
+	long := flow("/" + strings.Repeat("a", oauthCIMDIDMax))
+	if resp := long.authorize(t, nil); resp.StatusCode != 400 || hits.Load() != limit {
+		t.Fatalf("overlong client_id: %d after %d fetches", resp.StatusCode, hits.Load())
+	}
+}
+
+// TestOAuthRegisterHasNoGlobalDailyCap: addresses that each stay within
+// their own limits can spend the global minute, but not lock registration
+// for the rest of the day.
+func TestOAuthRegisterHasNoGlobalDailyCap(t *testing.T) {
+	e := newEnv(t)
+	reg := e.api.oauthSt().register
+	now := time.Unix(1_800_000_000, 0)
+	for m := 0; m < 40; m++ {
+		for i := 0; i < 60; i++ {
+			// 6 addresses a minute at 10 each, each address used for 10 minutes.
+			if !reg.take(fmt.Sprintf("2001:db8:%x::/64", (m/10)*6+i/10), now) {
+				t.Fatalf("minute %d, take %d refused", m, i)
+			}
+		}
+		if reg.take("2001:db8:ffff::/64", now) {
+			t.Fatalf("minute %d: the global minute ceiling did not hold", m)
+		}
+		now = now.Add(time.Minute)
+	}
+	if !reg.take("198.51.100.7", now) {
+		t.Fatal("after 2400 registrations a fresh address is refused for the day")
 	}
 }
