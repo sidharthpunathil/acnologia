@@ -239,6 +239,30 @@
   cannot make it load every event into memory. The totals still count
   every request.
 
+### Invariant fixes
+
+**scrub-redact**
+
+- A key echoed in a streamed answer is replaced exactly as in a buffered
+  one, also when one part of a multi part key extends another and a read
+  ends between them.
+- The redactor and the proxy's key scrub catch the Basic auth value of a
+  secret whose password holds `://` or whose login starts with `{`.
+- A scrub that starts after a key was added waits for a reload that sees
+  it, instead of using the old list while another reload runs.
+- Notification data and job results are scrubbed value by value (object
+  keys too), so a key with `<`, `>`, `&` or `"` is caught in its JSON
+  escaped form, and the pattern pass never breaks a JSON escape.
+- Provider refresh notes and review summaries are scrubbed before they are
+  cut to 4000 bytes, so a key across the cut leaves no piece behind. Refresh
+  stop reasons, egress check errors and MCP sync errors are scrubbed too.
+- Scrubbing never runs inside a write transaction, and a redactor reload
+  reads through the read pool, so a reload can no longer wait forever on
+  the one writer connection and stall every write.
+- An `Idempotency-Key` replay never carries the key that served it, even
+  after an app that could read the key became proxy only. Response headers
+  whose name holds the key are dropped.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`
