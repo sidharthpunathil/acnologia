@@ -159,20 +159,44 @@ func scrubMCPErr(err error, res *mcpclient.CallResult, secret string) error {
 	return errors.New(scrubMCPText(err.Error(), secret))
 }
 
+// scrubMCPValue replaces the key in an upstream MCP result. It walks the
+// value and scrubs each string, map key and number on its own, so a
+// replacement can never break the JSON and leave the result unscrubbed: a
+// part of a multi part secret (an account id) can show up as a bare number.
 func scrubMCPValue(v any, secret string) any {
 	if secret == "" || v == nil {
 		return v
 	}
+	return scrubMCPLeaves(v, keyscrub.Forms(secret))
+}
+
+func scrubMCPLeaves(v any, forms [][]byte) any {
+	switch x := v.(type) {
+	case nil, bool:
+		return x
+	case string:
+		return string(keyscrub.Bytes([]byte(x), forms))
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = scrubMCPLeaves(e, forms)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[string(keyscrub.Bytes([]byte(k), forms))] = scrubMCPLeaves(e, forms)
+		}
+		return out
+	}
+	// A number, or a value of another type: judged by its JSON, and turned
+	// into the scrubbed JSON text when it holds the key.
 	b, err := json.Marshal(v)
 	if err != nil {
-		return v
+		return keyscrub.Mark
 	}
-	for _, variant := range providers.SecretVariants(secret) {
-		b = keyscrub.Bytes(b, keyscrub.Forms(variant))
-	}
-	var out any
-	if json.Unmarshal(b, &out) == nil {
-		return out
+	if keyscrub.Contains(b, forms) {
+		return string(keyscrub.Bytes(b, forms))
 	}
 	return v
 }

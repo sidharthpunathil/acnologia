@@ -15,6 +15,9 @@
 - An upstream MCP server's error is scrubbed of the key before it is cut
   short, and its JSON escaped spellings are scrubbed too, so no piece of
   the key reaches the caller.
+- An upstream MCP tool result is scrubbed one value at a time, so a key
+  part shown as a bare number can no longer break the scrub and send the
+  whole result out with the key in it.
 
 ### Errors and discovery for agents
 

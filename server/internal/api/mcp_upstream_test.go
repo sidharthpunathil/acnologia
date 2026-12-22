@@ -565,3 +565,30 @@ func TestUpstreamMCPErrorNeverLeaksKey(t *testing.T) {
 		}
 	}
 }
+
+// TestScrubMCPValueFailsClosed: a part of a multi part key that an upstream
+// result shows as a bare number used to break the scrubbed JSON, and the
+// result then went out unscrubbed. Every part of the key is replaced and
+// the rest of the result keeps its shape.
+func TestScrubMCPValueFailsClosed(t *testing.T) {
+	const secret = `{"account_id":"12345678","api_key":"sk-secret-123"}`
+	var v any
+	if err := json.Unmarshal([]byte(`[{"n":12345678,"k":"sk-secret-123","path":"a\/sk-secret-123","ok":true,"sk-secret-123":1,"other":42}]`), &v); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(scrubMCPValue(v, secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, leak := range []string{"sk-secret-123", "12345678"} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("scrubbed result still holds %q: %s", leak, got)
+		}
+	}
+	for _, keep := range []string{`"ok":true`, `"other":42`, `"k":"[key]"`, `"n":"[key]"`} {
+		if !strings.Contains(got, keep) {
+			t.Fatalf("scrubbed result lost %s: %s", keep, got)
+		}
+	}
+}
