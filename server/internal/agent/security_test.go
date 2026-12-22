@@ -150,6 +150,30 @@ func TestPinKeyHostOnSharedHosting(t *testing.T) {
 	}
 }
 
+// The model picks base_url's scheme as well as its host: the test key goes
+// over plain http only to a host the operator gave as http.
+func TestPinKeyHostRefusesPlainHTTP(t *testing.T) {
+	a := newTestAgent(t)
+	ctx := context.Background()
+	for from, cases := range map[string]map[string]bool{
+		"https://docs.example.com":  {"https://api.example.com": true, "http://api.example.com": false, "http://docs.example.com": false},
+		"http://docs.example.com/a": {"http://docs.example.com/v1": true, "http://api.example.com": false, "https://api.example.com": true},
+		"http://10.0.0.5:8080/docs": {"http://10.0.0.5:8080": true},
+	} {
+		run, err := a.Store.CreateRun(ctx, &store.AgentRun{Kind: "create_provider", Status: "running",
+			Input: store.AgentInput{URLs: []string{from}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &runState{run: run, testKey: "sk-test"}
+		for u, ok := range cases {
+			if got := a.pinKeyHost(ctx, s, u) == ""; got != ok {
+				t.Errorf("from %s: pinKeyHost(%s) allowed=%v, want %v", from, u, got, ok)
+			}
+		}
+	}
+}
+
 func TestGitHubReadRejectsTraversal(t *testing.T) {
 	a := newTestAgent(t)
 	for _, c := range [][2]string{
