@@ -139,12 +139,7 @@ func (w *Worker) runHealth(ctx context.Context) {
 }
 
 func (w *Worker) tick(ctx context.Context) {
-	today := time.Now().UTC().Format("2006-01-02")
-	if w.Store.GetMeta(ctx, "usage_day") != today {
-		if err := w.Store.ResetDailyUsage(ctx); err == nil {
-			_ = w.Store.SetMeta(ctx, "usage_day", today)
-		}
-	}
+	w.resetDaily(ctx, time.Now())
 	if n := w.Pool.SweepLeases(); n > 0 {
 		slog.Info("released expired lease slots", "count", n)
 	}
@@ -161,6 +156,15 @@ func (w *Worker) tick(ctx context.Context) {
 		// longest period they guard (a month).
 		_ = w.Store.PruneJobs(ctx, 7*24*time.Hour)
 		_ = w.Store.PruneMarks(ctx, 62*24*time.Hour)
+	}
+}
+
+// resetDaily zeroes the keys' usage today once a UTC day has begun. The
+// store checks and moves the day mark in the same transaction as the reset,
+// so a failed write leaves both for the next tick and never resets twice.
+func (w *Worker) resetDaily(ctx context.Context, now time.Time) {
+	if _, err := w.Store.ResetDailyUsage(ctx, now.UTC().Format("2006-01-02")); err != nil {
+		slog.Warn("daily usage reset failed", "err", err)
 	}
 }
 

@@ -269,6 +269,10 @@
   included, not only a live key. A database with no live key used to
   accept any master key and store it. A failed read of the check value
   now stops startup instead of reading as no value.
+- The daily usage reset moves the `usage_day` mark in the same
+  transaction as the reset and only when the day changed, so a failed
+  write or a failed read of the mark can no longer zero usage today twice
+  in one day.
 
 ### Errors and discovery for agents
 
