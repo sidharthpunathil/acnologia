@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
 )
@@ -88,5 +89,40 @@ func TestFoldPathIDs(t *testing.T) {
 	}
 	if _, _, ok := splitRequestLine("MCP search_tool"); ok {
 		t.Error("an MCP detail is not a request line")
+	}
+}
+
+// Apps choose their paths, so a range may hold one request line per
+// request. Only the costliest spendGroupLimit lines are read; the traffic of
+// the rest is summed in Other, and the totals still count every request.
+func TestExplainSpendBoundsRequestLines(t *testing.T) {
+	e, _, tok := newOfferEnv(t, 0, "k1")
+	call(t, e, "POST", "/proxy/fish/paid", tok) // 0.03
+	call(t, e, "POST", "/proxy/fish/paid", tok)
+	for _, p := range []string{"a", "b", "c", "d", "e"} {
+		call(t, e, "GET", "/proxy/fish/unique-"+p, tok) // 0.002 each, one line each
+	}
+	old := spendGroupLimit
+	spendGroupLimit = 3
+	t.Cleanup(func() { spendGroupLimit = old })
+	groups, err := e.st.SpendGroups(context.Background(), time.Now().Add(-time.Hour), time.Now().Add(time.Hour), true, spendGroupLimit)
+	if err != nil || len(groups) != 3 || groups[0].Detail != "POST /paid" {
+		t.Fatalf("groups: %v %+v", err, groups)
+	}
+
+	var ex spendExplanation
+	e.do(e.super, "GET", "/api/admin/usage/explain?days=1", nil, 200, &ex)
+	if ex.Requests != 7 || math.Abs(ex.ProviderUSD-(0.06+0.01)) > 1e-9 {
+		t.Fatalf("totals: requests %d, cost %v", ex.Requests, ex.ProviderUSD)
+	}
+	if len(ex.Reasons) != 3 || ex.Other == nil || ex.Other.Requests != 3 || math.Abs(ex.Other.CostUSD-0.006) > 1e-9 || !strings.Contains(ex.Other.Why, "3 more request lines") {
+		t.Fatalf("reasons %d, other %+v", len(ex.Reasons), ex.Other)
+	}
+	var share float64
+	for _, r := range ex.Reasons {
+		share += r.Share
+	}
+	if math.Abs(share+ex.Other.Share-1) > 1e-9 {
+		t.Fatalf("shares should add up to 1, got %v", share+ex.Other.Share)
 	}
 }
