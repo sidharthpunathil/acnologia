@@ -394,8 +394,10 @@ The CLI treats the server it talks to as untrusted input:
   never sent to Claude or stored.
 - Keys you paste never reach Claude. Before a message goes to the model,
   Acnologia finds the keys in it (the paste parser, then the pattern detector
-  for keys inside URLs, after `Bearer`, in JSON fields or glued to text),
-  encrypts each one into the thread's vault and puts a placeholder such as
+  for keys inside URLs, after `Bearer`, in JSON fields or glued to text,
+  then a pass for values in key named JSON fields such as `app_key`, after a
+  version segment of a URL path such as Infura's `/v3/<key>`, or in key
+  named query parameters), encrypts each one into the thread's vault and puts a placeholder such as
   `[key k3 ...c21e]` in its place. Tools resolve the placeholders on the
   server. Your own message is stored as the prose without the keys, plus a
   list of label and last four characters. Threads are encrypted at rest with

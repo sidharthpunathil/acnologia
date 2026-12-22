@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,7 +58,11 @@ type chatKeyRef struct {
 
 // findKeys is keyparse, then the redact pattern detector for what keyparse
 // misses: a key inside a URL (?key=AIza...), after "Bearer", in a JSON field
-// or glued to other text.
+// or glued to other text. Last come the shapes both miss: a JSON field named
+// like a key (app_key, api_token) holding hex or a UUID, and a key in a URL
+// path after a version (Infura's /v3/<key>) or in a key named query value.
+// Those passes are for this paste only, where vaulting a value that was no
+// key costs little; the global redact patterns stay tuned for readability.
 func findKeys(text string) keyparse.Result {
 	res := keyparse.Parse(text)
 	if res.Overflow > 0 {
@@ -66,26 +72,81 @@ func findKeys(text string) keyparse.Result {
 	for _, k := range res.Keys {
 		seen[k.Secret] = true
 	}
-	for _, m := range redact.Find(text) {
-		sec := text[m.Start:m.End]
+	add := func(sec string) {
 		if seen[sec] || strings.HasPrefix(sec, "[") {
-			continue
+			return
 		}
-		inside := false
 		for _, k := range res.Keys {
-			inside = inside || strings.Contains(k.Secret, sec)
-		}
-		if inside {
-			continue
+			if strings.Contains(k.Secret, sec) {
+				return
+			}
 		}
 		if len(res.Keys) >= keyparse.MaxKeys {
 			res.Overflow++
-			continue
+			return
 		}
 		seen[sec] = true
 		res.Keys = append(res.Keys, keyparse.Key{Secret: sec})
 	}
+	for _, m := range redact.Find(text) {
+		add(text[m.Start:m.End])
+	}
+	for _, sec := range structuralKeys(text) {
+		add(sec)
+	}
 	return res
+}
+
+var (
+	// keyName is a field or parameter name that holds a secret.
+	keyName = regexp.MustCompile(`(?i)(key|token|secret|passw|auth|credential)`)
+	// jsonKeyField is "name": "value" with a key-like name.
+	jsonKeyField = regexp.MustCompile(`"([A-Za-z0-9_.\-]{1,64})"\s*:\s*"([^"\\\s]{12,512})"`)
+	// urlInText is a URL in free text.
+	urlInText  = regexp.MustCompile(`https?://[^\s"'<>` + "`" + `]+`)
+	versionSeg = regexp.MustCompile(`^v\d{1,2}$`)
+	pathKey    = regexp.MustCompile(`^[A-Za-z0-9_\-]{20,256}$`)
+)
+
+// secretValue is a value that may be a key: no spaces, not a URL, and at
+// least one digit (keys, hex and UUIDs have them; words and names rarely).
+func secretValue(v string) bool {
+	return len(v) >= 12 && !strings.Contains(v, "://") && strings.ContainsAny(v, "0123456789")
+}
+
+// structuralKeys finds keys by where they sit rather than by their shape:
+// in a key named JSON field, after a version segment of a URL path, or in a
+// key named query parameter.
+func structuralKeys(text string) []string {
+	var out []string
+	for _, m := range jsonKeyField.FindAllStringSubmatch(text, -1) {
+		if keyName.MatchString(m[1]) && secretValue(m[2]) {
+			out = append(out, m[2])
+		}
+	}
+	for _, raw := range urlInText.FindAllString(text, -1) {
+		u, err := url.Parse(strings.TrimRight(raw, ".,;:)]}"))
+		if err != nil {
+			continue
+		}
+		segs := strings.Split(u.EscapedPath(), "/")
+		for i := 1; i < len(segs); i++ {
+			if (versionSeg.MatchString(segs[i-1]) || keyName.MatchString(segs[i-1])) && pathKey.MatchString(segs[i]) && secretValue(segs[i]) {
+				out = append(out, segs[i])
+			}
+		}
+		for name, vals := range u.Query() {
+			if !keyName.MatchString(name) {
+				continue
+			}
+			for _, v := range vals {
+				if secretValue(v) && strings.Contains(raw, v) {
+					out = append(out, v)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // vaultMessage moves the keys in a user message into the vault. It returns

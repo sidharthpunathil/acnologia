@@ -351,3 +351,42 @@ func TestCreateKeys5000InOneRequest(t *testing.T) {
 	}
 	t.Logf("5000 keys in %s", time.Since(start))
 }
+
+// Keys keyparse and the redact patterns miss by shape are vaulted by where
+// they sit: a key named JSON field holding hex or a UUID, and a key in a URL
+// path after a version segment. Names, words and docs paths are left alone.
+func TestFindKeysCatchesJSONFieldAndURLPathKeys(t *testing.T) {
+	const hexKey = "9aa3d95b3bc440fa88ea12eaa4456161"
+	const uuid = "0b5f3c4e-2d1a-4c8e-9f00-123456789abc"
+	for _, c := range []struct{ text, secret string }{
+		{`[{"name":"prod","app_key":"` + hexKey + `"}]`, hexKey},
+		{`{"api_token":"` + uuid + `"}`, uuid},
+		{"see https://mainnet.infura.io/v3/" + hexKey, hexKey},
+		{"use https://api.example.com/data?x_api_key=" + hexKey + "&q=1", hexKey},
+	} {
+		res := findKeys(c.text)
+		if len(res.Keys) != 1 || res.Keys[0].Secret != c.secret {
+			t.Errorf("%s: keys %+v", c.text, res.Keys)
+		}
+	}
+	for _, prose := range []string{
+		`{"token_type":"Bearer","auth_url":"https://example.com/oauth2/authorize-v2"}`,
+		`{"name":"Production account","author":"Dana"}`,
+		"docs at https://docs.example.com/v1/getting-started-with-the-api",
+	} {
+		if res := findKeys(prose); len(res.Keys) != 0 {
+			t.Errorf("%s: vaulted %+v", prose, res.Keys)
+		}
+	}
+}
+
+func TestAssistantVaultsURLPathKey(t *testing.T) {
+	e := newEnv(t)
+	f := &fakeClaude{replies: []string{text("ok")}}
+	e.api.chatModel = f.converse
+	id := e.newChat(e.super)
+	e.say(id, "use https://mainnet.infura.io/v3/9aa3d95b3bc440fa88ea12eaa4456161 for the RPC")
+	if strings.Contains(f.sent[0], "9aa3d95b3bc440fa88ea12eaa4456161") || !strings.Contains(f.sent[0], "[key k1 ...6161]") {
+		t.Fatalf("model text: %s", f.sent[0])
+	}
+}
