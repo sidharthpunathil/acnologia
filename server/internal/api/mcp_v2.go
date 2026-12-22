@@ -813,7 +813,7 @@ func (s *Server) mcpAdminCall(ctx context.Context, a *store.App, name string, ra
 		if err != nil {
 			return nil, fmt.Errorf("no service named %q", args.Service)
 		}
-		if err := s.Store.FillStats(ctx, []*store.Service{sv}, a.LeaseHidden, s.Pool.InFlight()); err != nil {
+		if err := s.fillAppStats(ctx, a, []*store.Service{sv}); err != nil {
 			return nil, err
 		}
 		return map[string]any{"service": sv.Slug, "name": sv.Name, "keys": sv.KeyCounts, "in_flight": sv.InFlight, "requests_24h": sv.Requests24h,

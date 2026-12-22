@@ -393,7 +393,7 @@ func (s *Server) mcpCall(ctx context.Context, r *http.Request, name string, raw 
 		if err != nil {
 			return nil, err
 		}
-		if err := s.Store.FillStats(ctx, svcs, true, s.Pool.InFlight()); err != nil {
+		if err := s.fillAppStats(ctx, a, svcs); err != nil {
 			return nil, err
 		}
 		list := []map[string]any{}

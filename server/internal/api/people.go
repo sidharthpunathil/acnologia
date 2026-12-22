@@ -695,7 +695,7 @@ func (s *Server) meFacts(ctx context.Context, r *http.Request, a *store.App, o m
 	}
 	svcs, err := s.Store.ListServices(ctx)
 	if err == nil {
-		err = s.Store.FillStats(ctx, svcs, a.LeaseHidden, s.Pool.InFlight())
+		err = s.fillAppStats(ctx, a, svcs)
 	}
 	if err != nil {
 		return nil, err

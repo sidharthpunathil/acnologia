@@ -38,11 +38,38 @@ type authDTO struct {
 	Prefix string `json:"prefix,omitempty"`
 }
 
+// fillAppStats fills the key counts of svcs as the app sees them: hidden
+// keys count only where a pick for the app could hand them out, so an app
+// without the hidden key grant cannot tell from "available" whether a
+// hidden key exists.
+func (s *Server) fillAppStats(ctx context.Context, a *store.App, svcs []*store.Service) error {
+	var withHidden, visible []*store.Service
+	for _, sv := range svcs {
+		// The rule the proxy's pick applies (allowHidden in proxy.go, then
+		// the target check in pool.pick).
+		if (a.LeaseHidden || sv.Provider == providers.PeerSlug || isHandoverService(sv)) && sv.TargetTrusted {
+			withHidden = append(withHidden, sv)
+		} else {
+			visible = append(visible, sv)
+		}
+	}
+	inflight := s.Pool.InFlight()
+	if len(withHidden) > 0 {
+		if err := s.Store.FillStats(ctx, withHidden, true, inflight); err != nil {
+			return err
+		}
+	}
+	if len(visible) > 0 {
+		return s.Store.FillStats(ctx, visible, false, inflight)
+	}
+	return nil
+}
+
 func (s *Server) v1Services(w http.ResponseWriter, r *http.Request) {
 	a := appFrom(r)
 	svcs, err := s.Store.ListServices(r.Context())
 	if err == nil {
-		err = s.Store.FillStats(r.Context(), svcs, true, s.Pool.InFlight())
+		err = s.fillAppStats(r.Context(), a, svcs)
 	}
 	if err != nil {
 		writeStoreErr(w, err)
