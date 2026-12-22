@@ -242,6 +242,9 @@ func (s *Server) applyShareInput(r *http.Request, in shareInput, sh *store.Share
 			delete(sh.KeyScopes, slug)
 		}
 	}
+	if err := s.Store.BindShareServices(r.Context(), sh); err != nil {
+		return "could not read the shared services"
+	}
 	// A reveal share must have something to show, until it is claimed.
 	if sh.IsReveal() && sh.ClaimedAt == nil && len(s.revealableKeys(r.Context(), sh)) == 0 {
 		return errNoRevealable
@@ -420,6 +423,20 @@ func (s *Server) newShareView(r *http.Request, sh *store.Share, perService bool)
 	return v
 }
 
+// sharedService returns the service a share's slug was shared as. An admin
+// can rename services, so a slug that now names another service is
+// store.ErrNotFound: a share never reaches a service it did not share.
+func (s *Server) sharedService(ctx context.Context, sh *store.Share, slug string) (*store.Service, error) {
+	sv, err := s.Store.GetServiceBySlug(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if !sh.SharedAs(slug, sv.ID) {
+		return nil, store.ErrNotFound
+	}
+	return sv, nil
+}
+
 // shareKeyCounts resolves each shared service's key scope.
 func (s *Server) shareKeyCounts(ctx context.Context, sh *store.Share) map[string]serviceKeyCount {
 	out := map[string]serviceKeyCount{}
@@ -428,7 +445,7 @@ func (s *Server) shareKeyCounts(ctx context.Context, sh *store.Share) map[string
 		appID = *sh.AppID
 	}
 	for _, slug := range sh.Services {
-		sv, err := s.Store.GetServiceBySlug(ctx, slug)
+		sv, err := s.sharedService(ctx, sh, slug)
 		if err != nil {
 			continue
 		}

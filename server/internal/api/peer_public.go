@@ -329,7 +329,7 @@ func (s *Server) buildManifest(ctx context.Context, sh *store.Share) peer.Manife
 	provs := map[string]bool{}
 	inflight := s.Pool.InFlight()
 	for _, sv := range svcs {
-		if !want[sv.Slug] || sv.Provider == providers.PeerSlug {
+		if !want[sv.Slug] || !sh.SharedAs(sv.Slug, sv.ID) || sv.Provider == providers.PeerSlug {
 			continue
 		}
 		avail := max(sv.KeyCounts.Available-sv.KeyCounts.Busy, 0)

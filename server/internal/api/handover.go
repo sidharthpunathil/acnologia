@@ -277,7 +277,7 @@ func (s *Server) handoverKeys(ctx context.Context, sh *store.Share) (peer.Handov
 		given[h.KeyID] = true
 	}
 	for _, slug := range sh.Services {
-		sv, err := s.Store.GetServiceBySlug(ctx, slug)
+		sv, err := s.sharedService(ctx, sh, slug)
 		if err != nil || sv.Provider == providers.PeerSlug || sv.PeerLinkID != nil || sv.AuthType == providers.AuthOAuth2 {
 			// An OAuth key's tokens never leave this server (oauthHandoverProblem).
 			continue

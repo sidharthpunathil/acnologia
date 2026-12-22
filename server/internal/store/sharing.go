@@ -92,6 +92,15 @@ type Share struct {
 
 	inviteHash string
 	claimHash  string
+	// serviceIDs is the service each slug named when it was shared.
+	serviceIDs map[string]int64
+}
+
+// SharedAs reports whether slug was shared as service id. An admin can
+// rename services, so a slug alone may now name a service never shared.
+func (sh *Share) SharedAs(slug string, id int64) bool {
+	bound, ok := sh.serviceIDs[slug]
+	return ok && bound == id
 }
 
 // RevokePush is the outcome of telling a receiver to delete handed over keys.
@@ -229,11 +238,11 @@ const shareCols = `s.id, s.name, s.note, s.status, s.services, s.providers, s.in
 s.peer_public_key, s.invite_hash, s.invite_expires_at, s.expires_at, s.created_by, s.created_at, s.redeemed_at, s.revoked_at, s.left_at,
 s.key_scopes, a.daily_requests, a.monthly_requests, a.daily_budget, a.monthly_budget,
 s.mode, s.lease_sec, s.end_action, s.peer_box_public_key, s.private_network, s.revoke_push_at, s.revoke_push_ok, s.revoke_push_detail,
-s.recipient, s.label, s.email, s.claim_hash, s.claim_expires_at, s.claimed_at, s.reusable, s.max_claims, s.claim_count`
+s.recipient, s.label, s.email, s.claim_hash, s.claim_expires_at, s.claimed_at, s.reusable, s.max_claims, s.claim_count, s.service_ids`
 
 func scanShare(row interface{ Scan(...any) error }) (*Share, error) {
 	var sh Share
-	var svcs, provs, scopes, pushDetail string
+	var svcs, provs, scopes, pushDetail, svcIDs string
 	var hidden, private, reusable int
 	var created int64
 	var app, invExp, exp, by, red, rev, left, dr, mr, pushAt, pushOK, claimExp, claimed sql.NullInt64
@@ -241,7 +250,7 @@ func scanShare(row interface{ Scan(...any) error }) (*Share, error) {
 	err := row.Scan(&sh.ID, &sh.Name, &sh.Note, &sh.Status, &svcs, &provs, &hidden, &app, &sh.PeerID, &sh.PeerName, &sh.PeerURL,
 		&sh.PeerPublicKey, &sh.inviteHash, &invExp, &exp, &by, &created, &red, &rev, &left, &scopes, &dr, &mr, &db, &mb,
 		&sh.Mode, &sh.LeaseSec, &sh.EndAction, &sh.PeerBoxPublicKey, &private, &pushAt, &pushOK, &pushDetail,
-		&sh.Recipient, &sh.Label, &sh.Email, &sh.claimHash, &claimExp, &claimed, &reusable, &sh.MaxClaims, &sh.ClaimCount)
+		&sh.Recipient, &sh.Label, &sh.Email, &sh.claimHash, &claimExp, &claimed, &reusable, &sh.MaxClaims, &sh.ClaimCount, &svcIDs)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -258,6 +267,7 @@ func scanShare(row interface{ Scan(...any) error }) (*Share, error) {
 		sh.LastRevokePush = &RevokePush{At: time.Unix(pushAt.Int64, 0).UTC(), OK: pushOK.Int64 == 1, Detail: pushDetail}
 	}
 	sh.KeyScopes = decodeScopes(scopes)
+	sh.serviceIDs = decodeServiceIDs(svcIDs)
 	sh.AppID, sh.CreatedBy = toInt(app), toInt(by)
 	sh.InviteExpires, sh.ExpiresAt = toTime(invExp), toTime(exp)
 	sh.RedeemedAt, sh.RevokedAt, sh.LeftAt = toTime(red), toTime(rev), toTime(left)
@@ -419,6 +429,7 @@ func (s *Store) UpdateShare(ctx context.Context, sh *Share) error {
 	}
 	s.invalidateScopes()
 	sh.Status = status
+	sh.serviceIDs = decodeServiceIDs(ids)
 	return nil
 }
 

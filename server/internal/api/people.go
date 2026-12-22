@@ -242,7 +242,7 @@ func (s *Server) revealableKeys(ctx context.Context, sh *store.Share) []revealab
 	}
 	out := []revealable{}
 	for _, slug := range sh.Services {
-		sv, err := s.Store.GetServiceBySlug(ctx, slug)
+		sv, err := s.sharedService(ctx, sh, slug)
 		if err != nil || sv.Provider == providers.PeerSlug || sv.PeerLinkID != nil {
 			continue
 		}
@@ -399,7 +399,7 @@ type claimProvider struct {
 func (s *Server) claimServices(ctx context.Context, sh *store.Share) ([]claimService, []*store.Service) {
 	out, svcs := []claimService{}, []*store.Service{}
 	for _, slug := range sh.Services {
-		sv, err := s.Store.GetServiceBySlug(ctx, slug)
+		sv, err := s.sharedService(ctx, sh, slug)
 		if err != nil || sv.Provider == providers.PeerSlug {
 			continue
 		}

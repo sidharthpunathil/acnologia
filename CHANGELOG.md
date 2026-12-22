@@ -52,6 +52,10 @@
   provider's key target changes or the provider is deleted, and a trashed
   trusted service or hidden key still keeps an admin from changing its egress
   proxy, so a restore can't bring back trust in a target that moved.
+- Handover syncs, reveal claims, share manifests and share key counts
+  follow the service each shared slug was bound to. After an admin renames a
+  shared service and gives its slug to another, they skip that slug instead
+  of sealing or showing the other service's keys, hidden ones included.
 
 ### Errors and discovery for agents
 

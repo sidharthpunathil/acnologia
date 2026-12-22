@@ -81,6 +81,17 @@ func decodeServiceIDs(s string) map[string]int64 {
 	return out
 }
 
+// BindShareServices binds each of sh's slugs to the service it names now,
+// keeping slugs already bound, as saving sh will. It writes nothing.
+func (s *Store) BindShareServices(ctx context.Context, sh *Share) error {
+	ids, err := bindServiceIDs(ctx, s.DB, sh.Services, sh.serviceIDs)
+	if err != nil {
+		return err
+	}
+	sh.serviceIDs = decodeServiceIDs(ids)
+	return nil
+}
+
 // ShareServiceID returns the id of the service a share app's slug was
 // shared as. ok is false when the app backs no share or the slug was not
 // bound to a service.

@@ -681,7 +681,9 @@ section.
   the service id behind each shared slug. If an admin renames a shared
   service and gives the slug to another service or a group, the share's
   calls to that slug get 403 `service_not_allowed` on the proxy, leases,
-  lease reports and MCP; it never reaches a group. Editing the share keeps
+  lease reports and MCP; it never reaches a group. A handover sync, a reveal
+  claim, the manifest and the key counts skip the slug too, so they never
+  hand over or show the other service's keys. Editing the share keeps
   the old binding for slugs it already had; remove and add the slug again
   to share the new service.
 - **Invites are one time and short lived.** `acninv_` codes carry the owner URL,
