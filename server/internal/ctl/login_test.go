@@ -100,6 +100,7 @@ func newTestCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *bytes.Buffer,
 	t.Setenv("ACNOLOGIA_TOKEN", "")
 	t.Setenv("ACNOLOGIA_ACCESS_PASSWORD", "")
 	t.Setenv("ACNOLOGIA_ACCESS_URL", "")
+	t.Setenv("ACN_APP_TOKEN_URL", "")
 	var out, errb bytes.Buffer
 	opened := &[]string{}
 	c := &cli{

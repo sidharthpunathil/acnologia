@@ -740,8 +740,11 @@ func (c *cli) pollDevice(anon context, st deviceStart) (deviceGrant, error) {
 }
 
 // openBrowser opens link in the default browser, and fails quietly where
-// there is none (a server over ssh).
+// there is none (a server over ssh). It opens http(s) links only.
 func openBrowser(link string) error {
+	if !browserLink(link) {
+		return errors.New("not an http or https link")
+	}
 	argv, err := browserCommand(runtime.GOOS, link, os.Getenv)
 	if err != nil {
 		return err

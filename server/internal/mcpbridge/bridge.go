@@ -11,9 +11,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +45,7 @@ func Run(o Options, stdin io.Reader, stdout, stderr io.Writer) error {
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Minute}
 	}
+	client = sameOriginHeaders(client, o.Header)
 	var outMu sync.Mutex
 	write := func(b []byte) {
 		outMu.Lock()
@@ -127,10 +130,15 @@ func Run(o Options, stdin io.Reader, stdout, stderr io.Writer) error {
 // A server without the stream (an older one, or /mcp/control) answers
 // something other than 200, and the bridge stops trying.
 func relayNotifications(ctx context.Context, o Options, write func([]byte)) {
+	// The caller's client without its timeout, which would cut the stream:
+	// its redirect policy stays, so the headers never follow to another host.
 	streamClient := &http.Client{}
-	if o.Client != nil && o.Client.Transport != nil {
-		streamClient.Transport = o.Client.Transport
+	if o.Client != nil {
+		cp := *o.Client
+		cp.Timeout = 0
+		streamClient = &cp
 	}
+	streamClient = sameOriginHeaders(streamClient, o.Header)
 	backoff := time.Second
 	for ctx.Err() == nil {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.Endpoint, nil)
@@ -177,6 +185,42 @@ func relayNotifications(ctx context.Context, o Options, write func([]byte)) {
 			backoff *= 2
 		}
 	}
+}
+
+// sameOriginHeaders is a copy of c whose redirects drop the extra headers
+// (the access password, the control filters) on a hop to another origin. Go
+// drops Authorization and cookies there, but resends custom headers.
+func sameOriginHeaders(c *http.Client, h http.Header) *http.Client {
+	cp := *c
+	next := c.CheckRedirect
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && !sameOrigin(req.URL, via[0].URL) {
+			for k := range h {
+				req.Header.Del(k)
+			}
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &cp
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		return "80"
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
 }
 
 // requestIDs returns the ids of the requests in msg. Notifications have no
