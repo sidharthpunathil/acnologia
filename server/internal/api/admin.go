@@ -460,10 +460,12 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fillInFlight(keys...)
+	s.fillSharing(r, keys...)
 	_ = s.Store.FillTwins(r.Context(), keys, isSuper(r))
 	maskAccounts(r, keys...)
 	shared := s.sharedKeysOf(r.Context(), sv, keys)
 	s.fillInFlight(shared...)
+	s.fillSharing(r, shared...)
 	maskAccounts(r, shared...)
 	writeJSON(w, 200, map[string]any{"keys": keys, "shared": shared, "key_source": sv.KeySourceSlug})
 }
@@ -482,7 +484,14 @@ func (s *Server) fillInFlight(keys ...*store.Key) {
 		}
 		k.QuotaUnit = u
 	}
-	s.fillHandovers(context.Background(), keys...)
+}
+
+// fillSharing marks who keys were handed over or revealed to, for admins
+// and up only: the Sharing routes keep share recipients from members too.
+func (s *Server) fillSharing(r *http.Request, keys ...*store.Key) {
+	if seesAccounts(r) {
+		s.fillHandovers(r.Context(), keys...)
+	}
 }
 
 type keyInput struct {
@@ -897,6 +906,7 @@ func (s *Server) updateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fillInFlight(nk)
+	s.fillSharing(r, nk)
 	writeJSON(w, 200, nk)
 }
 
@@ -996,6 +1006,7 @@ func (s *Server) checkKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fillInFlight(nk)
+	s.fillSharing(r, nk)
 	writeJSON(w, 200, nk)
 }
 

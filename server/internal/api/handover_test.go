@@ -211,6 +211,13 @@ func TestHandoverEndToEndRevokePush(t *testing.T) {
 	if !strings.Contains(string(ak.Keys[0]), `"handed_over":[{`) || !strings.Contains(string(ak.Keys[0]), `"live":true`) {
 		t.Fatalf("owner key %s", ak.Keys[0])
 	}
+	// A member of A does not see which servers keys went to.
+	member, _ := signedIn(a, "member@x.io", store.RoleMember)
+	var mk json.RawMessage
+	a.do(member, "GET", "/api/admin/keys", nil, 200, &mk)
+	if strings.Contains(string(mk), "handed_over") || strings.Contains(string(mk), "peer_name") {
+		t.Fatalf("member sees handovers: %s", mk)
+	}
 
 	// What the assistant and MCP tools read on B (key lists, peer links)
 	// never holds the secret or the sealed blob.

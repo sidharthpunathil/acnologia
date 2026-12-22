@@ -527,6 +527,16 @@ func TestRevealShare(t *testing.T) {
 			t.Fatalf("revealed_to %+v", k.RevealedTo)
 		}
 	}
+	// Members never see who keys were shown to: the Sharing routes are
+	// admin only, and so is this on the key lists.
+	member, _ := signedIn(e, "member@x.io", store.RoleMember)
+	for _, p := range []string{"/api/admin/services/1/keys", "/api/admin/keys", "/api/admin/keys/" + itoa(int(keys[0].ID)) + "/insights"} {
+		var raw json.RawMessage
+		e.do(member, "GET", p, nil, 200, &raw)
+		if strings.Contains(string(raw), "revealed_to") || strings.Contains(string(raw), "Dana") || strings.Contains(string(raw), "Raw keys") {
+			t.Fatalf("member sees share recipients on %s: %s", p, raw)
+		}
+	}
 
 	// Revoke: the checklist names the keys to rotate, and the audit says so.
 	e.do(e.super, "POST", "/api/admin/shares/"+sh.Share.ID+"/revoke", nil, 200, nil)
