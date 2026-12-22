@@ -86,7 +86,7 @@ Status codes an app should handle (every code is in [Error codes](errors.md)):
 | 407 | `proxy_auth_required` | Forward proxy only: the proxy URL has no app token, or a wrong one. Carries `Proxy-Authenticate: Basic realm="Acnologia"`. |
 | 403 | `not_a_service` | Forward proxy only: plain HTTP to a host that is no service, or HTTPS to one when passthrough is off (or the token is a share's or read-only). Call that host directly or list it in `NO_PROXY`. |
 | 403 | `port_not_allowed` | Forward proxy only: a passthrough tunnel to a port other than 443 or 8443. |
-| 400 | `bad_path` | Proxy path with a literal `?`, `#`, or a `.` / `..` segment. |
+| 400 | `bad_path` | Proxy path with a literal `?`, `#`, or a `.` / `..` segment, also one behind an encoded slash or backslash or a `;parameter` (`..%2F`, `..%5C`, `..;x`). |
 | 400 | `bad_body` | The proxy could not read the request body. |
 | 405 | `method_not_allowed` | Proxy method other than GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS. |
 | 413 | `body_too_large` | Proxy body over `ACNOLOGIA_MAX_BODY_MB`. |

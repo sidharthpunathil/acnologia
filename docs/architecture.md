@@ -539,7 +539,9 @@ it alone (`pool.Request.Key`), waiting for its slot like any request. When
 it cannot serve (cooling down past the queue timeout, disabled, deleted or
 not allowed for the app), the answer is 503 `key_unavailable_for_resource`
 rather than a 404 from another key. A refusal from that key (a 429) is
-relayed as is.
+relayed as is. In a group or with provider rotation, a bound request goes
+only to the member service that holds the binding, never on to another
+member, whose keys are other accounts.
 
 A caller can bind its own requests too: every request on a service that
 carries the same `X-Acnologia-Key-Affinity` value (per app) uses one key,

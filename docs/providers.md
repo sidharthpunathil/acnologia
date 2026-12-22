@@ -641,7 +641,9 @@ session the provider tracks per account: send `X-Acnologia-Key-Affinity`
 with any value up to 200 characters. Every request on the service with the
 same value (per app) uses one key, for 30 minutes after the last answer,
 with the same 503 when that key cannot serve. The header never reaches the
-provider.
+provider. Through a group or provider rotation, a bound request (by a
+recorded id or by this header) stays on the member service that holds the
+binding.
 
 ## OAuth providers
 

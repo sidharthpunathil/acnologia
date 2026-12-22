@@ -166,8 +166,17 @@ sequenceDiagram
 Details worth knowing:
 
 - The upstream URL is built from the parsed `base_url`, so an encoded `?` or
-  `#` in the path stays in the path. Literal dot segments (`.`, `..`) are
-  refused with 400 `bad_path`.
+  `#` in the path stays in the path. Dot segments (`.`, `..`) are refused
+  with 400 `bad_path`, also when an encoded slash or backslash or a
+  `;parameter` hides them from a plain split (`..%2F`, `..%5C`, `..;x`), as
+  some upstreams still read those as a step up.
+- No Acnologia token reaches the provider: every `Authorization` value that
+  holds an app or OAuth token (any scheme case, any place among several
+  values) and any header or query value holding the token the request
+  authenticated with are dropped. Client headers and query params under the
+  names the key's credential uses are dropped too, so an optional part the
+  key leaves empty (an OAuth key's `login-customer-id`, say) is not filled in
+  by the caller.
 - `TRACE` is refused with 405. `CONNECT` never reaches this route: the
   [forward proxy](#forward-proxy-request) answers it first.
 - Redirects go back to the app and are never followed with the key. Any copy
@@ -175,8 +184,13 @@ Details worth knowing:
   for example) is replaced with `[key]`.
 - A 5xx is not retried on another key, so a non-idempotent request is never
   sent twice after the provider may have acted on it.
-- If the network fails on a later attempt, the app gets the earlier
-  provider answer instead of a bare 502.
+- If the network fails on a later attempt before the request reached the
+  provider, the app gets the earlier provider answer instead of a bare 502.
+  Once a later attempt may have run (the request was sent and the answer
+  lost), a request that may not be repeated gets 502 `upstream_unreachable`
+  instead of an earlier 429, which would tell the app it is safe to resend.
+  The same holds for the one retry after an OAuth key's 401: a retry lost on
+  the wire ends the request with a 502 rather than moving to the next key.
 
 ## Forward proxy request
 
