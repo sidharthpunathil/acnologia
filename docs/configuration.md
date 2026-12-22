@@ -362,7 +362,12 @@ each person still signs in with an email and password after unlocking.
   and a limited address is refused even with the right password. Across all
   addresses, 20 wrong guesses a minute pause guessing for the rest of that
   minute, which bounds a guesser that rotates addresses without locking the
-  owner out for a day. Behind a reverse proxy set
+  owner out for a day. A browser that unlocked before keeps an
+  `acnologia_gate_known` cookie (a year, MACed like the gate cookie, and it
+  opens nothing), and an unlock that carries a valid admin API token counts
+  the same: both skip that global pause, so a flood cannot keep the owner
+  out, but their own per address limit still applies. Lock and sign out
+  leave the known cookie in place. Behind a reverse proxy set
   `ACNOLOGIA_TRUST_PROXY_HEADERS=true`, or every client shares the proxy's
   address and so one budget.
 - **Scripts:** send the password in the `X-Acnologia-Access` header on every

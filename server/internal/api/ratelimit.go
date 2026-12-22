@@ -35,6 +35,10 @@ type clientWindow struct {
 // which only helps that client; the global ceiling still holds.
 const clientLimitCap = 10_000
 
+// newClientLimit takes the per client and the global limits. An allMin of
+// 0 means no global ceiling, for a route where one source's own budget
+// already bounds the cost and a shared one would only let a flood shut out
+// everyone else.
 func newClientLimit(perMin, perDay, allMin, allDay int) *clientLimit {
 	return &clientLimit{
 		each:    windowLimit{perMin: perMin, perDay: perDay},
@@ -62,10 +66,21 @@ func (c *clientLimit) ok(key string, now time.Time) (bool, time.Duration) {
 	if cw := c.clients[key]; cw != nil && !cw.ok(now) {
 		wait = cw.wait(now)
 	}
-	if !c.all.ok(now) {
+	if !c.allOK(now) {
 		wait = max(wait, c.all.wait(now))
 	}
 	return wait == 0, wait
+}
+
+// own is ok for a client that is exempt from the global ceiling: only its
+// own budget counts.
+func (c *clientLimit) own(key string, now time.Time) (bool, time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cw := c.clients[key]; cw != nil && !cw.ok(now) {
+		return false, cw.wait(now)
+	}
+	return true, 0
 }
 
 // take counts one hit for key and for everyone, and reports whether both
@@ -77,9 +92,31 @@ func (c *clientLimit) take(key string, now time.Time) bool {
 	if cw != nil && !cw.ok(now) {
 		return false
 	}
-	if !c.all.ok(now) {
+	if !c.allOK(now) {
 		return false
 	}
+	c.count(key, cw, now)
+	return true
+}
+
+// takeOwn is take for a client exempt from the global ceiling: it is
+// refused only when key's own budget is spent, and its hit counts against
+// key whatever the global window holds, so the exemption never frees it
+// from its own limit.
+func (c *clientLimit) takeOwn(key string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cw := c.clients[key]
+	if cw != nil && !cw.ok(now) {
+		return false
+	}
+	c.count(key, cw, now)
+	return true
+}
+
+// count adds one hit for key (cw, nil when new) and one for everyone while
+// the global window has room. Caller holds mu.
+func (c *clientLimit) count(key string, cw *clientWindow, now time.Time) {
 	if cw == nil {
 		c.makeRoom(now)
 		cw = &clientWindow{windowLimit: windowLimit{perMin: c.each.perMin, perDay: c.each.perDay}}
@@ -88,8 +125,15 @@ func (c *clientLimit) take(key string, now time.Time) bool {
 	}
 	cw.last = now
 	cw.take(now)
-	c.all.take(now)
-	return true
+	if c.all.perMin > 0 {
+		c.all.take(now)
+	}
+}
+
+// allOK reports whether the global window has room; always, when there is
+// no global ceiling. Caller holds mu.
+func (c *clientLimit) allOK(now time.Time) bool {
+	return c.all.perMin <= 0 || c.all.ok(now)
 }
 
 // makeRoom drops clients whose windows have all passed, and when the map is

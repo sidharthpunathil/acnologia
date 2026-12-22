@@ -514,7 +514,10 @@ How the test key stays on that domain:
   lock screen or in `X-Acnologia-Access`, are limited to 5 a minute and 50 a
   day per client address, under a global ceiling of 20 a minute, so a flood
   makes the owner wait a minute at most unless it comes from the owner's own
-  address. Everything answered to a locked browser, the shell and its
+  address. A browser that unlocked before (it keeps an
+  `acnologia_gate_known` cookie, which opens nothing) and an unlock with a
+  valid admin API token skip the global ceiling but keep their own limit, so
+  a sustained flood from rotating addresses cannot keep the owner out. Everything answered to a locked browser, the shell and its
   static files included, carries `Cache-Control: no-store`. See
   [configuration](configuration.md#access-password).
 - **Compression**: only the built dashboard files (precompressed at build

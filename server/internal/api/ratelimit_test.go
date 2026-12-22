@@ -172,3 +172,36 @@ func TestClientLimit(t *testing.T) {
 		t.Fatalf("client table grew past its cap: %d", len(big.clients))
 	}
 }
+
+// TestClientLimitOwnBudget: own and takeOwn ignore a spent global window but
+// still count and enforce the client's own, and an allMin of 0 means no
+// global ceiling at all.
+func TestClientLimitOwnBudget(t *testing.T) {
+	c := newClientLimit(2, 10, 1, 0)
+	now := time.Unix(1_800_000_000, 0)
+	if !c.take("flood", now) || c.take("other", now) {
+		t.Fatal("global ceiling of 1")
+	}
+	if ok, _ := c.own("known", now); !ok {
+		t.Fatal("own refused a client with budget left")
+	}
+	if !c.takeOwn("known", now) || !c.takeOwn("known", now) || c.takeOwn("known", now) {
+		t.Fatal("takeOwn must count the client's own hits with the global window spent")
+	}
+	if ok, wait := c.own("known", now); ok || wait <= 0 || wait > time.Minute {
+		t.Fatalf("own after its minute budget: ok=%v wait=%v", ok, wait)
+	}
+
+	open := newClientLimit(2, 3, 0, 0)
+	for i := 0; i < 100; i++ {
+		if !open.take(fmt.Sprint("k", i), now) {
+			t.Fatalf("no global ceiling, yet take %d was refused", i)
+		}
+	}
+	if !open.take("k0", now) || open.take("k0", now) {
+		t.Fatal("per client minute limit without a global ceiling")
+	}
+	if ok, wait := open.ok("fresh", now); !ok || wait != 0 {
+		t.Fatalf("ok without a global ceiling: %v %v", ok, wait)
+	}
+}

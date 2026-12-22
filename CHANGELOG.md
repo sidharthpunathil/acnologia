@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Security fixes
+
+**oauth-limiters**
+
+- A flood of wrong access passwords from rotating addresses no longer keeps
+  the owner out. An unlock now also sets an `acnologia_gate_known` cookie
+  that opens nothing, and a browser holding it, or an unlock carrying a
+  valid admin API token, skips the global 20 a minute ceiling while keeping
+  its own per address limit.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`
