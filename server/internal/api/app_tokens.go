@@ -108,19 +108,14 @@ func (s *Server) createAppToken(w http.ResponseWriter, r *http.Request) {
 		exp = &t
 	}
 	tok, prefix, hash := newAppToken()
+	// Whoever creates a token holds it. As with a rotation, an app keeps its
+	// access to hidden keys only when a superadmin made the token. The clear
+	// goes with the insert, whatever a.LeaseHidden said when it was read.
 	t, err := s.Store.CreateAppTokenWith(r.Context(), a.ID, name, store.TokenPrefixHint(prefix), hash, userID(r), exp,
-		store.AppTokenOptions{ReadOnly: in.ReadOnly, Limits: in.Limits, PinnedTags: in.PinnedTags})
+		store.AppTokenOptions{ReadOnly: in.ReadOnly, Limits: in.Limits, PinnedTags: in.PinnedTags, ClearLeaseHidden: !isSuper(r)})
 	if err != nil {
 		writeStoreErr(w, err)
 		return
-	}
-	// Whoever creates a token holds it. As with a rotation, an app keeps its
-	// access to hidden keys only when a superadmin made the token.
-	if a.LeaseHidden && !isSuper(r) {
-		if err := s.Store.ClearLeaseHidden(r.Context(), a.ID); err != nil {
-			writeStoreErr(w, err)
-			return
-		}
 	}
 	detail := "token " + name
 	if in.ReadOnly {

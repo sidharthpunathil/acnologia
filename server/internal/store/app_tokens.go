@@ -144,6 +144,10 @@ type AppTokenOptions struct {
 	ReadOnly   bool
 	Limits     AppLimits
 	PinnedTags map[string]string
+	// ClearLeaseHidden turns the app's lease_hidden off in the same
+	// transaction, for a token someone below superadmin makes: done after
+	// the insert, it cannot miss a lease_hidden a superadmin set meanwhile.
+	ClearLeaseHidden bool
 }
 
 // CreateAppTokenWith adds a token with its limits and pinned tags in one
@@ -169,6 +173,11 @@ func (s *Store) CreateAppTokenWith(ctx context.Context, appID int64, name, prefi
 	if _, err := tx.ExecContext(ctx, `INSERT INTO app_tokens(id,app_id,name,prefix,hash,created_at,created_by,expires_at,read_only,limits,pinned_tags) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		id, appID, name, prefix, hash, now(), nz(createdBy), fromTime(expiresAt), b2i(o.ReadOnly), limits, pinned); err != nil {
 		return nil, err
+	}
+	if o.ClearLeaseHidden {
+		if _, err := tx.ExecContext(ctx, `UPDATE apps SET lease_hidden=0 WHERE id=?`, appID); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

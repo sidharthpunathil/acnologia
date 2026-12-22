@@ -150,9 +150,12 @@ must never see. Two flags enforce this:
 
 - **`apps.lease_hidden`**: only apps a superadmin marked may use hidden keys,
   through a lease or the proxy. Admins cannot set it. When anyone other than a
-  superadmin rotates the app's tokens or adds a token, the flag is cleared,
-  because that person now holds a working token. An app edit writes only the
-  fields it sends, so a slow edit cannot bring the flag back after that.
+  superadmin rotates the app's tokens, adds a token or connects an MCP client
+  to the app, the flag is cleared, because that person now holds a working
+  credential. The clear is written with the token, and with the connection
+  when its code is redeemed, so a superadmin turning the flag on in the
+  meantime cannot leave it on. An app edit writes only the fields it sends,
+  so a slow edit cannot bring the flag back after that.
 - **`services.target_trusted`**: when a service's base URL, auth placement,
   provider or egress proxy changes without a superadmin confirming it, the
   service becomes untrusted, and hidden keys are not sent to it by the proxy,
