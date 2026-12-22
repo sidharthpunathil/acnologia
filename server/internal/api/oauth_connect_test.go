@@ -444,3 +444,27 @@ func TestOAuthControlTools(t *testing.T) {
 		}
 	}
 }
+
+// A member sees the connection but not who it belongs to, like the key
+// lists' maskAccounts, even once the label no longer names the account.
+func TestOAuthAccountMaskedForMember(t *testing.T) {
+	o := newOAuthEnv(t)
+	o.setClient()
+	done := o.connect(t, o.path("/oauth/connect"), map[string]any{})
+	if done.Status != "done" || done.KeyID == 0 {
+		t.Fatalf("connect: %+v", done)
+	}
+	o.do(o.super, "PATCH", "/api/admin/keys/"+itoa(int(done.KeyID)), map[string]any{"label": "prod-1"}, 200, nil)
+	member, _ := signedIn(o.env, "m@x.io", store.RoleMember)
+	var v oauthSettingsView
+	o.do(member, "GET", o.path("/oauth"), nil, 200, &v)
+	raw, _ := json.Marshal(v)
+	if len(v.Connections) != 1 || v.Connections[0].Account != "" || strings.Contains(string(raw), "ana@example.com") {
+		t.Fatalf("member sees the account: %s", raw)
+	}
+	admin, _ := signedIn(o.env, "a@x.io", store.RoleAdmin)
+	o.do(admin, "GET", o.path("/oauth"), nil, 200, &v)
+	if len(v.Connections) != 1 || v.Connections[0].Account != "ana@example.com" {
+		t.Fatalf("admin: %+v", v.Connections)
+	}
+}

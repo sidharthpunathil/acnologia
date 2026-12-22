@@ -183,13 +183,20 @@ func (s *Server) getServiceOAuth(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
+	// The account is who the key belongs to: personal data, blanked for
+	// members as maskAccounts does on the key lists.
+	sees := seesAccounts(r)
 	for _, c := range creds {
 		k := byID[c.KeyID]
 		if k == nil {
 			continue // hidden from this user, or deleted
 		}
+		account := c.Account
+		if !sees {
+			account = ""
+		}
 		v.Connections = append(v.Connections, oauthConnectionView{
-			KeyID: k.ID, Label: k.Label, Account: c.Account, Status: k.Status, Hidden: k.Hidden, Scopes: c.Scopes,
+			KeyID: k.ID, Label: k.Label, Account: account, Status: k.Status, Hidden: k.Hidden, Scopes: c.Scopes,
 			ExpiresAt: timePtr(c.ExpiresAt), RefreshedAt: timePtr(c.RefreshedAt), ConnectedAt: c.ConnectedAt,
 			LastError: c.LastError, NeedsReconnect: k.Status == store.StatusInvalid,
 		})

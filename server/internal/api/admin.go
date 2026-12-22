@@ -541,10 +541,17 @@ func (in keyInput) validAccount() string {
 	return ""
 }
 
+// seesAccounts reports whether the caller may see who keys belong to:
+// admins and up.
+func seesAccounts(r *http.Request) bool {
+	u := userFrom(r)
+	return u != nil && u.Role.AtLeast(store.RoleAdmin)
+}
+
 // maskAccounts hides who keys belong to from members: the account fields
 // are personal data (email, phone).
 func maskAccounts(r *http.Request, keys ...*store.Key) {
-	if u := userFrom(r); u != nil && u.Role.AtLeast(store.RoleAdmin) {
+	if seesAccounts(r) {
 		return
 	}
 	for _, k := range keys {
