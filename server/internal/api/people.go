@@ -329,10 +329,6 @@ func (s *Server) revealEnded(ctx context.Context, sh *store.Share, why string) {
 // lookup and is not counted either.
 func (s *Server) claimShare(w http.ResponseWriter, r *http.Request) (*store.Share, string, bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !s.claimLimit.allow(r) {
-		writeRateLimited(w, "claim")
-		return nil, "", false
-	}
 	var in struct {
 		Code string `json:"code"`
 	}
@@ -349,19 +345,25 @@ func (s *Server) claimShare(w http.ResponseWriter, r *http.Request) (*store.Shar
 		writeClaimErr(w, store.ErrClaimInvalid)
 		return nil, "", false
 	}
+	g, ok := s.claimLimit.reserve(r)
+	if !ok {
+		writeRateLimited(w, "claim")
+		return nil, "", false
+	}
 	hash := crypto.SHA256(code)
 	sh, err := s.Store.ShareByClaim(r.Context(), hash)
 	if err == nil {
 		err = sh.CheckClaim(time.Now())
 	}
 	if err != nil {
-		if !s.claimLimit.miss(r) {
+		if !g.all {
 			writeRateLimited(w, "claim")
 		} else {
 			writeClaimErr(w, err)
 		}
 		return nil, "", false
 	}
+	s.claimLimit.refund(g)
 	return sh, hash, true
 }
 

@@ -615,7 +615,11 @@ left part of `X-Forwarded-For` are the client's to write, so they are
 ignored, and a value that is no IP address falls back to the socket.
 Behind a reverse proxy, enable it, or every client shares one budget on each
 per address limit: sign in, the lock screen, the CLI sign in, invites, claim
-links and revoke pushes. An IPv6 address counts by its /64. Requests on the
+links and revoke pushes. An IPv6 address counts by its /64. On the routes
+that take a secret (OAuth token and revoke, invites, claim links, revoke
+pushes) a guess is counted before the secret is looked up and given back
+when it was right, so a parallel burst gets no more lookups than the budget
+allows. Requests on the
 `ACNOLOGIA_FORWARD_PROXY_ADDR` listener, and requests inside a `CONNECT`
 tunnel, never read these headers: no HTTP proxy of yours writes them there
 (a TCP proxy appends nothing), so they keep the socket's address, or the
