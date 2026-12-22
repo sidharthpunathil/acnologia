@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Security fixes
+
+**forward-egress**
+
+- The `ACNOLOGIA_FORWARD_PROXY_ADDR` listener and requests inside a
+  `CONNECT` tunnel no longer take the client IP from `X-Forwarded-For` or
+  `ACNOLOGIA_CLIENT_IP_HEADER`, even with `ACNOLOGIA_TRUST_PROXY_HEADERS` on.
+  No HTTP proxy of the operator's writes those headers there, so a client
+  could pick its address to dodge, or aim, the per address limits.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

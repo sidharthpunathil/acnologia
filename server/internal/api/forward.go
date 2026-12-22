@@ -56,6 +56,21 @@ func isForwardRequest(r *http.Request) bool {
 // MCP) use the router alone, since their requests carry absolute URLs.
 func (s *Server) PublicHandler() http.Handler { return s.forwardEntry(s.handler()) }
 
+// untrustedIPKey marks a request whose client IP headers no proxy of the
+// operator wrote, so clientAddr keeps the socket's address: one on the
+// dedicated forward listener, which has at most a TCP proxy in front, and
+// one inside a CONNECT tunnel, whose headers are the client's own.
+type untrustedIPKey struct{}
+
+func withUntrustedIP(ctx context.Context) context.Context {
+	return context.WithValue(ctx, untrustedIPKey{}, true)
+}
+
+func untrustedIP(ctx context.Context) bool {
+	v, _ := ctx.Value(untrustedIPKey{}).(bool)
+	return v
+}
+
 // forwardEntry answers proxy requests (CONNECT, or an absolute URL in the
 // request line) before the router, the access gate included: they carry
 // an app token of their own, like /proxy/*.
@@ -399,7 +414,7 @@ func (s *Server) forwardConnect(w http.ResponseWriter, r *http.Request, a *store
 			return ca.leaf(host)
 		},
 	})
-	s.fwdInner().push(&fwdConn{Conn: tc, app: a, token: tok, authority: net.JoinHostPort(host, port)})
+	s.fwdInner().push(&fwdConn{Conn: tc, app: a, token: tok, authority: net.JoinHostPort(host, port), remote: s.clientAddr(r)})
 }
 
 // tunnel joins the client to a public address, for HTTPS to a host that is
@@ -446,12 +461,14 @@ func (c *bufConn) CloseWrite() error {
 }
 
 // fwdConn is one opened CONNECT tunnel to a service host, with whose token
-// and for which host its requests run.
+// and for which host its requests run, and the client address the CONNECT
+// came from.
 type fwdConn struct {
 	net.Conn
 	app       *store.App
 	token     string
 	authority string
+	remote    string
 }
 
 type fwdConnKey struct{}
@@ -467,11 +484,15 @@ func (s *Server) fwdInner() *chanListener {
 					writeErr(w, 500, "internal", "lost the tunnel")
 					return
 				}
+				// The headers in here are the client's own; the address is
+				// the one the CONNECT came from.
+				r.RemoteAddr = fc.remote
 				s.forwardDispatch(w, r, fc.app, fc.token, "https", fc.authority)
 			}),
 			ReadHeaderTimeout: 15 * time.Second,
 			IdleTimeout:       2 * time.Minute,
 			ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+				ctx = withUntrustedIP(ctx)
 				if fc, ok := c.(*fwdConn); ok {
 					return context.WithValue(ctx, fwdConnKey{}, fc)
 				}
@@ -527,10 +548,16 @@ func (l *chanListener) Addr() net.Addr { return l.addr }
 // ServeForwardProxy serves ACNOLOGIA_FORWARD_PROXY_ADDR until ctx ends. One
 // port speaks both plain HTTP (http:// proxy URLs) and TLS (https:// proxy
 // URLs, with a certificate from the proxy CA); ordinary requests, such as
-// GET /api/v1/proxy/ca.pem, are served as on the main port.
+// GET /api/v1/proxy/ca.pem, are served as on the main port. No HTTP proxy
+// of the operator's sits in front of this port (a TCP proxy appends no
+// X-Forwarded-For), so its requests keep the socket's address.
 func (s *Server) ServeForwardProxy(ctx context.Context, ln net.Listener) error {
 	cl := newChanListener(ln.Addr())
-	hs := &http.Server{Handler: s.PublicHandler(), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute}
+	public := s.PublicHandler()
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		public.ServeHTTP(w, r.WithContext(withUntrustedIP(r.Context())))
+	})
+	hs := &http.Server{Handler: h, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute}
 	go func() { _ = hs.Serve(cl) }()
 	go func() {
 		<-ctx.Done()

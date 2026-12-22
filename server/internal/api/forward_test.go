@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -216,5 +217,89 @@ func TestForwardPlainHTTPReachesHTTPSService(t *testing.T) {
 	e.api.forwardDispatch(rec, req, a, tok, "http", "svc.test")
 	if rec.Code == 403 && strings.Contains(rec.Body.String(), "not_a_service") {
 		t.Fatalf("http:// did not reach the https service: %s", rec.Body)
+	}
+}
+
+// No HTTP proxy of the operator's sits in front of the dedicated forward
+// listener, so with proxy headers trusted a client there still cannot pick
+// its address: rotating X-Forwarded-For does not dodge the login limiter.
+func TestForwardListenerIgnoresClientIPHeaders(t *testing.T) {
+	e := newEnv(t)
+	e.api.Cfg.TrustProxyHeaders = true
+	e.api.Cfg.TrustedProxyHops = 1
+	e.api.routerOnce = sync.Once{}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = e.api.ServeForwardProxy(ctx, ln) }()
+	got429 := false
+	for i := 0; i < 15 && !got429; i++ {
+		c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+		body := `{"email":"nobody` + itoa(i) + `@x.io","password":"wrongwrong1"}`
+		req, _ := http.NewRequest("POST", "http://"+ln.Addr().String()+"/api/auth/login", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", "198.51.100."+itoa(i))
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		got429 = resp.StatusCode == 429
+	}
+	if !got429 {
+		t.Fatal("a client-sent X-Forwarded-For on the forward listener gave each attempt a fresh limiter bucket")
+	}
+}
+
+// A request inside a CONNECT tunnel carries the client's own headers, so
+// /proxy sees the address the CONNECT came from, not the inner
+// X-Forwarded-For.
+func TestForwardTunnelKeepsConnectAddress(t *testing.T) {
+	e := newEnv(t)
+	e.api.Cfg.TrustProxyHeaders = true
+	e.api.Cfg.TrustedProxyHops = 1
+	tlsUp := httptest.NewTLSServer(e.up)
+	t.Cleanup(tlsUp.Close)
+	e.api.UpClient = tlsUp.Client()
+	var svc store.Service
+	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "serpapi", "slug": "serp-tls", "base_url": tlsUp.URL}, 201, &svc)
+	e.do(e.super, "POST", "/api/admin/services/"+itoa(int(svc.ID))+"/keys", map[string]any{"keys": []map[string]any{{"secret": "tlskey1"}}}, 201, nil)
+	_, tok := e.app(map[string]any{"name": "fwd", "mode": "proxy"})
+	roots := e.proxyCA()
+
+	e.api.routerOnce = sync.Once{}
+	router := e.api.handler()
+	var mu sync.Mutex
+	var seen []string
+	e.api.routerH = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/proxy/") {
+			mu.Lock()
+			seen = append(seen, e.api.clientAddr(r))
+			mu.Unlock()
+		}
+		router.ServeHTTP(w, r)
+	})
+
+	pu, _ := url.Parse(e.srv.URL)
+	pu.User = url.UserPassword("app", tok)
+	c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		Proxy:              http.ProxyURL(pu),
+		TLSClientConfig:    &tls.Config{RootCAs: roots},
+		ProxyConnectHeader: http.Header{"X-Forwarded-For": {"198.51.100.20"}},
+	}}
+	req, _ := http.NewRequest("GET", tlsUp.URL+"/search.json?q=ip", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if resp.StatusCode != 200 || len(seen) != 1 || seen[0] != "198.51.100.20" {
+		t.Fatalf("status %d, /proxy saw %v, want the CONNECT's 198.51.100.20", resp.StatusCode, seen)
 	}
 }
