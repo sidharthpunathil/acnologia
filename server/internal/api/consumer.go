@@ -189,7 +189,13 @@ func (s *Server) issueLeaseOpts(ctx context.Context, a *store.App, sv *store.Ser
 		return nil, err
 	}
 	if exclusive {
-		_ = s.Store.MarkLeaseExclusive(ctx, l.ID)
+		// Without the mark a restart would bring the lease back shared, so a
+		// lease that cannot be marked is not handed out.
+		if err := s.Store.MarkLeaseExclusive(ctx, l.ID); err != nil {
+			_ = s.Store.ClaimLeaseOutcome(ctx, l.ID, "revoked")
+			p.Release()
+			return nil, err
+		}
 	}
 	s.Pool.HoldLease(p, l.ID, l.ExpiresAt)
 	// A lease is charged as one request: Acnologia cannot see what the app does with the key.

@@ -2,7 +2,9 @@ package pool
 
 import (
 	"context"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
@@ -51,12 +53,38 @@ func (s *slots) count(keyID int64) int {
 	return s.inflight[keyID]
 }
 
-// exclusiveHeld reports whether a lease holds the key for itself alone.
+// exclusiveHeld reports whether a lease, or an exclusive pick its lease
+// has not taken over yet, holds the key for itself alone.
 func (s *slots) exclusiveHeld(keyID int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.excl[keyID]
 	return ok
+}
+
+// reserveSeq numbers exclusive reservations that no lease holds yet.
+var reserveSeq atomic.Uint64
+
+// reserve marks the key held exclusively by a pick whose lease is not
+// written yet, and returns the mark. HoldLease swaps in the lease id.
+func (s *slots) reserve(keyID int64) string {
+	mark := "pick:" + strconv.FormatUint(reserveSeq.Add(1), 10)
+	s.mu.Lock()
+	s.excl[keyID] = mark
+	s.mu.Unlock()
+	return mark
+}
+
+// unreserve drops a reservation that no lease took over. Empty is a no-op.
+func (s *slots) unreserve(keyID int64, mark string) {
+	if mark == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.excl[keyID] == mark {
+		delete(s.excl, keyID)
+	}
+	s.mu.Unlock()
 }
 
 func (s *slots) acquire(keyID, serviceID, appID int64) {

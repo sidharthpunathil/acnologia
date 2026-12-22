@@ -306,11 +306,19 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 	}
 	keyID, svcID := k.ID, svc.ID
 	p.slots.acquire(keyID, svcID, appID)
+	// An exclusive pick reserves the key now, under the service lock: the
+	// lease that takes it over is written after the unlock, and until then
+	// another pick would see the key as free.
+	var reserved string
+	if exclusive {
+		reserved = p.slots.reserve(keyID)
+	}
 	freeOffer := p.pacer.take(k.ID, applied, now)
 	release := func() {
 		if freeOffer != nil {
 			freeOffer()
 		}
+		p.slots.unreserve(keyID, reserved)
 		p.slots.release(keyID, svcID, appID)
 	}
 	// The slot and the pace are taken, so the choice is final. The usage
