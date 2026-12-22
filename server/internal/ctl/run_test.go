@@ -208,3 +208,66 @@ func TestMergeEnv(t *testing.T) {
 		t.Fatalf("linux: %v", got)
 	}
 }
+
+// acn run sends ACN_APP_TOKEN only to the server it belongs to: the one
+// ACN_APP_TOKEN_URL (or ACNOLOGIA_URL) names, or the only server saved.
+func TestRunTiesEnvTokenToItsServer(t *testing.T) {
+	withRoots(t)
+	var mu sync.Mutex
+	var seen []string
+	srv := runTestServer(t)
+	spy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Get("Authorization"))
+		mu.Unlock()
+		srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(spy.Close)
+	for _, tc := range []struct {
+		name      string
+		saved     []string // saved contexts, the first one current
+		envURL    string   // ACNOLOGIA_URL
+		tokenURL  string   // ACN_APP_TOKEN_URL
+		wantSent  bool
+		wantError string
+	}{
+		{name: "bound elsewhere", envURL: spy.URL, tokenURL: "https://a.test", wantError: "belongs to a.test"},
+		{name: "context switch", saved: []string{spy.URL, "https://a.test"}, wantError: "not tied to a server"},
+		{name: "bound here", saved: []string{spy.URL, "https://a.test"}, tokenURL: spy.URL + "/", wantSent: true},
+		{name: "one server saved", saved: []string{spy.URL}, wantSent: true},
+		{name: "ACNOLOGIA_URL", saved: []string{"https://a.test"}, envURL: spy.URL, wantSent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			seen = nil
+			mu.Unlock()
+			c, out, errb := runCLI(t, tc.envURL, "")
+			cf := configFile{Contexts: map[string]context{}}
+			for i, u := range tc.saved {
+				name := fmt.Sprintf("s%d", i)
+				cf.Contexts[name] = context{URL: u, Token: "acnadm_x"}
+				if i == 0 {
+					cf.Current = name
+				}
+			}
+			if err := c.save(cf); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("ACN_APP_TOKEN", "acn_app")
+			t.Setenv("ACN_APP_TOKEN_URL", tc.tokenURL)
+			code := c.exec(helperArgs("env", "HTTPS_PROXY"))
+			mu.Lock()
+			sent := len(seen) > 0
+			mu.Unlock()
+			if sent != tc.wantSent {
+				t.Fatalf("token sent %v, want %v (exit %d, %s)", sent, tc.wantSent, code, errb)
+			}
+			if tc.wantError != "" && (code == 0 || !strings.Contains(errb.String(), tc.wantError)) {
+				t.Fatalf("exit %d, err %q, want %q", code, errb, tc.wantError)
+			}
+			if tc.wantError == "" && (code != 0 || !strings.Contains(out.String(), "acn_app@proxy.example")) {
+				t.Fatalf("exit %d: %s %s", code, out, errb)
+			}
+		})
+	}
+}
