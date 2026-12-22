@@ -666,7 +666,10 @@ reach your metadata service.
 `SafeClient` checks the resolved address at dial time, which also defeats DNS
 rebinding, and refuses loopback, private, link local (including cloud metadata
 at 169.254.169.254), CGNAT, benchmark, documentation and reserved ranges, plus
-NAT64 and 6to4 addresses that embed one of those.
+IPv4-mapped, IPv4-compatible, NAT64, 6to4 and Teredo addresses that embed one
+of those, and local use NAT64 (`64:ff9b:1::/48`). Both guards drop an IPv6
+zone (`[::1%lo0]`) before checking, so a zone never turns a refused address
+into an allowed one.
 
 Webhook deliveries carry no key and go through `SafeClient` unless
 `ACNOLOGIA_WEBHOOK_ALLOW_PRIVATE=true`. Webhook URLs are encrypted at rest (Slack,

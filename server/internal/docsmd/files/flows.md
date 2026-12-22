@@ -671,20 +671,30 @@ stateDiagram-v2
     queued --> running
     running --> testing: live_check
     testing --> running
-    running --> published: accepted, auto publish
+    running --> publishing: accepted, auto publish (claimed atomically)
     running --> needs_review: accepted, review required
     needs_review --> publishing: publish clicked (claimed atomically)
     publishing --> published
-    publishing --> needs_review: publish failed
+    publishing --> needs_review: publish failed, or the server restarted
+    publishing --> failed: auto publish failed
     queued --> cancelled
     running --> cancelled
     testing --> cancelled
     running --> failed: error, 40 turns, or 30 min timeout
 ```
 
+Every status change is a compare and set on the status the run is in, so a
+cancel either lands before a run starts publishing (and nothing is
+published) or is refused, and a run that was cancelled never moves again. A
+create run publishes insert only, checked in the same transaction as the
+save, so two create runs for one slug never both publish. A run the server
+stopped while publishing goes back to `needs_review` with a step saying so:
+check the provider, then publish again or delete the run.
+
 Auto publish defaults to on for new providers and off for updates of
 existing ones. The test key is encrypted while the run is active and wiped
-when it ends. Every request to Claude passes the redactor first, so the model
+when it ends; the full list of test keys stays only while the run waits for
+review or publishes, for the service a publish creates. Every request to Claude passes the redactor first, so the model
 sees the test key only as a placeholder such as `[key ...c21e]` (see
 [security](security.md#what-the-model-can-and-cannot-see)).
 
@@ -785,7 +795,10 @@ ledger under the `refresh` feature, with the run as its ref.
   publish. Apply publishes it as above; Dismiss drops it. A proposal made
   against a version that has since changed cannot be applied: dismiss it and
   check again. A newer proposal for the same provider replaces an older
-  pending one.
+  pending one. A change applied on its own is published over the version
+  the check read: if someone saved the provider during the check and its
+  offers are unchanged, it is published over their version, keeping their
+  edit; if they changed the offers, it waits for review.
 - **A failure** (the model could not read the pages, the call failed, or the
   offers did not validate) changes nothing. The provider is not counted as
   checked, so the next run tries again. One provider failing never stops the
@@ -796,7 +809,10 @@ also re-reads Anthropic's pricing page for the models Acnologia prices and
 proposes new input, output and cache prices. Its web search and fetch may
 only read anthropic.com and claude.com. A change saves as price overrides on
 its own only when every changed price cites an https page on those sites and
-moves within 4x either way; otherwise it waits for review. The model picker
+moves within 4x either way; otherwise it waits for review. A price edited by
+hand after the check read it is never overwritten: the change waits for
+review instead, and a price review whose model's price changed since cannot
+be applied. The model picker
 shows each price's source and the date it was checked. Superadmins can also
 edit a model's price and context window by hand under Settings, AI, Model
 prices, and reset it to the built in table (see
@@ -808,7 +824,10 @@ per run cap (default $2) or the refresh feature has spent its monthly cap
 stops there. Providers it did not reach are marked Not reached. One run goes
 at a time: Run now and Check now answer 409 while one is running. A run's
 state lives in the database, so after a restart it resumes on the next tick,
-and the provider that was being checked starts over.
+and the provider that was being checked starts over. What that provider
+already spent still counts toward the run's cap. Pruning the run history
+(the newest 100 runs are kept) always keeps the last scheduled run, which
+the schedule counts from.
 
 **Where to see it.** The service page's Offers and limits card says when the
 offers were checked and by what (scheduled refresh, a refresh by hand, Check
