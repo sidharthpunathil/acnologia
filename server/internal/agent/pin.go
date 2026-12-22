@@ -37,6 +37,12 @@ func (a *Agent) pinKeyHost(ctx context.Context, s *runState, baseURL string) str
 	}
 	for _, d := range allowed {
 		if HostWithin(host, d) {
+			// The model picks the scheme too: the key only goes over plain
+			// http to a host the operator gave as http themselves.
+			if u.Scheme == "http" && !a.vouchedHTTP(ctx, s, host) {
+				a.logf(ctx, s.run.ID, "error", "Live check blocked", "http://"+host+" would send the test key unencrypted")
+				return "The operator's test key is only sent over https. Use https:// in base_url; if this API has no https endpoint, say so in your summary and submit without a live check."
+			}
 			return ""
 		}
 	}
@@ -50,36 +56,51 @@ func (a *Agent) pinKeyHost(ctx context.Context, s *runState, baseURL string) str
 func (a *Agent) pinnedDomains(ctx context.Context, s *runState) []string {
 	seen := map[string]bool{}
 	var out []string
-	add := func(raw string) {
+	for _, raw := range a.vouchedURLs(ctx, s) {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
-			return
+			continue
 		}
 		if !strings.Contains(raw, "://") {
 			raw = "https://" + raw
 		}
 		u, err := url.Parse(raw)
 		if err != nil || u.Hostname() == "" {
-			return
+			continue
 		}
 		h := strings.ToLower(u.Hostname())
 		if h == "github.com" || strings.HasSuffix(h, ".github.com") {
-			return // a repo link says nothing about where the API lives
+			continue // a repo link says nothing about where the API lives
 		}
 		if d := RegistrableDomain(h); d != "" && !seen[d] {
 			seen[d] = true
 			out = append(out, d)
 		}
 	}
-	for _, x := range s.run.Input.URLs {
-		add(x)
+	return out
+}
+
+// vouchedHTTP reports whether the operator gave host itself with an http
+// URL, in the run's URLs or the updated provider's own URLs.
+func (a *Agent) vouchedHTTP(ctx context.Context, s *runState, host string) bool {
+	for _, raw := range a.vouchedURLs(ctx, s) {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err == nil && u.Scheme == "http" && strings.EqualFold(u.Hostname(), host) {
+			return true
+		}
 	}
+	return false
+}
+
+// vouchedURLs are the URLs the operator gave the run, and the website, docs
+// URL and base URL of the provider being updated.
+func (a *Agent) vouchedURLs(ctx context.Context, s *runState) []string {
+	out := append([]string{}, s.run.Input.URLs...)
 	if s.fixedSlug != "" {
 		if p, err := a.Store.GetProvider(ctx, s.fixedSlug); err == nil {
-			add(p.Website)
-			add(p.DocsURL)
+			out = append(out, p.Website, p.DocsURL)
 			if spec, err := providers.DecodeSpec(p.Spec); err == nil {
-				add(spec.BaseURL)
+				out = append(out, spec.BaseURL)
 			}
 		}
 	}

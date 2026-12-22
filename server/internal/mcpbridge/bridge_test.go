@@ -266,3 +266,74 @@ func (s *syncBuf) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// A redirect to another origin, on the notification stream or a message,
+// never carries the extra headers (the access password) there, whatever
+// client the caller passes.
+func TestBridgeDropsHeadersOnCrossOriginRedirect(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		client *http.Client
+	}{
+		{"default client", nil},
+		{"caller client", &http.Client{Timeout: time.Minute}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var leaked []string
+			gotGet := make(chan struct{}, 1)
+			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				if r.Header.Get("X-Acnologia-Access") != "" || r.Header.Get("X-Acnologia-Groups") != "" {
+					leaked = append(leaked, r.Method)
+				}
+				mu.Unlock()
+				if r.Method == http.MethodGet {
+					select {
+					case gotGet <- struct{}{}:
+					default:
+					}
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+				_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+			}))
+			defer other.Close()
+			home := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				code := http.StatusFound
+				if r.Method == http.MethodPost {
+					code = http.StatusTemporaryRedirect
+				}
+				http.Redirect(w, r, other.URL+"/elsewhere", code)
+			}))
+			defer home.Close()
+			h := http.Header{}
+			h.Set("X-Acnologia-Access", "pw")
+			h.Set("X-Acnologia-Groups", "keys")
+			pr, pw := io.Pipe()
+			var out syncBuf
+			done := make(chan error)
+			go func() {
+				done <- Run(Options{Endpoint: home.URL + "/mcp/control", Token: "acnadm_x", Header: h, Client: tc.client}, pr, &out, io.Discard)
+			}()
+			_, _ = io.WriteString(pw, `{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n")
+			select {
+			case <-gotGet:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the notification stream never followed the redirect")
+			}
+			pw.Close()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), `"id":1`) {
+				t.Fatalf("the message never followed the redirect: %q", out.String())
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(leaked) > 0 {
+				t.Fatalf("headers sent to another origin on %v", leaked)
+			}
+		})
+	}
+}
