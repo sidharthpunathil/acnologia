@@ -1,8 +1,12 @@
 package api
 
 import (
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -208,5 +212,78 @@ func TestPerKeyOverrideAndRestore(t *testing.T) {
 	e.do(e.super, "PATCH", "/api/admin/keys/"+id, map[string]any{"max_concurrency": -1}, 200, &k)
 	if k.MaxConcurrency != nil {
 		t.Fatal("override not cleared")
+	}
+}
+
+// A client that reads the headers of a streamed answer and then stops
+// reading must not keep the key's slot: the relay's write deadline ends
+// the request and frees the key for other apps.
+func TestStalledClientFreesKeySlot(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra map[string]string // request headers
+	}{
+		{"streamed", nil},
+		{"buffered for an idempotency key", map[string]string{"Idempotency-Key": "stall-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := proxyIdleTimeout
+			proxyIdleTimeout = 300 * time.Millisecond
+			t.Cleanup(func() { proxyIdleTimeout = old })
+			e, _ := newFeatureEnv(t)
+			// An answer far larger than the socket buffers between the
+			// server and the client. A buffered answer stays under
+			// idemMaxBody so it is relayed in one piece.
+			size := 64 << 20
+			if tc.extra != nil {
+				size = idemMaxBody
+			}
+			chunk := make([]byte, 64<<10)
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				for sent := 0; sent < size; sent += len(chunk) {
+					if _, err := w.Write(chunk); err != nil {
+						return
+					}
+				}
+			}))
+			t.Cleanup(up.Close)
+			var sv store.Service
+			e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "generic", "slug": "big", "name": "big", "base_url": up.URL,
+				"auth_type": "header", "auth_name": "X-Key", "max_concurrency": 1}, 201, &sv)
+			e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/keys", sv.ID), map[string]any{"keys": []map[string]any{{"secret": "k"}}}, 201, nil)
+			_, tok := e.app(map[string]any{"name": "staller"})
+
+			conn, err := net.Dial("tcp", strings.TrimPrefix(e.srv.URL, "http://"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { conn.Close() })
+			_ = conn.(*net.TCPConn).SetReadBuffer(4 << 10)
+			req := "POST /proxy/big/file HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + tok + "\r\nContent-Length: 0\r\n"
+			for k, v := range tc.extra {
+				req += k + ": " + v + "\r\n"
+			}
+			if _, err := io.WriteString(conn, req+"\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			// Read the start of the answer, then stop reading.
+			head := make([]byte, 512)
+			if _, err := io.ReadAtLeast(conn, head, 12); err != nil || !strings.HasPrefix(string(head), "HTTP/1.1 200") {
+				t.Fatalf("answer: %q %v", head, err)
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				var got store.Service
+				e.do(e.super, "GET", fmt.Sprintf("/api/admin/services/%d", sv.ID), nil, 200, &got)
+				if got.InFlight == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("a client that stopped reading still holds the key's slot")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
 	}
 }
