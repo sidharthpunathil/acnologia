@@ -50,6 +50,8 @@ func toolErrCode(err error) (code string, retry int) {
 		return "lease_revoked", 0
 	case errors.Is(err, errPeerLease), errors.Is(err, errHandoverLease):
 		return "lease_not_allowed", 0
+	case errors.Is(err, errSequentialExclusive):
+		return "exclusive_not_allowed", 0
 	}
 	m := strings.ToLower(err.Error())
 	switch {

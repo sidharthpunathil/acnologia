@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sidharthpunathil/acnologia/server/internal/pool"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
 )
 
@@ -240,5 +241,48 @@ func TestReportNeedsCorroboration(t *testing.T) {
 				t.Fatalf("two apps reported %s and the key is still %s", outcome, k.Status)
 			}
 		})
+	}
+}
+
+// On a sequential service every caller waits on one key, so one app's lease
+// must not hold the whole service for long: an exclusive lease is refused
+// (an MCP app's exclusive default does not apply there), and a lease runs
+// at most pool.SequentialLeaseMax at a time, new or renewed.
+func TestSequentialLeasesCannotHoldTheService(t *testing.T) {
+	e := newEnv(t)
+	e.addKeys(map[string]any{"secret": "seqkey01"}, map[string]any{"secret": "seqkey02"})
+	e.do(e.super, "PATCH", "/api/admin/services/1", map[string]any{"strategy": "sequential"}, 200, nil)
+	appID, tok := e.app(map[string]any{"name": "site", "mode": "both"})
+	e.do(e.super, "PUT", "/api/admin/apps/"+itoa(int(appID))+"/mcp", map[string]any{"core": true, "exclusive_default": true}, 200, nil)
+	auth := []string{"Authorization", "Bearer " + tok}
+	limit := time.Now().Add(pool.SequentialLeaseMax + 10*time.Second)
+
+	e.do(http.DefaultClient, "POST", "/api/v1/lease", map[string]any{"service": "serpapi", "exclusive": true}, 409, nil, auth...)
+	m := &mcpClient{e: e, tok: tok}
+	if out, isErr := m.tool("get_key", map[string]any{"service": "serpapi", "exclusive": true}); !isErr {
+		t.Fatalf("get_key handed out an exclusive lease on a sequential service: %v", out)
+	}
+	out, isErr := m.tool("get_key", map[string]any{"service": "serpapi", "ttl_sec": 86400})
+	if isErr || out["exclusive"] == true {
+		t.Fatalf("get_key with the exclusive default: %v", out)
+	}
+	if exp, _ := time.Parse(time.RFC3339Nano, out["expires_at"].(string)); exp.After(limit) {
+		t.Fatalf("an MCP lease runs until %s, past the sequential cap", exp)
+	}
+
+	var l leaseDTO
+	e.do(http.DefaultClient, "POST", "/api/v1/lease", map[string]any{"service": "serpapi", "ttl_sec": 86400}, 200, &l, auth...)
+	if l.ExpiresAt.After(limit) {
+		t.Fatalf("a lease runs until %s, past the sequential cap", l.ExpiresAt)
+	}
+	var renewed struct {
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	e.do(http.DefaultClient, "POST", "/api/v1/leases/"+l.LeaseID+"/renew", map[string]any{"ttl_sec": 86400}, 200, &renewed, auth...)
+	if renewed.ExpiresAt.IsZero() || renewed.ExpiresAt.After(limit) {
+		t.Fatalf("a renewal runs until %s, past the sequential cap", renewed.ExpiresAt)
+	}
+	if got, _ := e.st.GetLease(context.Background(), l.LeaseID); got.ExpiresAt.After(limit) {
+		t.Fatalf("the stored lease runs until %s", got.ExpiresAt)
 	}
 }

@@ -42,6 +42,12 @@ const Sequential = "sequential"
 // spent and the next key takes over.
 const sequentialHold = 5 * time.Minute
 
+// SequentialLeaseMax caps how long a lease on a sequential service runs
+// before it must be renewed. Every request waits on the one current key, so
+// a lease's slot holds the whole service, not just one key: a forgotten
+// lease frees it within minutes, as a busy key would.
+const SequentialLeaseMax = sequentialHold
+
 func ValidStrategy(s string) bool {
 	for _, x := range Strategies {
 		if x == s {

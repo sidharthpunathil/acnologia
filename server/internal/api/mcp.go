@@ -430,7 +430,8 @@ func (s *Server) mcpCall(ctx context.Context, r *http.Request, name string, raw 
 		}
 		defer release()
 		st, _ := s.Store.GetMCPSettings(ctx, a.ID)
-		exclusive := st.ExclusiveDefault
+		// The default does not apply where an exclusive lease is refused.
+		exclusive := st.ExclusiveDefault && sv.Strategy != pool.Sequential
 		if args.Exclusive != nil {
 			exclusive = *args.Exclusive
 		}

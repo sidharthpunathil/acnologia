@@ -113,8 +113,21 @@ Each app has its own token (stored as a hash), a list of services it may use
 whether a service has a key available, never how many keys exist. Renewing a
 lease checks the app's access again, so an app whose mode, services, hidden
 key grant or share scope changed cannot keep a key (or an exclusive hold on
-it) by renewing; the lease ends. A lease that rotates through a report is a
-new lease and obeys the app's request and budget limits.
+it) by renewing; the lease ends. An admin who takes lease mode or a service
+from an app, turns it off, rotates its token away from a hidden key grant or
+deletes it ends the leases it may no longer hold right then, with any
+exclusive hold, so the key is free for others at once. A lease that rotates
+through a report is a new lease and obeys the app's request and budget
+limits. On a `sequential` service, where every caller waits on one key, a
+lease is never exclusive and runs at most 5 minutes before it must be
+renewed, so one app cannot hold the whole service.
+
+An app's view of the pool follows the same rules as its picks. `available`
+on `/api/v1/services`, `/api/v1/me` and the MCP service tools counts a hidden
+key only for an app a superadmin cleared for hidden keys on a confirmed
+target, and the MCP insight and manage tools (`list_keys`, `key_details`,
+`check_keys`, `set_key_status`) reach only keys the app could be handed, so
+one app cannot read or disable a key restricted to another.
 
 Each key can carry flags:
 
@@ -259,7 +272,7 @@ caller's:
   disabled a key, or before a key was banned, cannot write `invalid` or
   `exhausted` over that status when its answer lands.
 - **One caller cannot retire a shared key.** An answer classified as invalid,
-  banned or exhausted only lands on the key when something the caller does
+  banned or exhausted, or a lease report saying so, only lands on the key when something the caller does
   not shape agrees: the provider's health check, run right then on that key
   (at most once a minute per key), finds it invalid or out of quota, or a
   second app got the same verdict for the key within 10 minutes. Until then

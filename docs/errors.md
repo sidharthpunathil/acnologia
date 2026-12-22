@@ -275,6 +275,16 @@ What to do: Call one of the services directly, or ask an admin to add services t
 
 Next step: tool `acnologia_list_services`.
 
+### `exclusive_not_allowed`
+
+HTTP 409. Retry: no, not without a change.
+
+The service uses the sequential strategy, which keeps every caller on one key, so an exclusive lease would hold the whole service.
+
+What to do: Lease without exclusive. Leases there run at most 5 minutes at a time; renew to keep the key longer.
+
+Next step: tool `acnologia_get_key`.
+
 ### `idempotency_in_progress`
 
 HTTP 409. Retry: yes, after `retry_after_sec` when the error gives one.

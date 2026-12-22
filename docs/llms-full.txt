@@ -168,7 +168,7 @@ Content-Type: application/json
 {"service": "serpapi", "exclude_key_ids": [12], "ttl_sec": 300, "wait_sec": 10, "exclusive": false}
 ```
 
-`exclude_key_ids` (optional) skips keys you already tried. `exclusive` (optional) keeps the key from every other caller until you report or the lease expires. `ttl_sec` (optional) is how long the lease stays open; when omitted the server uses 120 seconds on services with a concurrency limit and 300 seconds otherwise. `wait_sec` (optional, 0 to 60, default 0) is how long the server may wait for a free slot when every usable key is at its concurrency limit; keep your HTTP client timeout longer than this. See [Concurrency limits](#concurrency-limits).
+`exclude_key_ids` (optional) skips keys you already tried. `exclusive` (optional) keeps the key from every other caller until you report or the lease expires; a service using the `sequential` strategy refuses it with 409 `exclusive_not_allowed`, and caps its leases at 5 minutes. `ttl_sec` (optional) is how long the lease stays open; when omitted the server uses 120 seconds on services with a concurrency limit and 300 seconds otherwise. `wait_sec` (optional, 0 to 60, default 0) is how long the server may wait for a free slot when every usable key is at its concurrency limit; keep your HTTP client timeout longer than this. See [Concurrency limits](#concurrency-limits).
 
 200:
 

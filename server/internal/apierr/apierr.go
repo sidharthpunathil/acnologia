@@ -170,6 +170,8 @@ var registry = map[string]Help{
 		"Read tried, then retry later or call one service directly."),
 	"lease_not_found": eh(404, false, areaConsumer, "The lease is not this app's, was already reported, or has expired.",
 		"Lease a new key. Renew a lease before expires_at.").tool("acnologia_get_key").url("/api/v1/lease"),
+	"exclusive_not_allowed": eh(409, false, areaConsumer, "The service uses the sequential strategy, which keeps every caller on one key, so an exclusive lease would hold the whole service.",
+		"Lease without exclusive. Leases there run at most 5 minutes at a time; renew to keep the key longer.").tool("acnologia_get_key"),
 	"lease_revoked": eh(403, false, areaConsumer, "The app may no longer hold this key (its mode, services, share scope or hidden key grant changed, or the key was disabled), so the lease ended.",
 		"Lease a new key, or use the proxy.").tool("acnologia_get_key"),
 	"report_failed": eh(409, false, areaConsumer, "The report could not apply: unknown lease (404), already reported (409), reported over 10 minutes after expiry (410), or the app lost the service (403).",
