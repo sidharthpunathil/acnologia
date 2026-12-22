@@ -36,6 +36,9 @@ cat <<EOF
 runcmd:
   - |
     set -e
+    umask 077
+    touch /var/log/acnologia-install.log
+    chmod 600 /var/log/acnologia-install.log
     exec >>/var/log/acnologia-install.log 2>&1
     curl -fsSL $INSTALLER_URL -o /root/acnologia-install.sh
     bash /root/acnologia-install.sh$quoted

@@ -201,7 +201,9 @@ deploy/lib/user-data.sh --domain key.example.com --email you@example.com > user-
 It takes the installer's options (any it does not know are passed through as
 they are). Both kinds of user data save the installer to
 `/root/acnologia-install.sh` before running it, and log every step, failed
-downloads included, to `/var/log/acnologia-install.log`.
+downloads included, to `/var/log/acnologia-install.log`, readable by root
+only. The log never holds the access password: when the installer's output is
+not a terminal it prints the command that reads it instead.
 
 User data is stored in the provider's metadata in plain text, readable from
 the console and, on most clouds, from inside the server. Leave

@@ -22,6 +22,9 @@ write_files:
 runcmd:
   - |
     set -e
+    umask 077
+    touch /var/log/acnologia-install.log
+    chmod 600 /var/log/acnologia-install.log
     exec >>/var/log/acnologia-install.log 2>&1
     set -a
     . /etc/acnologia-install.env
