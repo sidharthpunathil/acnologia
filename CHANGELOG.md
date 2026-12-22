@@ -61,6 +61,10 @@
   or given another role, or an app disabled, trashed or limited to other
   services. Before, a demoted superadmin's open stream kept sending hidden
   keys' events for up to an hour.
+- A request still running on a hidden key when the key is deleted (a
+  handover wipe, a share revoke, a delete) no longer records an event
+  admins and members can see. Schema step 5 adds a tombstone for each
+  deleted hidden key, and events for it are not stored.
 
 ### Errors and discovery for agents
 
