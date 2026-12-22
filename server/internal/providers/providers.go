@@ -3,6 +3,7 @@
 package providers
 
 import (
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -89,6 +90,23 @@ func ClampSeconds(f float64) time.Duration {
 		return MaxRetryAfter
 	}
 	return time.Duration(f * float64(time.Second))
+}
+
+// MaxCount caps a quota number read from a provider. It is far past any
+// real quota and leaves room to add and subtract without overflowing.
+const MaxCount = 1 << 62
+
+// ClampCount turns a quota number into a count in [0, MaxCount]. A negative
+// balance is nothing left, and a huge or non numeric value cannot overflow
+// the conversion, which Go leaves to the platform.
+func ClampCount(f float64) int64 {
+	if !(f > 0) { // also catches NaN
+		return 0
+	}
+	if f >= MaxCount {
+		return MaxCount
+	}
+	return int64(math.Round(f))
 }
 
 // ParseRetryAfter reads a Retry-After header in seconds or HTTP date form.

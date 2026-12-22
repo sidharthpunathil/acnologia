@@ -369,6 +369,8 @@ func JSONPath(v any, path string) (any, bool) {
 	return cur, cur != nil
 }
 
+// sumPaths adds the numbers found at paths, as a count: a negative balance
+// reads as nothing left.
 func sumPaths(v any, paths []string) (int64, bool) {
 	var total float64
 	found := false
@@ -380,16 +382,18 @@ func sumPaths(v any, paths []string) (int64, bool) {
 			}
 		}
 	}
-	return int64(math.Round(total)), found
+	return ClampCount(total), found
 }
 
+// toFloat reads a number from a JSON value. "NaN" and "Inf" strings are no
+// number.
 func toFloat(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
 		return x, true
 	case string:
 		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
-		return f, err == nil
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 	case bool, nil:
 		return 0, false
 	}

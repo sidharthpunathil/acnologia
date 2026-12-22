@@ -17,11 +17,11 @@ func (s *Spec) ReadQuota(h http.Header) QuotaReading {
 	}
 	var q QuotaReading
 	if v, ok := headerNumber(h, qh.Limit, qh.Index); ok {
-		n := int64(math.Round(v))
+		n := ClampCount(v)
 		q.Limit = &n
 	}
 	if v, ok := headerNumber(h, qh.Remaining, qh.Index); ok {
-		n := int64(math.Round(v))
+		n := ClampCount(v)
 		q.Remaining = &n
 	}
 	if qh.Reset != "" {
