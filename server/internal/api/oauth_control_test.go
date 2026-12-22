@@ -321,6 +321,26 @@ func TestControlOAuthDemotion(t *testing.T) {
 	}
 }
 
+// Two control MCP connections of one person never share an Idempotency-Key
+// scope: a replay runs before the route's role check, so a read connection
+// sending an admin connection's key must not get that answer (a new app
+// token here) and must meet the role check instead.
+func TestControlOAuthIdempotencyPerConnection(t *testing.T) {
+	e := newEnv(t)
+	f := registerClient(t, e)
+	admin := &ctlClient{e: e, tok: f.controlConnect(t, e.super, "admin")["access_token"].(string), path: controlPath + "?groups=all"}
+	read := &ctlClient{e: e, tok: f.controlConnect(t, e.super, "read")["access_token"].(string), path: controlPath + "?groups=all"}
+	create := map[string]any{"method": "POST", "path": "/api/admin/apps", "body": map[string]any{"name": "ci"}, "idempotency_key": "create-ci"}
+	first, text, isErr := admin.tool("api_request", create)
+	if isErr || first["token"] == nil {
+		t.Fatalf("admin create: %s", text)
+	}
+	got, text, isErr := read.tool("api_request", create)
+	if !isErr || got["token"] != nil || strings.Contains(text, fmt.Sprint(first["token"])) || !strings.Contains(text, "forbidden") {
+		t.Fatalf("read connection replayed the admin connection's answer: %s", text)
+	}
+}
+
 func TestControlOAuthBehindGate(t *testing.T) {
 	e := newGateEnv(t)
 	// Locked, the answer still says where to sign in.

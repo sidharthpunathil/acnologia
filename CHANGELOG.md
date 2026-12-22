@@ -10,6 +10,10 @@
   (CLI sign ins included) and control MCP sign ins, so a stolen session can
   no longer mint a token that outlives the change. Resetting your own
   password keeps the token or session you send it with.
+- An admin `Idempotency-Key` now belongs to one control MCP connection and
+  the role it acts with. Before, all of a person's control MCP connections
+  shared one scope, so a read connection sending an admin connection's key
+  got its answer back, a new app token included.
 
 ### Errors and discovery for agents
 

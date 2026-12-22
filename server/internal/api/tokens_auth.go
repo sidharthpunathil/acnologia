@@ -139,5 +139,8 @@ func (s *Server) controlOAuthUser(w http.ResponseWriter, r *http.Request, tok st
 	}
 	ctx := context.WithValue(r.Context(), userKey, u)
 	ctx = context.WithValue(ctx, tokenKey, &store.AdminToken{Name: "OAuth: " + g.ClientName, Scope: g.Access, UserID: u.ID, UserEmail: u.Email})
+	// The synthetic token has no id, so the grant this token belongs to is
+	// what tells one connection from another (adminIdemScope).
+	ctx = context.WithValue(ctx, controlGrantKey{}, g)
 	next.ServeHTTP(w, r.WithContext(ctx))
 }
