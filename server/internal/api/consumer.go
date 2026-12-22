@@ -258,16 +258,15 @@ func (s *Server) renewLease(ctx context.Context, a *store.App, id string, ttl ti
 		return time.Time{}, errReadOnlyLease
 	}
 	l, err := s.Store.GetLease(ctx, id)
+	if err == nil && l.AppID == a.ID && l.Outcome == "revoked" {
+		// An admin's change to the app ended it (endLostLeases).
+		return time.Time{}, errLeaseRevoked
+	}
 	if err != nil || l.AppID != a.ID || l.Outcome != "" || !time.Now().Before(l.ExpiresAt) {
 		return time.Time{}, errLeaseNotFound
 	}
-	sv, err := s.Store.GetService(ctx, l.ServiceID)
-	k, kerr := s.Store.GetKey(ctx, l.KeyID)
-	if err != nil || kerr != nil || !a.AllowsLease() || !a.CanUse(sv.Slug) || sv.Provider == providers.PeerSlug || isHandoverService(sv) ||
-		k.Status == store.StatusDisabled || k.Status == store.StatusBanned || !s.Pool.MayUse(ctx, sv, a.ID, a.LeaseHidden, k) {
-		if s.Store.ClaimLeaseOutcome(ctx, l.ID, "revoked") == nil {
-			s.Pool.ReleaseLease(l.ID)
-		}
+	if !s.mayHoldLease(ctx, a, l) {
+		s.revokeLease(ctx, l.ID)
 		return time.Time{}, errLeaseRevoked
 	}
 	if ttl <= 0 {
@@ -282,6 +281,42 @@ func (s *Server) renewLease(ctx context.Context, a *store.App, id string, ttl ti
 	}
 	s.Pool.RenewLease(id, exp)
 	return exp, nil
+}
+
+// mayHoldLease checks an open lease against the app's access now, as for a
+// new lease.
+func (s *Server) mayHoldLease(ctx context.Context, a *store.App, l *store.Lease) bool {
+	sv, err := s.Store.GetService(ctx, l.ServiceID)
+	k, kerr := s.Store.GetKey(ctx, l.KeyID)
+	return err == nil && kerr == nil && a.Active && a.AllowsLease() && a.CanUse(sv.Slug) && sv.Provider != providers.PeerSlug && !isHandoverService(sv) &&
+		k.Status != store.StatusDisabled && k.Status != store.StatusBanned && s.Pool.MayUse(ctx, sv, a.ID, a.LeaseHidden, k)
+}
+
+func (s *Server) revokeLease(ctx context.Context, id string) {
+	if s.Store.ClaimLeaseOutcome(ctx, id, "revoked") == nil {
+		s.Pool.ReleaseLease(id)
+	}
+}
+
+// endLostLeases ends the open leases of an app that an admin just changed or
+// removed, where the app may no longer hold them. Otherwise the app would
+// keep the key's slot, and an exclusive hold on it, until the lease expires
+// (up to 24 hours), and an admin could not take a key back from it.
+func (s *Server) endLostLeases(ctx context.Context, appID int64) {
+	a, err := s.Store.GetApp(ctx, appID)
+	gone := errors.Is(err, store.ErrNotFound)
+	if err != nil && !gone {
+		return
+	}
+	ls, err := s.Store.OpenLeases(ctx)
+	if err != nil {
+		return
+	}
+	for _, l := range ls {
+		if l.AppID == appID && (gone || !s.mayHoldLease(ctx, a, l)) {
+			s.revokeLease(ctx, l.ID)
+		}
+	}
 }
 
 func (s *Server) v1Renew(w http.ResponseWriter, r *http.Request) {

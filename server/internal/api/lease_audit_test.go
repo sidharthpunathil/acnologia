@@ -105,6 +105,55 @@ func TestReportRotateObeysAppLimits(t *testing.T) {
 	}
 }
 
+// An admin who takes lease mode or the service from an app, turns it off or
+// deletes it gets the key back at once: the app's leases end then, with any
+// exclusive hold, rather than when they expire up to a day later.
+func TestAppChangeEndsLeases(t *testing.T) {
+	ctx := context.Background()
+	changes := map[string]func(e *env, appID int64){
+		"mode":     func(e *env, id int64) { e.patchApp(id, map[string]any{"mode": "proxy"}) },
+		"services": func(e *env, id int64) { e.patchApp(id, map[string]any{"allowed_services": []string{"nothing-here"}}) },
+		"inactive": func(e *env, id int64) { e.patchApp(id, map[string]any{"active": false}) },
+		"deleted": func(e *env, id int64) {
+			e.do(e.super, "DELETE", "/api/admin/apps/"+itoa(int(id)), nil, 200, nil)
+		},
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.addKeys(map[string]any{"secret": "end00001"})
+			appID, tok := e.app(map[string]any{"name": "site", "mode": "both", "allowed_services": []string{"serpapi"}})
+			_, tok2 := e.app(map[string]any{"name": "other", "mode": "both"})
+			var l leaseDTO
+			e.do(http.DefaultClient, "POST", "/api/v1/lease", map[string]any{"service": "serpapi", "exclusive": true, "ttl_sec": 86400}, 200, &l, "Authorization", "Bearer "+tok)
+			change(e, appID)
+			if e.api.Pool.ExclusiveHeld(l.KeyID) {
+				t.Fatal("the app still holds the key exclusively")
+			}
+			if ls, _ := e.st.GetLease(ctx, l.LeaseID); ls.Outcome != "revoked" {
+				t.Fatalf("the lease is still open (outcome %q)", ls.Outcome)
+			}
+			e.do(http.DefaultClient, "POST", "/api/v1/lease", map[string]any{"service": "serpapi"}, 200, nil, "Authorization", "Bearer "+tok2)
+		})
+	}
+	t.Run("unrelated change", func(t *testing.T) {
+		e := newEnv(t)
+		e.addKeys(map[string]any{"secret": "keep0001"})
+		appID, tok := e.app(map[string]any{"name": "site", "mode": "both"})
+		var l leaseDTO
+		e.do(http.DefaultClient, "POST", "/api/v1/lease", map[string]any{"service": "serpapi", "exclusive": true}, 200, &l, "Authorization", "Bearer "+tok)
+		e.patchApp(appID, map[string]any{"description": "renamed"})
+		if !e.api.Pool.ExclusiveHeld(l.KeyID) {
+			t.Fatal("a change that keeps access ended the lease")
+		}
+	})
+}
+
+func (e *env) patchApp(id int64, patch map[string]any) {
+	e.t.Helper()
+	e.do(e.super, "PATCH", "/api/admin/apps/"+itoa(int(id)), patch, 200, nil)
+}
+
 // Renewing a lease checks access again: an app that lost lease mode or the
 // service, or its grant to hidden keys, cannot keep the key by renewing.
 func TestRenewRechecksAccess(t *testing.T) {
