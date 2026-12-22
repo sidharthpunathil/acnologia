@@ -114,7 +114,7 @@ func TestTrashReadPaths(t *testing.T) {
 			p, _ := s.GetProvider(ctx, "custom")
 			return p.ServicesCount == 2 && p.KeysCount == 3
 		}},
-		{"ListEgress counts", func() bool { l, _ := s.ListEgress(ctx); return l[0].Services == 1 && l[0].Keys == 1 }},
+		{"ListEgress counts", func() bool { l, _ := s.ListEgress(ctx, true); return l[0].Services == 1 && l[0].Keys == 1 }},
 		{"GetApp", func() bool { _, err := s.GetApp(ctx, f.app.ID); return err == nil }},
 		{"ListApps", func() bool { l, _ := s.ListApps(ctx); return len(l) == 1 }},
 		{"AppsExist", func() bool { ok, _ := s.AppsExist(ctx, []int64{f.app.ID}); return ok }},

@@ -44,10 +44,17 @@ func scanEgress(row interface{ Scan(...any) error }) (*EgressProxy, error) {
 	return &p, nil
 }
 
-func (s *Store) ListEgress(ctx context.Context) ([]*EgressProxy, error) {
+// ListEgress lists the proxies with how many services and keys use each.
+// Hidden keys count only when includeHidden is set (a superadmin), so the
+// list does not tell anyone else that hidden keys exist.
+func (s *Store) ListEgress(ctx context.Context, includeHidden bool) ([]*EgressProxy, error) {
+	hidden := ` AND hidden=0`
+	if includeHidden {
+		hidden = ``
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+egressCols+`,
 		(SELECT COUNT(*) FROM services WHERE egress_id=egress_proxies.id AND deleted_at IS NULL),
-		(SELECT COUNT(*) FROM keys WHERE egress_id=egress_proxies.id AND deleted_at IS NULL)
+		(SELECT COUNT(*) FROM keys WHERE egress_id=egress_proxies.id AND deleted_at IS NULL`+hidden+`)
 		FROM egress_proxies ORDER BY name`)
 	if err != nil {
 		return nil, err

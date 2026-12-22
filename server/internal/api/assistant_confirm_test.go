@@ -65,7 +65,7 @@ func TestAssistantSecurityWritesNeedConfirm(t *testing.T) {
 	if hooks, _ := e.st.ListWebhooks(ctx); len(hooks) != 0 {
 		t.Fatal("webhook created before confirm")
 	}
-	if px, _ := e.st.ListEgress(ctx); len(px) != 0 {
+	if px, _ := e.st.ListEgress(ctx, true); len(px) != 0 {
 		t.Fatal("egress proxy created before confirm")
 	}
 

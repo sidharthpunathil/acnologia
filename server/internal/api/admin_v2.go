@@ -255,7 +255,7 @@ func (in egressInput) apply(p *store.EgressProxy, box *crypto.Box) string {
 }
 
 func (s *Server) listEgress(w http.ResponseWriter, r *http.Request) {
-	ps, err := s.Store.ListEgress(r.Context())
+	ps, err := s.Store.ListEgress(r.Context(), isSuper(r))
 	if err != nil {
 		writeStoreErr(w, err)
 		return

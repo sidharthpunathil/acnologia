@@ -296,7 +296,7 @@ lower of its owner's role and its scope.
 | `GET /webhooks` | m | Webhooks (URL shown only as a host hint), event types and formats. |
 | `POST /webhooks`, `PATCH /webhooks/{id}`, `DELETE /webhooks/{id}` | a | `{name, url, format: json\|slack\|discord\|telegram, events, active}`. Create returns the JSON signing secret once. |
 | `POST /webhooks/{id}/test` | a | Send a test event now and report the receiver's answer. |
-| `GET /egress` | m | Egress proxies with how many services and keys use each. |
+| `GET /egress` | m | Egress proxies with how many services and keys use each (hidden keys count for superadmins only). |
 | `POST /egress`, `PATCH /egress/{id}`, `DELETE /egress/{id}` | a | `{name, url, region, notes}`; `http`, `https`, `socks5` or `socks5h` URLs. Changing or deleting a proxy used by a trusted service or a hidden key needs a superadmin. |
 | `POST /egress/{id}/test` | a | Request the echo URL through the proxy and report the public IP. |
 | `GET /forward-proxy` | a | The [forward proxy](#forward-proxy) setup for every service: what `GET /api/v1/proxy` returns, plus `listen_addr` (`ACNOLOGIA_FORWARD_PROXY_ADDR`), `main_port` and `configured_url` (whether `ACNOLOGIA_FORWARD_PROXY_URL` is set). |
