@@ -284,6 +284,10 @@
 - Two create runs for the same slug published at once no longer both
   publish: a create publishes insert only, so the second answers that the
   slug is taken and waits for review.
+- Breaker changes reach the activity feed and webhooks in order, one at a
+  time per service: a stale `service_down` can no longer arrive after the
+  `service_up` that followed it, and the last event always matches the
+  breaker. A lowered threshold also trims the failures counted to it.
 
 ### Errors and discovery for agents
 
