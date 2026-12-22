@@ -222,3 +222,16 @@ func verifyLink(server string, st deviceStart) (link string, ok bool) {
 	}
 	return u.String(), true
 }
+
+// browserLink reports whether link is fit for the OS launcher: an absolute
+// http(s) URL with a host and no user info. Anything else a server sends
+// (file://, a UNC or local path, a custom scheme, a "-flag") would let it
+// pick what the launcher opens or runs.
+func browserLink(link string) bool {
+	u, err := url.Parse(link)
+	if err != nil || u.Opaque != "" || u.User != nil || u.Host == "" || strings.HasPrefix(link, "-") {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "http" || scheme == "https"
+}
