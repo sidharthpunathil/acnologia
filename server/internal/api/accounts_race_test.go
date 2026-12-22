@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -306,5 +307,113 @@ func TestPropAssistantStopsWhenAccessEnds(t *testing.T) {
 		if want := n + 1; event == "demote" && calls != want || event != "demote" && k < n && calls != k+1 {
 			rt.Fatalf("%d model calls after %s before reply %d of %d", calls, event, k, n)
 		}
+	})
+}
+
+// sendIdem is send with an Idempotency-Key and extra headers; it returns
+// the status, the token in the answer and whether it was a replay.
+func (e *env) sendIdem(c *http.Client, path, key string, body map[string]any, hdr ...string) (int, string, bool) {
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", e.srv.URL+path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", key)
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, "", false
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out.Token, resp.Header.Get("Idempotent-Replayed") == "true"
+}
+
+// A minted token is shown once per Idempotency-Key and caller scope: a
+// retry with the same key, scope and body gets the same token back (the
+// caller lost the first answer), the same key with another body is refused,
+// and no other key or scope (another user, an API token, a lower role)
+// ever gets a token another one was shown.
+func TestPropMintedTokenShownOncePerIdempotencyKey(t *testing.T) {
+	e := newEnv(t)
+	admin := e.adminClient()
+	second := client() // a second session of the superadmin: the same scope
+	e.do(second, "POST", "/api/auth/login", map[string]any{"email": "root@x.io", "password": "supersecret1"}, 200, nil)
+	var at struct {
+		Token string `json:"token"`
+	}
+	e.do(e.super, "POST", "/api/admin/tokens", map[string]any{"name": "ci", "scope": "admin"}, 201, &at)
+	appID, _ := e.app(map[string]any{"name": "minted"})
+	type caller struct {
+		c     *http.Client
+		scope string
+		hdr   []string
+	}
+	callers := []caller{
+		{e.super, "super-session", nil},
+		{second, "super-session", nil},
+		{admin, "admin-session", nil},
+		{http.DefaultClient, "api-token", []string{"Authorization", "Bearer " + at.Token}},
+	}
+	routes := []string{"/api/admin/apps/" + itoa(int(appID)) + "/tokens", "/api/admin/tokens"}
+	round := 0
+	rapid.Check(t, func(rt *rapid.T) {
+		round++
+		type first struct {
+			body   string
+			status int
+			token  string
+		}
+		seen := map[string]first{}   // scope|key -> first answer
+		owner := map[string]string{} // token -> scope|key
+		rt.Repeat(map[string]func(*rapid.T){
+			"mint": func(rt *rapid.T) {
+				who := rapid.IntRange(0, len(callers)-1).Draw(rt, "caller")
+				route := rapid.SampledFrom(routes).Draw(rt, "route")
+				key := fmt.Sprintf("r%d-%s", round, rapid.SampledFrom([]string{"a", "b", "c"}).Draw(rt, "key"))
+				name := rapid.SampledFrom([]string{"x", "y"}).Draw(rt, "name")
+				c := callers[who]
+				body := map[string]any{"name": name}
+				if route == "/api/admin/tokens" {
+					body["scope"] = "read"
+				}
+				st, tok, replayed := e.sendIdem(c.c, route, key, body, c.hdr...)
+				// A key belongs to the scope; another route or body is
+				// another request.
+				slot, req := c.scope+"|"+key, route+"|"+name
+				prev, ok := seen[slot]
+				switch {
+				case ok && prev.body == req:
+					if st != prev.status || tok != prev.token || !replayed {
+						rt.Fatalf("retry of %s: %d (first %d) replayed=%v, token changed=%v", slot, st, prev.status, replayed, tok != prev.token)
+					}
+				case ok:
+					if st != 422 || tok != "" {
+						rt.Fatalf("same key, other request on %s: %d, token shown=%v", slot, st, tok != "")
+					}
+				case route == "/api/admin/tokens" && c.scope == "api-token":
+					// Only a dashboard session mints an API token.
+					if st != 403 || tok != "" {
+						rt.Fatalf("an API token minted an API token: %d", st)
+					}
+					seen[slot] = first{body: req, status: st}
+				default:
+					if st != 201 || tok == "" || replayed {
+						rt.Fatalf("first use of %s: %d replayed=%v", slot, st, replayed)
+					}
+					seen[slot] = first{body: req, status: st, token: tok}
+				}
+				if tok == "" {
+					return
+				}
+				if o, ok := owner[tok]; ok && o != slot {
+					rt.Fatalf("a token shown to %s was shown to %s", o, slot)
+				}
+				owner[tok] = slot
+			},
+		})
 	})
 }

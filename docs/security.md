@@ -215,7 +215,7 @@ the service's own base URL.
 | Provider keys | AES-256-GCM with a random nonce per write, plus a keyed HMAC fingerprint for duplicate detection |
 | AI run test keys | Same encryption, wiped when the run ends |
 | Passwords | bcrypt (10 to 72 characters) |
-| Session and app tokens | SHA-256 of 32 random bytes. An app can hold several tokens in `app_tokens`, each revocable and optionally expiring; a revoked or expired token gets 401. |
+| Session and app tokens | SHA-256 of 32 random bytes. An app can hold several tokens in `app_tokens`, each revocable and optionally expiring; a revoked or expired token gets 401. A token minted with an `Idempotency-Key` is also kept, encrypted with the master key, in the answer replayed to a retry with that key and caller for 24 hours. |
 | Share tokens | On the owner, the SHA-256 like any app token. On the receiver, encrypted like a provider key. |
 | Server identity | Ed25519 private key, encrypted with the master key in `meta` |
 | Forward proxy CA | ECDSA P-256 private key, encrypted with the master key in `meta`; made on first use, never leaves the server. The certificate is public. |
