@@ -59,13 +59,18 @@ CREATE TABLE IF NOT EXISTS jobs(
 CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at);
 `
 
-// migrateJobs creates the jobs table. Jobs run in the server process, so a
-// job still queued or running when the server starts was cut off by the
-// last stop: it is marked failed.
+// migrateJobs creates the jobs table.
 func migrateJobs(db *sql.DB) error {
-	if _, err := db.Exec(schemaJobs); err != nil {
-		return err
-	}
+	_, err := db.Exec(schemaJobs)
+	return err
+}
+
+// failStaleJobs marks failed every job still queued or running. Jobs run in
+// the server process, so such a job was cut off by the last stop. Open runs
+// it on every start, with the data dir lock held: it used to run in the
+// baseline only, which a database past schema version 1 no longer gets, and
+// a dead job then held its kind and target forever.
+func failStaleJobs(db *sql.DB) error {
 	_, err := db.Exec(`UPDATE jobs SET status=?, error='the server restarted before the job finished', finished_at=?
 		WHERE status IN (?,?)`, JobFailed, now(), JobQueued, JobRunning)
 	return err

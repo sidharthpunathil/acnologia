@@ -256,6 +256,10 @@
   runs, and a second server on the same data dir refuses to start. Key
   slots, the pacer and the breakers live in memory, so two servers on one
   database would both hand out a key capped at one request at a time.
+- Jobs a stopped server left queued or running are failed on every start
+  again. Since schema step 2 they were failed only on databases still at
+  the baseline, so on the rest a dead job stayed running and every new
+  request for the same work joined it.
 
 ### Errors and discovery for agents
 

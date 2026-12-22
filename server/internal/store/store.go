@@ -312,6 +312,10 @@ func open(dataDir string, opts Options, steps []migration) (_ *Store, err error)
 		}
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	if err := failStaleJobs(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("fail interrupted jobs: %w", err)
+	}
 	// The database holds encrypted keys and password hashes: owner only.
 	chmodDB(dataDir, file)
 	optimize(context.Background(), db)
