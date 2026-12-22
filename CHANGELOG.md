@@ -252,6 +252,10 @@
   table with `AUTOINCREMENT`, so deleting the newest events (a hidden key
   takes its events with it) no longer lets the next event reuse their ids,
   and a reader polling with `after_id` no longer misses it.
+- A server holds a lock on `acnologia.lock` in its data dir while it
+  runs, and a second server on the same data dir refuses to start. Key
+  slots, the pacer and the breakers live in memory, so two servers on one
+  database would both hand out a key capped at one request at a time.
 
 ### Errors and discovery for agents
 

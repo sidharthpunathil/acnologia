@@ -41,6 +41,8 @@ type Store struct {
 	scopes scopeCache
 	// schemaVersion is the database's PRAGMA user_version once open.
 	schemaVersion int
+	// lock is the data dir lock (lock.go), held until Close.
+	lock *os.File
 }
 
 const schema = `
@@ -281,7 +283,17 @@ func OpenWith(dataDir string, opts Options) (*Store, error) {
 
 // open takes the numbered migrations as an argument, so tests can run their
 // own without changing the package list.
-func open(dataDir string, opts Options, steps []migration) (*Store, error) {
+func open(dataDir string, opts Options, steps []migration) (_ *Store, err error) {
+	// One process per data dir, taken before anything is read or written.
+	lock, err := lockDataDir(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			lock.Close()
+		}
+	}()
 	file := DBFileIn(dataDir)
 	path := filepath.Join(dataDir, file)
 	slog.Info("opening database", "path", path)
@@ -317,7 +329,7 @@ func open(dataDir string, opts Options, steps []migration) (*Store, error) {
 	}
 	chmodDB(dataDir, file)
 	w := newStmtCache(db)
-	return &Store{DB: db, rd: rd, w: w, r: newStmtCache(rd), gw: newGroupWriter(db, w), schemaVersion: version}, nil
+	return &Store{DB: db, rd: rd, w: w, r: newStmtCache(rd), gw: newGroupWriter(db, w), schemaVersion: version, lock: lock}, nil
 }
 
 // chmodDB keeps the database and its WAL and shared memory files owner only.
@@ -713,7 +725,12 @@ func (s *Store) Close() error {
 	s.r.close()
 	s.w.close()
 	rerr := s.rd.Close()
-	if err := s.DB.Close(); err != nil {
+	err := s.DB.Close()
+	// The lock goes last, once nothing of this store touches the files.
+	if s.lock != nil {
+		_ = s.lock.Close()
+	}
+	if err != nil {
 		return err
 	}
 	return rerr
