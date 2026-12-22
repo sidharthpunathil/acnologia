@@ -56,6 +56,9 @@
 - An upstream MCP tool result is scrubbed one value at a time, so a key
   part shown as a bare number can no longer break the scrub and send the
   whole result out with the key in it.
+- Each app, app token and OAuth grant gets its own upstream MCP session,
+  so callers on the same key never share the state an upstream keeps per
+  session (browser tabs, files, memory).
 
 ### Errors and discovery for agents
 

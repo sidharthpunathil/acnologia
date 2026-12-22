@@ -25,10 +25,17 @@ const (
 	mcpSessionMaxSize = 512
 )
 
+// mcpSessKey names one upstream MCP session. It holds the caller (app,
+// token and OAuth grant) as well as the key: an upstream can keep state per
+// session (browser tabs, files, memory), and two callers on the same key
+// must not see each other's.
 type mcpSessKey struct {
 	serviceID int64
 	keyID     int64
 	endpoint  string
+	appID     int64
+	tokenID   int64
+	grantID   string
 }
 
 type mcpSessEntry struct {
@@ -538,7 +545,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 
 		apply := mcpAuthFunc(sv, picked.Secret)
 		extraHdrs := mcpExtraHeaders(prov)
-		skey := mcpSessKey{serviceID: sv.ID, keyID: k.ID, endpoint: endpoint}
+		skey := mcpSessKey{serviceID: sv.ID, keyID: k.ID, endpoint: endpoint, appID: a.ID, tokenID: a.TokenID, grantID: a.OAuthGrantID}
 
 		start := time.Now()
 		callRes, callErr := s.execUpstreamCall(ctx, client, skey, endpoint, apply, extraHdrs, t.upstreamTool, args, limit)

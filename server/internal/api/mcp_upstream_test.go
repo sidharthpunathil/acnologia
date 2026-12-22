@@ -592,3 +592,72 @@ func TestScrubMCPValueFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+// sessMCPServer is an upstream MCP server that opens a new session on each
+// initialize and answers its only tool, whoami, with the session the call
+// came on.
+func sessMCPServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	var next atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		reply := func(result any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		}
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", fmt.Sprintf("s%d", next.Add(1)))
+			reply(map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "sess"}})
+		case "tools/list":
+			reply(map[string]any{"tools": []map[string]any{{"name": "whoami", "inputSchema": map[string]any{"type": "object"},
+				"annotations": map[string]any{"readOnlyHint": true}}}})
+		default:
+			sid := r.Header.Get("Mcp-Session-Id")
+			reply(map[string]any{"content": []any{map[string]any{"type": "text", "text": sid}}, "structuredContent": map[string]any{"session": sid}})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestUpstreamMCPSessionPerPrincipal: two apps, or two tokens of one app,
+// that land on the same key get their own upstream MCP sessions, so state
+// an upstream keeps per session (tabs, files, memory) is never shared. A
+// caller's next call reuses its own session.
+func TestUpstreamMCPSessionPerPrincipal(t *testing.T) {
+	e := newEnv(t)
+	up := sessMCPServer(t)
+	var svc map[string]any
+	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "mcp", "slug": "sess", "name": "Sess", "mcp_url": up.URL + "/mcp"}, 201, &svc)
+	svcID := int(svc["id"].(float64))
+	e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/keys", svcID), map[string]any{"keys": []map[string]any{{"secret": "sess-key-0123456789"}}}, 201, nil)
+	e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/mcp/sync", svcID), map[string]any{}, 200, nil)
+	aID, aTok := e.app(map[string]any{"name": "a", "mode": "proxy"})
+	_, bTok := e.app(map[string]any{"name": "b", "mode": "proxy"})
+	a2Tok, _ := e.newToken(aID, map[string]any{"name": "second"})
+
+	session := func(tok string) string {
+		t.Helper()
+		out, isErr := (&mcpClient{e: e, tok: tok}).tool("sess_whoami", map[string]any{})
+		if isErr {
+			t.Fatalf("whoami: %v", out)
+		}
+		return fmt.Sprint(out["session"])
+	}
+	a1, b1, a2 := session(aTok), session(bTok), session(a2Tok)
+	if a1 == "" || a1 == b1 || a1 == a2 || b1 == a2 {
+		t.Fatalf("callers share an upstream session: app a %q, app b %q, a's second token %q", a1, b1, a2)
+	}
+	if again := session(aTok); again != a1 {
+		t.Fatalf("app a's next call opened a new session: %q, then %q", a1, again)
+	}
+}
