@@ -69,14 +69,16 @@ func applyQuotaReading(e *store.KeyEffect, r providers.Result, now time.Time) {
 // checkClient is the health check client, through the key's or the
 // service's egress proxy when one is set.
 func (p *Pool) checkClient(ctx context.Context, svc *store.Service, k *store.Key) (*http.Client, error) {
+	if svc.PublicOnly() {
+		// An egress proxy would resolve the peer owner's host itself, out of
+		// the public address check's reach, so it does not apply here.
+		if p.PublicClient == nil {
+			return publicClient(), nil
+		}
+		return p.PublicClient, nil
+	}
 	id := egress.Pick(k.EgressID, svc.EgressID)
 	if id == nil || p.Egress == nil {
-		if svc.PublicOnly() {
-			if p.PublicClient == nil {
-				return publicClient(), nil
-			}
-			return p.PublicClient, nil
-		}
 		return p.Client, nil
 	}
 	rt, err := p.Egress.Transport(ctx, id)

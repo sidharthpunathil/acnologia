@@ -15,6 +15,10 @@
   metadata endpoints of Google Cloud (`fd20:ce::254`) and Oracle Cloud
   (`fd00:c1::a9fe:a9fe`), and any IPv6 address ending in 169.254.169.254.
   Other `fc00::/7` addresses stay allowed.
+- Proxied calls and health checks for a service on a peer link that is not
+  on a private network no longer go through an egress proxy set on it or
+  its keys. The proxy resolved the owner's host itself, so the check that
+  keeps those calls on public addresses never saw where they went.
 
 ### Errors and discovery for agents
 

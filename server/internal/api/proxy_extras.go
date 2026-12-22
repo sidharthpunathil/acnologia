@@ -816,6 +816,13 @@ func (e *serviceDownError) Error() string {
 // upstreamClient returns the client for a key: through its egress proxy, or
 // its service's, or direct.
 func (s *Server) upstreamClient(ctx context.Context, sv *store.Service, k *store.Key) (*http.Client, error) {
+	if sv.PublicOnly() {
+		// The owner of the share controls this host's DNS: check the
+		// address on every connection, not only when the link synced. An
+		// egress proxy would resolve the name itself, out of that check's
+		// reach, so it does not apply here.
+		return s.PublicUpClient, nil
+	}
 	// k is nil when an upstream MCP sync runs without a key (an open server):
 	// only the service's own egress applies then.
 	var keyEgress *int64
@@ -824,11 +831,6 @@ func (s *Server) upstreamClient(ctx context.Context, sv *store.Service, k *store
 	}
 	id := egress.Pick(keyEgress, sv.EgressID)
 	if id == nil || s.Pool.Egress == nil {
-		if sv.PublicOnly() {
-			// The owner of the share controls this host's DNS: check the
-			// address on every connection, not only when the link synced.
-			return s.PublicUpClient, nil
-		}
 		return s.UpClient, nil
 	}
 	rt, err := s.Pool.Egress.Transport(ctx, id)

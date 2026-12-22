@@ -706,7 +706,9 @@ section.
   Proxied calls and health checks go to the service's base URL, and for a
   link not on a private network they use a client that refuses non public
   addresses on every dial, so an owner whose host looked public at sync
-  cannot rebind it to this server's network later.
+  cannot rebind it to this server's network later. An egress proxy set on
+  such a service or its keys is not used, since the proxy would resolve the
+  owner's host itself, out of that check's reach.
 - **Syncs never wait on the owner under a lock.** The manifest, handed over
   keys, usage reports and logos are fetched with their own timeouts and
   without the sync lock, which covers only local changes; logo fetches share
