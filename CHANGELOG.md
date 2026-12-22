@@ -288,6 +288,12 @@
   time per service: a stale `service_down` can no longer arrive after the
   `service_up` that followed it, and the last event always matches the
   breaker. A lowered threshold also trims the failures counted to it.
+- Provider specs are validated again when loaded at startup. One that
+  fails (say a rule with an unknown outcome or a negative price, written
+  straight to the database) is left out and logged, so the provider runs on
+  the standard rules with no offers until it is published again. A rule
+  outcome outside the known set classifies as `error`, and a negative price
+  counts as 0.
 
 ### Errors and discovery for agents
 

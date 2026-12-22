@@ -338,11 +338,20 @@ func (s *Spec) CostFor(method, path string) float64 {
 // or quota.cost_per_request is above 0. An unknown price reads as 0, which
 // budgets take as is but the cheapest routing strategy must not take as
 // free.
+// A negative or NaN price (a spec that skipped validation) reads as 0.
 func (s *Spec) CostKnown(method, path string) (float64, bool) {
 	if c, ok := s.OffersFor(method, path).Priced().RequestCost(); ok {
-		return c, true
+		return nonNegative(c), true
 	}
-	return s.Quota.CostPerRequest, s.Quota.CostPerRequest > 0
+	c := nonNegative(s.Quota.CostPerRequest)
+	return c, c > 0
+}
+
+func nonNegative(v float64) float64 {
+	if v > 0 {
+		return v
+	}
+	return 0
 }
 
 // HasTokenPrices reports whether any offer prices tokens in USD.

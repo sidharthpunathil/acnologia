@@ -439,6 +439,10 @@ func (c *Catalog) backfillGuide(ctx context.Context, b providers.Builtin) {
 	}
 }
 
+// LoadAll installs every stored spec. A spec is validated as on publish
+// first: one that is unreadable or fails (a rule with an unknown outcome,
+// a negative price) is left out, so the provider runs on the standard rules
+// with no offers until it is fixed and published again.
 func (c *Catalog) LoadAll(ctx context.Context) error {
 	ps, err := c.Store.ListProviders(ctx)
 	if err != nil {
@@ -448,6 +452,12 @@ func (c *Catalog) LoadAll(ctx context.Context) error {
 		spec, err := providers.DecodeSpec(p.Spec)
 		if err != nil {
 			slog.Error("provider spec unreadable, using standard rules", "slug", p.Slug, "err", err)
+			providers.Remove(p.Slug)
+			continue
+		}
+		if errs := spec.Validate(); len(errs) > 0 {
+			slog.Error("provider spec is invalid, using standard rules until it is published again", "slug", p.Slug, "problems", strings.Join(errs, "; "))
+			providers.Remove(p.Slug)
 			continue
 		}
 		providers.Set(p.Slug, spec)
