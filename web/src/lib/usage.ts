@@ -89,3 +89,47 @@ export function usdAxis(n: number): string {
   if (n >= 0.1) return "$" + n.toFixed(2).replace(/\.?0+$/, "");
   return usd(n);
 }
+
+/** One thing money was spent on, with the sentence that says so. */
+export interface SpendReason {
+  kind: "provider" | "ai" | "other";
+  why: string;
+  app?: { id?: number; name: string };
+  service?: { id?: number; slug?: string; name: string };
+  /** Method and path with ids folded to {id}, or "lease". */
+  operation?: string;
+  /** The provider offer that priced these requests. */
+  offer?: string;
+  keys?: { id: number; label: string; requests: number; cost_usd: number }[];
+  requests?: number;
+  feature?: string;
+  /** What a Claude call ran for: a conversation, a build, a refresh. */
+  for?: string;
+  user?: string;
+  model?: string;
+  calls?: number;
+  cost_usd: number;
+  /** Part of the range's total spend, 0 to 1. */
+  share: number;
+  first_at: string;
+  last_at: string;
+}
+
+export interface SpendExplanation {
+  since: string;
+  until: string;
+  total_usd: number;
+  provider_usd: number;
+  ai_usd: number;
+  requests: number;
+  unpriced_requests: number;
+  reasons: SpendReason[];
+  other?: SpendReason;
+  event_retention_days: number;
+}
+
+/** Why the money was spent, over the last days or on one UTC day (YYYY-MM-DD). */
+export function fetchSpendExplanation(range: { days: number } | { day: string }): Promise<SpendExplanation> {
+  const q = "day" in range ? `day=${encodeURIComponent(range.day)}` : `days=${range.days}`;
+  return request<SpendExplanation>("GET", `/api/admin/usage/explain?${q}`);
+}

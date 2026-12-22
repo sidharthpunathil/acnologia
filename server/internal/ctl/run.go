@@ -23,9 +23,10 @@ import (
 //
 //	acn run [--token acn_...] [--no-placeholders] -- <cmd> [args...]
 //
-// The app token comes from --token, else $ACN_APP_TOKEN: the forward proxy
-// takes app tokens, never the admin token the CLI signs in with. The server
-// is the current context, or $ACNOLOGIA_URL.
+// The app token comes from --token, else $ACN_APP_TOKEN when it belongs to
+// the server (appTokenFor): the forward proxy takes app tokens, never the
+// admin token the CLI signs in with. The server is the current context, or
+// $ACNOLOGIA_URL.
 
 // childExit is an error that ends the CLI with the child's exit code.
 type childExit int
@@ -65,15 +66,17 @@ flags:
 	if len(argv) == 0 {
 		return fmt.Errorf("usage: %s run [--token acn_...] [--no-placeholders] -- <command> [args...]", c.name())
 	}
-	if token == "" {
-		token = strings.TrimSpace(os.Getenv("ACN_APP_TOKEN"))
-	}
-	if token == "" {
-		return fmt.Errorf("the forward proxy needs an app token: set ACN_APP_TOKEN or pass --token acn_... (make one on the Apps page)")
-	}
 	base, err := c.serverURL()
 	if err != nil {
 		return err
+	}
+	if token == "" {
+		if token, err = c.appTokenFor(base); err != nil {
+			return err
+		}
+	}
+	if token == "" {
+		return fmt.Errorf("the forward proxy needs an app token: set ACN_APP_TOKEN or pass --token acn_... (make one on the Apps page)")
 	}
 	env, err := c.proxyRunEnv(base, token, placeholders)
 	if err != nil {

@@ -480,7 +480,7 @@ func init() {
 				"description":       map[string]any{"type": "string"},
 				"base_url":          map[string]any{"type": "string"},
 				"mcp_url":           map[string]any{"type": "string", "description": "upstream Streamable HTTP MCP endpoint URL or path; empty clears override"},
-				"strategy":          map[string]any{"type": "string", "enum": []string{"round_robin", "fill_first", "least_used", "most_quota", "random"}},
+				"strategy":          map[string]any{"type": "string", "enum": []string{"round_robin", "fill_first", "least_used", "most_quota", "random", "sequential"}},
 				"cooldown_sec":      map[string]any{"type": "integer"},
 				"max_attempts":      map[string]any{"type": "integer"},
 				"max_concurrency":   map[string]any{"type": "integer"},

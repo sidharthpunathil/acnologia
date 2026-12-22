@@ -2,7 +2,45 @@
 
 ## Unreleased
 
+### Where the money went
+
+- The Usage page explains spend: each line is one app calling one endpoint
+  of a service, or one Claude feature and what it ran for (an Assistant
+  conversation, a provider build, a refresh), with its cost and share,
+  largest first. Pick the whole range or one day. Ids in paths fold into
+  `{id}`, so one endpoint is one line, named by the offer that priced it.
+- `GET /api/admin/usage/explain?days=30` or `?day=YYYY-MM-DD`, the
+  `explain_spend` control MCP tool and `acn spend [--days n] [--day d]`
+  give agents and scripts the same answer.
+
+### One key at a time
+
+- New `sequential` strategy: every request goes to one key, and the next
+  key (by tier, priority, then id) takes over only once that key is out of
+  quota, banned, disabled or cooling down for more than 5 minutes. A busy
+  key makes requests wait or get `all_keys_busy`; they never spill onto a
+  second key.
+- ElevenLabs uses it by default, since it suspends free accounts it sees
+  used together from one address. Schema step 4 moves ElevenLabs services
+  still on `round_robin` to it.
+
 ### Security fixes
+
+**cli**
+
+- `acn proxy env` quotes every value for the shell and refuses a proxy URL
+  that is not a plain http(s) host and port, so a hostile server cannot run
+  commands in a shell that evaluates the output.
+- `acn proxy env` and `acn run` name the CA files from the fingerprint's hex
+  digits only, so a server cannot write files outside the CLI's folder.
+- `acn oauth connect` opens only http or https sign in links, and prints the
+  link and the `acn proxy` setup with control characters escaped.
+- `acn run` sends `ACN_APP_TOKEN` only to the server it belongs to
+  (`ACN_APP_TOKEN_URL`, else `ACNOLOGIA_URL`, else the one saved server).
+  With several servers saved and neither variable set, it asks for
+  `ACN_APP_TOKEN_URL` or `--token`.
+- The MCP bridge drops its extra headers, the site password among them, from
+  a redirect to another origin, on the notification stream as well.
 
 **scrub-readonly**
 
