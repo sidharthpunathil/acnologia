@@ -28,7 +28,19 @@ const maxCooldown = time.Hour
 // maxRetryAfter caps any cooldown a single outcome can set.
 const maxRetryAfter = 24 * time.Hour
 
-var Strategies = []string{"round_robin", "fill_first", "least_used", "most_quota", "random"}
+var Strategies = []string{"round_robin", "fill_first", "least_used", "most_quota", "random", Sequential}
+
+// Sequential sends every request to one key and moves to the next only when
+// that key is spent: out of quota, banned, invalid, disabled, or cooling down
+// for longer than sequentialHold. A busy or briefly cooling key makes requests
+// wait instead of spilling onto another key, so a provider that links
+// accounts by address only ever sees one of them in use.
+const Sequential = "sequential"
+
+// sequentialHold is the longest cooldown the sequential strategy waits out on
+// its current key. A longer one (a daily limit, a reset hours away) counts as
+// spent and the next key takes over.
+const sequentialHold = 5 * time.Minute
 
 func ValidStrategy(s string) bool {
 	for _, x := range Strategies {
@@ -220,11 +232,21 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 	// pin is the key a pinned request belongs on, among every key the app
 	// may use here, whether or not it is free right now.
 	var pin *store.Key
+	eligible := func(k *store.Key) bool {
+		return k.AllowsApp(appID) && (!k.Hidden || allowHidden) && (scoped == nil || scoped[k.ID]) && (req.Key == 0 || k.ID == req.Key)
+	}
+	sequential := svc.Strategy == Sequential
+	var current *store.Key
+	if sequential {
+		current = sequentialCurrent(keys, eligible, now)
+		// Pins spread requests over keys; this strategy keeps them on one.
+		req.Pin = ""
+	}
 	for _, k := range keys {
-		if !k.AllowsApp(appID) || (k.Hidden && !allowHidden) || (scoped != nil && !scoped[k.ID]) {
+		if !eligible(k) {
 			continue
 		}
-		if req.Key != 0 && k.ID != req.Key {
+		if sequential && (current == nil || k.ID != current.ID) {
 			continue
 		}
 		if req.Pin != "" && (pin == nil || pinScore(req.Pin, k.ID) > pinScore(req.Pin, pin.ID)) {
@@ -453,6 +475,41 @@ func pinnedKey(pin *store.Key, set []*store.Key) *store.Key {
 		}
 	}
 	return nil
+}
+
+// sequentialCurrent is the key the sequential strategy uses now: the first
+// eligible key, primary tier before backup, then by priority and id, that is
+// not spent. Nil when every key is spent.
+func sequentialCurrent(keys []*store.Key, eligible func(*store.Key) bool, now time.Time) *store.Key {
+	var cur *store.Key
+	for _, k := range keys {
+		if !eligible(k) || sequentialSpent(k, now) {
+			continue
+		}
+		if cur == nil || sequentialBefore(k, cur) {
+			cur = k
+		}
+	}
+	return cur
+}
+
+func sequentialBefore(a, b *store.Key) bool {
+	if ab, bb := a.Tier == "backup", b.Tier == "backup"; ab != bb {
+		return bb
+	}
+	if a.Priority != b.Priority {
+		return a.Priority < b.Priority
+	}
+	return a.ID < b.ID
+}
+
+// sequentialSpent reports whether a key is done for now: it cannot serve and
+// will not be back within sequentialHold.
+func sequentialSpent(k *store.Key, now time.Time) bool {
+	if k.Status != store.StatusActive || (k.QuotaRemaining != nil && *k.QuotaRemaining <= 0) {
+		return true
+	}
+	return k.CooldownUntil != nil && k.CooldownUntil.Sub(now) > sequentialHold
 }
 
 func lastUsed(k *store.Key) int64 {

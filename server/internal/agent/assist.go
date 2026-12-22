@@ -26,7 +26,7 @@ var assistForms = map[string]map[string]any{
 		"name":              map[string]any{"type": "string"},
 		"category":          map[string]any{"type": "string"},
 		"description":       map[string]any{"type": "string"},
-		"strategy":          map[string]any{"type": "string", "enum": []string{"round_robin", "fill_first", "least_used", "most_quota", "random"}},
+		"strategy":          map[string]any{"type": "string", "enum": []string{"round_robin", "fill_first", "least_used", "most_quota", "random", "sequential"}},
 		"cooldown_sec":      map[string]any{"type": "integer"},
 		"max_attempts":      map[string]any{"type": "integer"},
 		"max_concurrency":   map[string]any{"type": "integer", "description": "parallel requests per key, 0 = unlimited"},
