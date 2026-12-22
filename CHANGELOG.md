@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Security fixes
+
+**target-trust**
+
+- A provider spec edit by anyone but a superadmin in person that changes
+  `mcp.url` or moves `base_url` to another site now clears `target_trusted`
+  on the provider's services, like an auth, hosts or health check edit. The
+  Assistant asks before a spec patch that touches `mcp`.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

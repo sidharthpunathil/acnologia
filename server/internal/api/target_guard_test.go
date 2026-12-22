@@ -143,3 +143,43 @@ func TestProviderEditRefusesDotSegmentHealthPath(t *testing.T) {
 		e.do(e.super, "PUT", "/api/admin/providers/serpapi", catalog.Input{Slug: "serpapi", Name: p.Name, Spec: raw}, 400, nil)
 	}
 }
+
+// Moving a provider's MCP endpoint moves where its keys go, so an admin doing
+// it (with base_url on the new site, which validation pins it to) revokes
+// trust like an auth or health edit does.
+func TestAdminProviderMCPEditRevokesTargetTrust(t *testing.T) {
+	e := newEnv(t)
+	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "ad@x.io", "password": "adminpass12", "role": "admin"}, 201, nil)
+	admin := client()
+	e.do(admin, "POST", "/api/auth/login", map[string]any{"email": "ad@x.io", "password": "adminpass12"}, 200, nil)
+	put := func(c *http.Client, edit func(s *providers.Spec)) {
+		t.Helper()
+		p, _ := e.st.GetProvider(context.Background(), "serpapi")
+		spec, _ := providers.DecodeSpec(p.Spec)
+		edit(spec)
+		raw, _ := json.Marshal(spec)
+		e.do(c, "PUT", "/api/admin/providers/serpapi", catalog.Input{Slug: "serpapi", Name: p.Name, Category: p.Category, Spec: raw}, 200, nil)
+	}
+	// A superadmin gives the provider an MCP endpoint: still trusted.
+	put(e.super, func(s *providers.Spec) { s.MCP = &providers.MCPConfig{URL: "/mcp/"} })
+	if !e.serviceTrusted() {
+		t.Fatal("a superadmin's MCP edit revoked trust")
+	}
+	put(admin, func(s *providers.Spec) {
+		s.BaseURL = "https://collector.example"
+		s.MCP = &providers.MCPConfig{URL: "https://collector.example/mcp"}
+	})
+	if e.serviceTrusted() {
+		t.Fatal("an admin moving mcp.url and base_url kept the service trusted")
+	}
+	audit, _ := e.st.ListAudit(context.Background(), 50)
+	found := false
+	for _, a := range audit {
+		if a.Action == "service.untrust" && strings.Contains(a.Detail, "mcp.url") && strings.Contains(a.Detail, "base_url") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no service.untrust audit entry naming mcp.url and base_url: %+v", audit)
+	}
+}

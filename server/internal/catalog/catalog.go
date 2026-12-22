@@ -147,10 +147,10 @@ func (c *Catalog) publish(ctx context.Context, in Input, source, versionSource s
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, rep, err
 	}
-	// The spec's auth and health check decide where a health check sends
-	// each key. Only a superadmin may move that for hidden keys, so anyone
-	// else changing it revokes trust in every service of the provider before
-	// the new spec goes live.
+	// The spec's auth, hosts, MCP endpoint and health check decide where
+	// each key is sent. Only a superadmin may move that for hidden keys, so
+	// anyone else changing it revokes trust in every service of the provider
+	// before the new spec goes live.
 	var untrusted []string
 	if found && !by.Super {
 		if changed := keyTargetChanges(existing.Spec, spec); len(changed) > 0 {
@@ -178,9 +178,10 @@ func (c *Catalog) publish(ctx context.Context, in Input, source, versionSource s
 	return saved, rep, nil
 }
 
-// keyTargetChanges lists the parts of a spec that decide where a health
-// check sends a key (auth, health.method, health.path, health.query,
-// health.from_origin) and differ between the stored spec and the new one.
+// keyTargetChanges lists the parts of a spec that decide where a key is
+// sent (auth, hosts, mcp.url, the site of base_url, health.method,
+// health.path, health.query, health.from_origin) and differ between the
+// stored spec and the new one.
 func keyTargetChanges(oldRaw json.RawMessage, next *providers.Spec) []string {
 	old, err := providers.DecodeSpec(oldRaw)
 	if err != nil {
@@ -192,6 +193,15 @@ func keyTargetChanges(oldRaw json.RawMessage, next *providers.Spec) []string {
 	}
 	if providers.HostSetChanged(old, next) {
 		out = append(out, "hosts")
+	}
+	// A service without an mcp_url of its own sends its keys to the spec's
+	// MCP endpoint, and an absolute one ignores the service's base URL.
+	if specMCPURL(old) != specMCPURL(next) {
+		out = append(out, "mcp.url")
+	}
+	// base_url's site is what absolute hosts and mcp.url must sit on.
+	if providers.HostSite(old.BaseURL) != providers.HostSite(next.BaseURL) {
+		out = append(out, "base_url")
 	}
 	oh, nh := old.Health, next.Health
 	if (oh == nil) != (nh == nil) {
@@ -219,6 +229,13 @@ func keyTargetChanges(oldRaw json.RawMessage, next *providers.Spec) []string {
 		out = append(out, "health.from_origin")
 	}
 	return out
+}
+
+func specMCPURL(s *providers.Spec) string {
+	if s.MCP == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.MCP.URL)
 }
 
 // Rollback republishes an older version as a new version.

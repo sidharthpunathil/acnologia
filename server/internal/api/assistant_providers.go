@@ -91,7 +91,7 @@ func providerTools() []*chatTool {
 }
 
 // keyTargetFields are the spec fields that decide where keys are sent.
-var keyTargetFields = []string{"base_url", "auth", "health", "hosts"}
+var keyTargetFields = []string{"base_url", "auth", "health", "hosts", "mcp"}
 
 // providerChangeNeedsConfirm asks the user before a change that moves where
 // keys go or stops a provider's traffic. Text the model read (a provider's

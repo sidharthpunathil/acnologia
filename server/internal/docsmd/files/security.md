@@ -148,14 +148,16 @@ must never see. Two flags enforce this:
   An Assistant tool call carries the superadmin's session but the model's
   choice, so it can never confirm a target. The dashboard shows a banner while
   hidden keys are paused.
-  A provider spec decides part of the target too: its `auth` and its health
-  check's `method`, `path`, `query` and `from_origin` say where a health check
-  sends each key. When anyone other than a superadmin acting in person (an
-  admin, the Assistant, an AI run, a rollback by an admin) publishes a spec
-  that changes any of those, every service of that provider loses
-  `target_trusted`, before the new spec goes live, and each one gets a
-  `service.untrust` audit entry naming what changed. A superadmin's own edit,
-  and a peer owner's spec pulled by a superadmin, keep it.
+  A provider spec decides part of the target too: its `auth`, its `hosts`,
+  its `mcp.url`, the site of its `base_url` (which absolute hosts and
+  `mcp.url` must sit on) and its health check's `method`, `path`, `query` and
+  `from_origin` say where each key is sent. When anyone other than a
+  superadmin acting in person (an admin, the Assistant, an AI run, a rollback
+  by an admin) publishes a spec that changes any of those, every service of
+  that provider loses `target_trusted`, before the new spec goes live, and
+  each one gets a `service.untrust` audit entry naming what changed. A
+  superadmin's own edit, and a peer owner's spec pulled by a superadmin, keep
+  it.
 
 ```mermaid
 flowchart TD

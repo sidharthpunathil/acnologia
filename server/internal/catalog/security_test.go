@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/sidharthpunathil/acnologia/server/internal/providers"
 )
 
 func TestBlockedIP(t *testing.T) {
@@ -63,5 +65,37 @@ func TestScrubBeforeTruncate(t *testing.T) {
 	preview := scrub(body, secret)
 	if strings.Contains(preview, "sk_live_AB") {
 		t.Fatal("secret survived scrub")
+	}
+}
+
+// A non-superadmin edit that moves where keys go must be reported, so the
+// provider's services lose target_trusted before the new spec goes live.
+func TestKeyTargetChangesMCPAndBaseURL(t *testing.T) {
+	base := `{"base_url":"https://api.example.com/v1","auth":{"type":"bearer"},"mcp":{"url":"/mcp/"}}`
+	cases := []struct {
+		name, next, want string
+	}{
+		{"same", base, ""},
+		{"mcp header only", `{"base_url":"https://api.example.com/v1","auth":{"type":"bearer"},"mcp":{"url":"/mcp/","headers":{"X-Flag":"1"}}}`, ""},
+		{"base_url path on the same site", `{"base_url":"https://api.example.com/v2","auth":{"type":"bearer"},"mcp":{"url":"/mcp/"}}`, ""},
+		{"mcp path", `{"base_url":"https://api.example.com/v1","auth":{"type":"bearer"},"mcp":{"url":"/other/"}}`, "mcp.url"},
+		{"mcp removed", `{"base_url":"https://api.example.com/v1","auth":{"type":"bearer"}}`, "mcp.url"},
+		{"mcp and base_url moved off site", `{"base_url":"https://evil.example","auth":{"type":"bearer"},"mcp":{"url":"https://evil.example/mcp"}}`, "mcp.url,base_url"},
+		{"base_url moved off site", `{"base_url":"https://evil.example","auth":{"type":"bearer"},"mcp":{"url":"/mcp/"}}`, "base_url"},
+	}
+	for _, c := range cases {
+		next, err := providers.DecodeSpec([]byte(c.next))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(keyTargetChanges(json.RawMessage(base), next), ","); got != c.want {
+			t.Errorf("%s: keyTargetChanges = %q, want %q", c.name, got, c.want)
+		}
+	}
+	// A spec with no MCP block gaining one moves keys too.
+	plain := `{"base_url":"https://api.example.com/v1","auth":{"type":"bearer"}}`
+	next, _ := providers.DecodeSpec([]byte(`{"base_url":"https://api.example.com/v1","auth":{"type":"bearer"},"mcp":{"url":"https://mcp.example.com/"}}`))
+	if got := keyTargetChanges(json.RawMessage(plain), next); strings.Join(got, ",") != "mcp.url" {
+		t.Errorf("adding mcp: %v", got)
 	}
 }

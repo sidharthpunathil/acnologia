@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -94,5 +95,23 @@ func TestAssistantBuildsAndTriesACapability(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("no Assistant app")
+	}
+}
+
+// A spec patch that moves where keys go asks first; one that does not runs.
+func TestProviderChangeNeedsConfirm(t *testing.T) {
+	for patch, want := range map[string]bool{
+		`{"mcp":{"url":"https://x.example/mcp"}}`: true,
+		`{"base_url":"https://x.example"}`:        true,
+		`{"hosts":[]}`:                            true,
+		`{"defaults":{"cache_ttl_sec":600}}`:      false,
+	} {
+		var p map[string]any
+		if err := json.Unmarshal([]byte(patch), &p); err != nil {
+			t.Fatal(err)
+		}
+		if got := providerChangeNeedsConfirm(map[string]any{"spec_patch": p}); got != want {
+			t.Errorf("%s: needs confirm = %v, want %v", patch, got, want)
+		}
 	}
 }
