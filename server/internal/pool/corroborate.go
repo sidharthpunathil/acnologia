@@ -20,6 +20,8 @@ import (
 //   - the provider's health check, a request the server shapes itself,
 //     finds the key invalid or out of quota, or
 //   - another app got the same verdict for the key within suspectWindow.
+//     Two share apps never confirm each other: one party may hold several
+//     shares, so at least one of the two must be an app of the server's own.
 //
 // Until then the request still moves on to the next key, and the key keeps
 // serving everyone else. A success on the key clears what was suspected.
@@ -31,7 +33,13 @@ const suspectWindow = 10 * time.Minute
 const checkSpacing = time.Minute
 
 type suspicion struct {
-	apps map[int64]time.Time
+	apps map[int64]witness
+}
+
+// witness is when an app last saw a verdict, and whether it is a share app.
+type witness struct {
+	at    time.Time
+	share bool
 }
 
 type suspects struct {
@@ -48,8 +56,8 @@ func (s *suspects) init() {
 }
 
 // note records that appID saw outcome o on key and reports whether another
-// app saw it too within the window.
-func (s *suspects) note(key, appID int64, o providers.Outcome, now time.Time) bool {
+// app saw it too within the window. Two share apps do not count as two.
+func (s *suspects) note(key, appID int64, share bool, o providers.Outcome, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.init()
@@ -60,20 +68,20 @@ func (s *suspects) note(key, appID int64, o providers.Outcome, now time.Time) bo
 	}
 	sp := m[o]
 	if sp == nil {
-		sp = &suspicion{apps: map[int64]time.Time{}}
+		sp = &suspicion{apps: map[int64]witness{}}
 		m[o] = sp
 	}
 	other := false
-	for id, at := range sp.apps {
-		if now.Sub(at) > suspectWindow {
+	for id, w := range sp.apps {
+		if now.Sub(w.at) > suspectWindow {
 			delete(sp.apps, id)
 			continue
 		}
-		if id != appID {
+		if id != appID && (!share || !w.share) {
 			other = true
 		}
 	}
-	sp.apps[appID] = now
+	sp.apps[appID] = witness{at: now, share: share}
 	return other
 }
 
@@ -102,14 +110,15 @@ func lasting(o providers.Outcome) bool {
 	return o == providers.Invalid || o == providers.Banned || o == providers.QuotaExhausted
 }
 
-// ApplyProxied is Apply for the answer to a proxied request made by appID.
-// A lasting verdict lands only when corroborated (see above); otherwise the
-// key keeps its state and the answer is noted on it.
-func (p *Pool) ApplyProxied(ctx context.Context, svc *store.Service, k *store.Key, appID int64, r providers.Result) error {
+// ApplyProxied is Apply for the answer to a proxied request made by appID,
+// a share app when share is set. A lasting verdict lands only when
+// corroborated (see above); otherwise the key keeps its state and the
+// answer is noted on it.
+func (p *Pool) ApplyProxied(ctx context.Context, svc *store.Service, k *store.Key, appID int64, share bool, r providers.Result) error {
 	if r.Outcome == providers.OK {
 		p.suspects.clear(k.ID)
 	}
-	if !lasting(r.Outcome) || p.corroborated(ctx, svc, k, appID, r.Outcome) {
+	if !lasting(r.Outcome) || p.corroborated(ctx, svc, k, appID, share, r.Outcome) {
 		return p.Apply(ctx, svc, k, r)
 	}
 	now := time.Now()
@@ -118,9 +127,9 @@ func (p *Pool) ApplyProxied(ctx context.Context, svc *store.Service, k *store.Ke
 	return p.Store.ApplyEffect(ctx, k.ID, e)
 }
 
-func (p *Pool) corroborated(ctx context.Context, svc *store.Service, k *store.Key, appID int64, o providers.Outcome) bool {
+func (p *Pool) corroborated(ctx context.Context, svc *store.Service, k *store.Key, appID int64, share bool, o providers.Outcome) bool {
 	now := time.Now()
-	if p.suspects.note(k.ID, appID, o, now) {
+	if p.suspects.note(k.ID, appID, share, o, now) {
 		return true
 	}
 	// A key borrowed from its key source is checked against its own service

@@ -275,7 +275,9 @@ caller's:
   banned or exhausted, or a lease report saying so, only lands on the key when something the caller does
   not shape agrees: the provider's health check, run right then on that key
   (at most once a minute per key), finds it invalid or out of quota, or a
-  second app got the same verdict for the key within 10 minutes. Until then
+  second app got the same verdict for the key within 10 minutes. Two share
+  apps (a peer's or a person's) never count as two, since one party may hold
+  several shares: one of them must be an app of the server's own. Until then
   the request moves on to the next key, the key keeps serving everyone else,
   and its last error reads `unconfirmed invalid: ...`. A success on the key
   clears the suspicion. Providers without a health check therefore need two

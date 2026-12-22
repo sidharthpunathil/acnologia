@@ -493,7 +493,7 @@ func (s *Server) report(ctx context.Context, a *store.App, leaseID string, in re
 	// check or another app agrees, so one app cannot take a key every app
 	// shares out of rotation.
 	if k.Status != store.StatusDisabled && k.Status != store.StatusBanned {
-		if err := s.Pool.ApplyProxied(wctx, sv, k, a.ID, res); err != nil {
+		if err := s.Pool.ApplyProxied(wctx, sv, k, a.ID, a.ShareID != nil, res); err != nil {
 			return nil, 500, err
 		}
 	}
