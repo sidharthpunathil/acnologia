@@ -441,16 +441,6 @@ func (s *Store) CountKeys(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// VerifyAnySecret checks that one stored secret decrypts with the current key.
-func (s *Store) VerifyAnySecret(ctx context.Context, decrypt func([]byte) (string, error)) error {
-	var blob []byte
-	if err := s.DB.QueryRowContext(ctx, `SELECT secret_enc FROM keys ORDER BY id LIMIT 1`).Scan(&blob); err != nil {
-		return err
-	}
-	_, err := decrypt(blob)
-	return err
-}
-
 // AppsExist reports whether every id names an existing app.
 func (s *Store) AppsExist(ctx context.Context, ids []int64) (bool, error) {
 	seen := map[int64]bool{}

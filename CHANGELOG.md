@@ -263,6 +263,12 @@
 - A group write of several statements that runs alone is all or nothing,
   as it already was inside a batch: a failing statement no longer leaves
   the ones before it committed.
+- On a database from before the master key check value, startup decrypts
+  a secret from every table that holds them, trashed keys, webhooks,
+  egress proxies, share tokens, OAuth secrets and build test keys
+  included, not only a live key. A database with no live key used to
+  accept any master key and store it. A failed read of the check value
+  now stops startup instead of reading as no value.
 
 ### Errors and discovery for agents
 

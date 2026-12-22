@@ -279,17 +279,16 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 func checkMasterKey(st *store.Store, box *crypto.Box) error {
 	ctx := context.Background()
 	want := box.CheckValue()
-	got := st.GetMeta(ctx, "master_key_check")
-	if got == "" {
-		n, err := st.CountKeys(ctx)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			// A database from before the check existed: verify one secret decrypts.
-			if err := st.VerifyAnySecret(ctx, box.Decrypt); err != nil {
-				return fmt.Errorf("the master key cannot decrypt stored keys; set ACNOLOGIA_MASTER_KEY to the key this database was created with: %w", err)
-			}
+	// A failed read is no reason to store a new check value.
+	got, found, err := st.LookupMeta(ctx, "master_key_check")
+	if err != nil {
+		return fmt.Errorf("read the master key check: %w", err)
+	}
+	if !found || got == "" {
+		// A database from before the check existed: a secret from every
+		// place that holds them must decrypt, trashed keys included.
+		if err := st.VerifySecrets(ctx, box.Decrypt); err != nil {
+			return fmt.Errorf("the master key cannot decrypt stored secrets; set ACNOLOGIA_MASTER_KEY to the key this database was created with: %w", err)
 		}
 		return st.SetMeta(ctx, "master_key_check", want)
 	}
