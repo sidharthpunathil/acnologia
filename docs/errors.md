@@ -129,6 +129,14 @@ What to do: Send the access password in the X-Acnologia-Access header, or an adm
 
 Next step: `/api/v1`.
 
+### `misdirected_host`
+
+HTTP 403. Retry: no, not without a change.
+
+First run setup on a server that listens on loopback only came for a host name that is not loopback, as a web page that rebinds its name to 127.0.0.1 would send.
+
+What to do: Open the dashboard at http://127.0.0.1 or http://localhost on the server's port, or set ACNOLOGIA_PUBLIC_URL to the address you use.
+
 ### `read_only_token`
 
 HTTP 403. Retry: no, not without a change.

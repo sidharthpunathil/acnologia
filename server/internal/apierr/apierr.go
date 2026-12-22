@@ -106,6 +106,8 @@ var registry = map[string]Help{
 		"Pick a password of 10 to 72 characters."),
 	"already_setup": eh(409, false, areaAccess, "First run setup is already done.",
 		"Sign in with the existing superadmin, or ask them to create your account.").url("/api/auth/state"),
+	"misdirected_host": eh(403, false, areaAccess, "First run setup on a server that listens on loopback only came for a host name that is not loopback, as a web page that rebinds its name to 127.0.0.1 would send.",
+		"Open the dashboard at http://127.0.0.1 or http://localhost on the server's port, or set ACNOLOGIA_PUBLIC_URL to the address you use."),
 	"session_required": eh(403, false, areaAccess, "The route needs a dashboard sign in; an API token cannot do it (managing API tokens, approving sign ins).",
 		"Do it in the dashboard in a browser. An API token may only revoke itself (acn logout)."),
 	"csrf": eh(403, false, areaAccess, "A dashboard write came without a JSON content type or the X-Requested-With header.",

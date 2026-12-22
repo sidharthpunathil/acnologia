@@ -893,6 +893,12 @@ token, like a receiving server; in reveal mode they get the raw keys.
    unreadable.
 4. Do the first run setup right away, or set `ACNOLOGIA_BOOTSTRAP_EMAIL` and
    `ACNOLOGIA_BOOTSTRAP_PASSWORD`, so nobody else can claim the superadmin.
+   A server that listens on loopback only with no access password (a local
+   install) takes setup only for a loopback host name or the host of
+   `ACNOLOGIA_PUBLIC_URL`, so a web page that rebinds its name to 127.0.0.1
+   cannot claim it (403 `misdirected_host`). Loopback is no boundary against
+   other accounts on the same machine: on a shared machine, set an access
+   password too.
 5. Mark keys admins must never see as `hidden`, and grant `lease_hidden` only
    to apps that need them.
 6. Use a fine grained, public read only `GITHUB_TOKEN` if you set one.
