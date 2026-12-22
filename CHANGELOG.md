@@ -239,6 +239,20 @@
   cannot make it load every event into memory. The totals still count
   every request.
 
+### Invariant fixes
+
+**store-infra**
+
+- Schema step 7 repairs databases an older numbering of the schema steps
+  left behind: a database made by a build whose step 2 was "oauth grant
+  usage" gets the OAuth client `tenant` column, and one from a build whose
+  step 5 was "idempotency by app" gets the hidden key tombstones. A test
+  pins the order of the shipped steps.
+- Event ids are never handed out twice. Schema step 8 rebuilds the events
+  table with `AUTOINCREMENT`, so deleting the newest events (a hidden key
+  takes its events with it) no longer lets the next event reuse their ids,
+  and a reader polling with `after_id` no longer misses it.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -426,6 +428,101 @@ func migrateObservability(db *sql.DB) error {
 		return err
 	}
 	return migrateJobs(db)
+}
+
+// eventsIDColumn and eventsTableName find the id column and the table name
+// in the events table's stored CREATE statement.
+var (
+	eventsIDColumn  = regexp.MustCompile(`(?i)\bid\s+INTEGER\s+PRIMARY\s+KEY\b`)
+	eventsTableName = regexp.MustCompile(`(?i)^\s*CREATE\s+TABLE\s+("?)events("?)`)
+)
+
+// migrateEventIDsNeverReused rebuilds events with AUTOINCREMENT ids. A
+// plain INTEGER PRIMARY KEY takes the largest id plus one, so deleting the
+// newest events (a hidden key's go with it) handed their ids out again, and
+// a reader polling with AfterID missed the events that took them. The
+// table is rebuilt from its own stored definition, so columns added since
+// the baseline come along, and the indexes, triggers and views that name
+// it are made again exactly as they were.
+func migrateEventIDsNeverReused(db *sql.DB) error {
+	var ddl string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='events'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(strings.ToUpper(ddl), "AUTOINCREMENT") {
+		return nil
+	}
+	if !eventsIDColumn.MatchString(ddl) || !eventsTableName.MatchString(ddl) {
+		return fmt.Errorf("unexpected events table definition: %s", ddl)
+	}
+	ddl = eventsIDColumn.ReplaceAllLiteralString(ddl, "id INTEGER PRIMARY KEY AUTOINCREMENT")
+	ddl = eventsTableName.ReplaceAllLiteralString(ddl, "CREATE TABLE events_rebuild")
+
+	// Everything else that names events, to drop now and make again after.
+	// A trigger on another table (hidden_key_events_gone) would otherwise
+	// fail the rename while events is missing.
+	type dep struct{ typ, name, sql string }
+	var deps []dep
+	rows, err := db.Query(`SELECT type, name, sql FROM sqlite_master
+		WHERE type IN ('index','trigger','view') AND sql IS NOT NULL AND (tbl_name='events' OR sql LIKE '%events%')
+		ORDER BY CASE type WHEN 'index' THEN 0 WHEN 'view' THEN 1 ELSE 2 END, name`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var d dep
+		if err := rows.Scan(&d.typ, &d.name, &d.sql); err != nil {
+			rows.Close()
+			return err
+		}
+		deps = append(deps, d)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	var cols []string
+	crows, err := db.Query(`SELECT name FROM pragma_table_info('events') ORDER BY cid`)
+	if err != nil {
+		return err
+	}
+	for crows.Next() {
+		var c string
+		if err := crows.Scan(&c); err != nil {
+			crows.Close()
+			return err
+		}
+		cols = append(cols, `"`+c+`"`)
+	}
+	if err := crows.Close(); err != nil {
+		return err
+	}
+	list := strings.Join(cols, ",")
+	for _, d := range deps {
+		if d.typ == "index" {
+			continue // goes with the table
+		}
+		if _, err := db.Exec(`DROP ` + strings.ToUpper(d.typ) + ` IF EXISTS "` + d.name + `"`); err != nil {
+			return err
+		}
+	}
+	for _, q := range []string{
+		ddl,
+		`INSERT INTO events_rebuild(` + list + `) SELECT ` + list + ` FROM events`,
+		`DROP TABLE events`,
+		`ALTER TABLE events_rebuild RENAME TO events`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			return err
+		}
+	}
+	for _, d := range deps {
+		if _, err := db.Exec(d.sql); err != nil {
+			return fmt.Errorf("recreate %s %s: %w", d.typ, d.name, err)
+		}
+	}
+	// The planner statistics went with the old table (see migrateIndexes).
+	_, err = db.Exec(`PRAGMA analysis_limit=0; ANALYZE events; PRAGMA analysis_limit=` + analysisLimit)
+	return err
 }
 
 // MarkOnce records k and reports whether it is new. Notifications that must

@@ -346,11 +346,34 @@ const baselineVersion = 1
 // writer inside the open transaction, so it uses db directly and never
 // begins another one. It does not need to be idempotent.
 var migrations = []migration{
-	{"oauth client tenant", migrateOAuthClientTenant},             // version 2
-	{"oauth grant usage", migrateOAuthGrantUsage},                 // version 3
-	{"elevenlabs one key at a time", migrateElevenLabsSequential}, // version 4
-	{"hidden key late events", migrateHiddenKeyTombstones},        // version 5
-	{"idempotency by app", migrateIdempotencyByApp},               // version 6
+	{"oauth client tenant", migrateOAuthClientTenant},                    // version 2
+	{"oauth grant usage", migrateOAuthGrantUsage},                        // version 3
+	{"elevenlabs one key at a time", migrateElevenLabsSequential},        // version 4
+	{"hidden key late events", migrateHiddenKeyTombstones},               // version 5
+	{"idempotency by app", migrateIdempotencyByApp},                      // version 6
+	{"repair steps an older numbering skipped", migrateRepairRenumbered}, // version 7
+	{"event ids never reused", migrateEventIDsNeverReused},               // version 8
+}
+
+// migrateRepairRenumbered runs again the steps an older list of migrations
+// numbered differently, so a database it stamped skipped them. A build from
+// main had "oauth grant usage" as version 2: its databases never got the
+// oauth client tenant column. A build of the idempotency branch had
+// "idempotency by app" as version 5: its databases never got the hidden key
+// tombstones. Both repairs are skipped where the change is already there,
+// so a later step that changed those triggers is not undone.
+func migrateRepairRenumbered(db *sql.DB) error {
+	if err := migrateOAuthClientTenant(db); err != nil {
+		return err
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='hidden_key_tombstones'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	return migrateHiddenKeyTombstones(db)
 }
 
 // migrateElevenLabsSequential moves ElevenLabs services still on the old
