@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -46,6 +48,18 @@ import (
 
 // forwardTunnelPorts are the ports a passthrough tunnel may reach.
 var forwardTunnelPorts = map[string]bool{"443": true, "8443": true}
+
+const (
+	// forwardTunnelCheck is how often an open passthrough tunnel checks its
+	// token, app and deny rules again, so revoking or disabling ends it.
+	forwardTunnelCheck = time.Minute
+	// forwardTunnelIdle closes a passthrough tunnel nothing crossed for
+	// this long.
+	forwardTunnelIdle = 10 * time.Minute
+	// forwardHelloWait is how long a passthrough tunnel waits for the
+	// client's TLS ClientHello before it relays without a server name.
+	forwardHelloWait = 10 * time.Second
+)
 
 func isForwardRequest(r *http.Request) bool {
 	return r.Method == http.MethodConnect || strings.HasPrefix(r.RequestURI, "http://") || strings.HasPrefix(r.RequestURI, "https://")
@@ -377,7 +391,8 @@ func (s *Server) forwardConnect(w http.ResponseWriter, r *http.Request, a *store
 		return
 	}
 	// A deny rule for the whole host blocks the tunnel; path rules apply to
-	// the requests inside it.
+	// the requests inside it. A passthrough tunnel also checks the TLS
+	// server name, since the CONNECT name may be an address or an alias.
 	if s.forwardDenied(w, r, a, host, "", "/", "/") {
 		return
 	}
@@ -399,7 +414,11 @@ func (s *Server) forwardConnect(w http.ResponseWriter, r *http.Request, a *store
 	}
 	client := &bufConn{Conn: conn, r: brw.Reader}
 	if !known {
-		go s.tunnel(client, net.JoinHostPort(host, port))
+		// The request ends when this handler returns; the tunnel keeps its
+		// own copy for the checks it runs again later.
+		probe := r.Clone(context.Background())
+		allowed := func(sni string) bool { return s.tunnelAllowed(probe, host, sni) }
+		go s.tunnel(client, net.JoinHostPort(host, port), allowed)
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
@@ -418,8 +437,10 @@ func (s *Server) forwardConnect(w http.ResponseWriter, r *http.Request, a *store
 }
 
 // tunnel joins the client to a public address, for HTTPS to a host that is
-// no service.
-func (s *Server) tunnel(client net.Conn, addr string) {
+// no service. allowed runs the CONNECT's checks again with the TLS server
+// name the client sent ("" when none): once before any byte goes upstream,
+// then every forwardTunnelCheck while the tunnel is open.
+func (s *Server) tunnel(client net.Conn, addr string, allowed func(sni string) bool) {
 	defer client.Close()
 	d := &net.Dialer{Timeout: 10 * time.Second, Control: catalog.PublicOnly}
 	up, err := d.Dial("tcp", addr)
@@ -432,12 +453,114 @@ func (s *Server) tunnel(client net.Conn, addr string) {
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
-	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(up, client); closeWrite(up); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(client, up); closeWrite(client); done <- struct{}{} }()
-	<-done
-	<-done
+	sni, hello := peekServerName(client, forwardHelloWait)
+	if !allowed(sni) {
+		return
+	}
+	if len(hello) > 0 {
+		if _, err := up.Write(hello); err != nil {
+			return
+		}
+	}
+	joinTunnel(client, up, func() bool { return allowed(sni) }, forwardTunnelCheck, forwardTunnelIdle)
 }
+
+// tunnelAllowed reports whether the CONNECT in probe may still be a
+// passthrough tunnel to host: its token works, its app is active and may
+// use passthrough, and no deny rule covers host or the TLS server name sni.
+func (s *Server) tunnelAllowed(probe *http.Request, host, sni string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r := probe.WithContext(ctx)
+	rec := discardResponse{}
+	a, _, ok := s.forwardApp(rec, r)
+	if !ok || !mayPassthrough(a) {
+		return false
+	}
+	if s.forwardDenied(rec, r, a, host, "", "/", "/") {
+		return false
+	}
+	return sni == "" || !s.forwardDenied(rec, r, a, sni, "", "/", "/")
+}
+
+// discardResponse is a ResponseWriter that drops what it is given, for
+// checks whose refusal nobody reads.
+type discardResponse struct{}
+
+func (discardResponse) Header() http.Header         { return http.Header{} }
+func (discardResponse) Write(p []byte) (int, error) { return len(p), nil }
+func (discardResponse) WriteHeader(int)             {}
+
+// joinTunnel copies both ways until both sides end. Every check it asks allowed
+// again and closes both ends when that fails or nothing crossed for idle.
+func joinTunnel(client, up net.Conn, allowed func() bool, check, idle time.Duration) {
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(activityWriter{up, &last}, client); closeWrite(up); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(activityWriter{client, &last}, up); closeWrite(client); done <- struct{}{} }()
+	t := time.NewTicker(check)
+	defer t.Stop()
+	closed := false
+	for open := 2; open > 0; {
+		select {
+		case <-done:
+			open--
+		case <-t.C:
+			if closed {
+				continue
+			}
+			if time.Since(time.Unix(0, last.Load())) > idle || !allowed() {
+				closed = true
+				client.Close()
+				up.Close()
+			}
+		}
+	}
+}
+
+// activityWriter notes when bytes last crossed a tunnel.
+type activityWriter struct {
+	w    io.Writer
+	last *atomic.Int64
+}
+
+func (a activityWriter) Write(p []byte) (int, error) {
+	a.last.Store(time.Now().UnixNano())
+	return a.w.Write(p)
+}
+
+var errHelloRead = errors.New("client hello read")
+
+// peekServerName reads the client's TLS ClientHello and returns the server
+// name in it, with every byte it read, which still has to go upstream.
+// Bytes that are no ClientHello, or none within wait, give no name.
+func peekServerName(c net.Conn, wait time.Duration) (string, []byte) {
+	hc := &helloConn{Conn: c}
+	_ = c.SetReadDeadline(time.Now().Add(wait))
+	defer func() { _ = c.SetReadDeadline(time.Time{}) }()
+	var name string
+	_ = tls.Server(hc, &tls.Config{GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		name = h.ServerName
+		return nil, errHelloRead
+	}}).Handshake()
+	return name, hc.buf.Bytes()
+}
+
+// helloConn records what is read and drops what is written, so reading the
+// ClientHello sends the client nothing (not even the handshake's alert).
+type helloConn struct {
+	net.Conn
+	buf bytes.Buffer
+}
+
+func (h *helloConn) Read(p []byte) (int, error) {
+	n, err := h.Conn.Read(p)
+	h.buf.Write(p[:n])
+	return n, err
+}
+
+func (h *helloConn) Write(p []byte) (int, error) { return len(p), nil }
 
 func closeWrite(c net.Conn) {
 	if cw, ok := c.(interface{ CloseWrite() error }); ok {

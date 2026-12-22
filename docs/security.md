@@ -305,8 +305,11 @@ What is particular to it:
   host without opening it and without a key. It needs a valid app token,
   reaches public addresses only (the same checks as `SafeClient`) on port
   443 or 8443, and is never offered to a share's token or a read-only
-  token. Turn it off to keep app traffic other than service calls off the
-  server.
+  token. An open tunnel checks its token, app and deny rules again every
+  minute (host rules against the TLS server name too) and closes when one
+  fails, so revoking the token or disabling the app ends it; it also closes
+  after 10 minutes with no traffic. Turn it off to keep app traffic other
+  than service calls off the server.
 - **The token rides in the proxy URL.** `http://app:acn_...@host:port` sits in
   the app's environment, where process listings, crash dumps and some
   client logs can show it. Over the internet, prefer an `https://` proxy URL

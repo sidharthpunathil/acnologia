@@ -19,6 +19,13 @@
   on a private network no longer go through an egress proxy set on it or
   its keys. The proxy resolved the owner's host itself, so the check that
   keeps those calls on public addresses never saw where they went.
+- An open forward proxy passthrough tunnel checks its token, app and deny
+  rules again every minute and closes when one fails, so revoking the token,
+  disabling the app or adding a deny rule ends it. It also closes after 10
+  minutes with no traffic.
+- Host deny rules on a passthrough tunnel also match the TLS server name the
+  client sends, so a `CONNECT` to the host's address or an alias no longer
+  slips past them.
 
 ### Errors and discovery for agents
 
