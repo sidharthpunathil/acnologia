@@ -26,6 +26,43 @@
 
 ### Security fixes
 
+**gaps-leftover**
+
+- `GET /services/{id}/oauth` blanks each connection's account for members,
+  as the key lists do.
+- The key lists and key insights leave out `revealed_to` and `handed_over`
+  for members: who keys went to stays with admins, as on `/shares` and
+  `/peers`.
+- `GET /egress` counts hidden keys on each proxy for superadmins only.
+- A new OAuth connect that someone other than a superadmin started never
+  lands on a hidden key holding the same account. It makes a new key, and
+  the page says "connected".
+- A receiver refuses a handed over key whose parts (JSON fields, the
+  password of `login:password`) are shorter than 16 characters or have
+  spaces, and a share token that is not an app token as Acnologia mints it,
+  so an owner cannot get words masked in the receiver's records.
+- A builder run's test keys are replaced in its URLs and GitHub repo before
+  the run is stored, named by Claude or shown to any role.
+- The Assistant vault also catches keys in key named JSON fields
+  (`app_key`, `api_token`) and in URL paths after a version segment, such as
+  Infura's `/v3/<key>`.
+- The Assistant asks for Confirm before it creates a service with its own
+  base or MCP URL, starts a provider build with a pasted key, or changes an
+  app's limits.
+- After a Confirm, and in the compaction transcript, tool output reaches
+  Claude as one quoted string marked as data, so it cannot pose as the user.
+- For an app with `lease_hidden`, `GET /apps/{id}/usage` leaves out what
+  hidden keys served for users below superadmin. `limit_hit` still counts
+  everything.
+- A server listening on loopback only with no access password takes first
+  run setup only for a loopback host name or the `ACNOLOGIA_PUBLIC_URL`
+  host (403 `misdirected_host`), so a DNS rebinding page cannot claim it.
+- The cloud-init install log is root only, and the installer prints the
+  access password only to a terminal.
+- The Anthropic key no longer goes into cloud user data. `hetzner.sh` and
+  `digitalocean.sh` set it over SSH once the server is up, and
+  `user-data.sh --anthropic-key` stops with that advice.
+
 **cli**
 
 - `acn proxy env` quotes every value for the shell and refuses a proxy URL
