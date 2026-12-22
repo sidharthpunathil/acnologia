@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -399,7 +400,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 // response and returns false.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.User) bool {
 	tok := crypto.RandomToken("", 32)
-	if err := s.Store.CreateSession(r.Context(), crypto.SHA256(tok), u.ID, sessionTTL); err != nil {
+	if err := s.Store.CreateSession(r.Context(), crypto.SHA256(tok), u.ID, u.PasswordHash, sessionTTL); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The password changed, or the user was disabled or deleted,
+			// since the check.
+			writeErr(w, 401, "bad_credentials", "That email and password do not match. Check both and try again.")
+			return false
+		}
 		writeStoreErr(w, err)
 		return false
 	}

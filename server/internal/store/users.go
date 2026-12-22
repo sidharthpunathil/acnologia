@@ -194,10 +194,22 @@ func (s *Store) TouchLogin(ctx context.Context, id int64) {
 	_, _ = s.DB.ExecContext(ctx, `UPDATE users SET last_login_at=? WHERE id=?`, now(), id)
 }
 
-func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int64, ttl time.Duration) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)`,
-		tokenHash, userID, now(), time.Now().Add(ttl).Unix())
-	return err
+// CreateSession signs the user in, but only while their password hash is
+// still passwordHash (the one the caller checked) and they are not
+// disabled; otherwise ErrNotFound. A sign in with the old password that
+// was still running when the password changed must not outlive the change:
+// the change ends the sessions that exist, and this one cannot start after.
+func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int64, passwordHash string, ttl time.Duration) error {
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO sessions(token_hash,user_id,created_at,expires_at)
+		SELECT ?, id, ?, ? FROM users WHERE id=? AND password_hash=? AND disabled=0`,
+		tokenHash, now(), time.Now().Add(ttl).Unix(), userID, passwordHash)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) SessionUser(ctx context.Context, tokenHash string) (*User, error) {

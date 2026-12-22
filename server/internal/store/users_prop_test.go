@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 )
@@ -135,5 +136,105 @@ func TestPropAtLeastOneActiveSuperadmin(t *testing.T) {
 			}
 		}
 		check(rt, "after the concurrent writes")
+	})
+}
+
+// A sign in that checked the password before it changed never yields a
+// session that outlives the change: interleave sign ins (the hash read at
+// the start, the session made at the end), password changes that keep the
+// changer's own session, and disables, and the sessions SessionUser
+// accepts are exactly the ones the model says are live.
+func TestPropPasswordChangeEndsOtherSessions(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	round := 0
+	rapid.Check(t, func(rt *rapid.T) {
+		round++
+		u, err := s.CreateUser(ctx, fmt.Sprintf("p%d@x.io", round), "", "h0", RoleAdmin)
+		if err != nil {
+			rt.Fatal(err)
+		}
+		hash, version, disabled := "h0", 0, false
+		var pending []string // hashes read by sign ins still running
+		var tokens []string
+		live := map[string]bool{}
+		rt.Repeat(map[string]func(*rapid.T){
+			"beginLogin": func(rt *rapid.T) {
+				pending = append(pending, hash)
+			},
+			"finishLogin": func(rt *rapid.T) {
+				if len(pending) == 0 {
+					rt.Skip("no sign in running")
+				}
+				i := rapid.IntRange(0, len(pending)-1).Draw(rt, "login")
+				read := pending[i]
+				pending = append(pending[:i], pending[i+1:]...)
+				tok := fmt.Sprintf("tok-%d-%d", round, len(tokens))
+				tokens = append(tokens, tok)
+				err := s.CreateSession(ctx, tok, u.ID, read, time.Hour)
+				want := read == hash && !disabled
+				if want != (err == nil) {
+					rt.Fatalf("sign in with hash %s (current %s, disabled %v): err %v", read, hash, disabled, err)
+				}
+				if err == nil {
+					live[tok] = true
+				}
+			},
+			"changePassword": func(rt *rapid.T) {
+				keep := ""
+				if len(tokens) > 0 && rapid.Bool().Draw(rt, "fromSession") {
+					keep = rapid.SampledFrom(tokens).Draw(rt, "keep")
+				}
+				version++
+				hash = fmt.Sprintf("h%d", version)
+				if err := s.UpdateUser(ctx, u.ID, UserPatch{PasswordHash: &hash}); err != nil {
+					rt.Fatal(err)
+				}
+				if err := s.DeleteUserSessions(ctx, u.ID, keep); err != nil {
+					rt.Fatal(err)
+				}
+				kept := live[keep]
+				live = map[string]bool{}
+				if kept {
+					live[keep] = true
+				}
+			},
+			"setDisabled": func(rt *rapid.T) {
+				d := rapid.Bool().Draw(rt, "disabled")
+				if err := s.UpdateUser(ctx, u.ID, UserPatch{Disabled: &d}); err != nil {
+					rt.Fatal(err)
+				}
+				disabled = d
+				if d {
+					live = map[string]bool{}
+				}
+			},
+			"": func(rt *rapid.T) {
+				// Every session row of the user is one SessionUser accepts
+				// while the user is enabled, so comparing the rows is
+				// comparing what signs in.
+				rows, err := s.DB.QueryContext(ctx, `SELECT token_hash FROM sessions WHERE user_id=?`, u.ID)
+				if err != nil {
+					rt.Fatal(err)
+				}
+				got := map[string]bool{}
+				for rows.Next() {
+					var tok string
+					_ = rows.Scan(&tok)
+					got[tok] = true
+				}
+				rows.Close()
+				for tok := range got {
+					if !live[tok] {
+						rt.Fatalf("session %s outlived a password change or disable (hash %s, disabled %v)", tok, hash, disabled)
+					}
+				}
+				for tok := range live {
+					if _, err := s.SessionUser(ctx, tok); err != nil {
+						rt.Fatalf("live session %s refused: %v", tok, err)
+					}
+				}
+			},
+		})
 	})
 }

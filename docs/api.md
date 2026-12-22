@@ -292,7 +292,7 @@ lower of its owner's role and its scope.
 
 | Route | Role | Purpose |
 |---|:-:|---|
-| `GET /me`, `PATCH /me` | m | Own profile; changing the password needs `current_password`, ends other sessions and revokes your admin API tokens and control MCP sign ins. `PATCH` needs a dashboard session, not an API token. |
+| `GET /me`, `PATCH /me` | m | Own profile; changing the password needs `current_password`, ends other sessions and revokes your admin API tokens and control MCP sign ins. A sign in with the old password that is still running when it changes gets 401 `bad_credentials`. `PATCH` needs a dashboard session, not an API token. |
 | `GET /checklist` | m | The first run checklist the dashboard's Getting started card shows: `{steps: [{id, title, done, next: {tool, command, url}}], done, total, complete}`. The steps are `service` (a service with a key), `app_token` (an app other than the control MCP's own), `agent` (one of your admin tokens or apps was used) and `first_call` (requests in the last 90 days). `next` names the control MCP tool, the `acn` command and the dashboard page for the step. |
 | `GET /overview` | m | Key totals (including `banned`), in-flight count, 24 h requests, rate limits, cache hits and spend, cache stats, recent events. |
 | `GET /tokens`, `POST /tokens`, `DELETE /tokens/{id}` | m | Your admin API tokens: `{name, scope: read\|write\|admin, expires_in_days}`, scope capped at your role. Create returns the token once. Session only, except that a token may `DELETE` itself (`acn logout`). Superadmins can list everyone's with `?all=1`. |
