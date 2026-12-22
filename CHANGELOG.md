@@ -56,6 +56,11 @@
   follow the service each shared slug was bound to. After an admin renames a
   shared service and gives its slug to another, they skip that slug instead
   of sealing or showing the other service's keys, hidden ones included.
+- A receiver no longer takes keys added locally on a service another server
+  owns (409 `peer_service`, on the add keys route and the MCP `add_keys`
+  tool), and the service page hides Add keys there. A handover service that
+  already holds a local key keeps its base URL and auth when the owner moves
+  them, so the owner never collects keys it did not hand over.
 
 ### Errors and discovery for agents
 

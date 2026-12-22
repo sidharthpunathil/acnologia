@@ -136,6 +136,17 @@ var errPeerLease = errors.New("this service is shared by another Acnologia serve
 // lease hands out the raw key, and those keys never leave this server.
 var errHandoverLease = errors.New("this service holds keys another Acnologia server handed over and is proxy only, use /proxy/{service}/...")
 
+// peerServiceKeysProblem refuses keys added on this server to a service of
+// another server (a share's token or handed over keys). The other server
+// decides where that service sends keys and may move it, so a key added
+// here would follow it there.
+func peerServiceKeysProblem(sv *store.Service) string {
+	if sv.PeerLinkID == nil && sv.Provider != providers.PeerSlug {
+		return ""
+	}
+	return "this service belongs to another server, which decides where it sends keys; add keys to a service of your own"
+}
+
 // isHandoverService reports whether a service holds keys another server
 // handed over (made for a handover link, with the owner's provider).
 func isHandoverService(sv *store.Service) bool {

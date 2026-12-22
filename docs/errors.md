@@ -965,6 +965,14 @@ The other server answered with an error.
 
 What to do: Retry later; check the other server's logs.
 
+### `peer_service`
+
+HTTP 409. Retry: no, not without a change.
+
+This service belongs to another server: its keys come from that server and go where it says, so no keys can be added here.
+
+What to do: Add the keys to a service of your own for the same provider.
+
 ### `peer_unreachable`
 
 HTTP 502. Retry: yes, after `retry_after_sec` when the error gives one.

@@ -601,6 +601,10 @@ func (s *Server) createKeys(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if msg := peerServiceKeysProblem(sv); msg != "" {
+		writeErr(w, 409, "peer_service", msg)
+		return
+	}
 	var body struct {
 		Keys []keyInput `json:"keys"`
 		Text string     `json:"text"`

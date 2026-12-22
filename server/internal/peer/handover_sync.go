@@ -314,6 +314,15 @@ func (y *Syncer) handoverService(ctx context.Context, link *store.PeerLink, hs H
 	if id, ok := link.Services[hs.Slug]; ok {
 		if sv, err := y.Store.GetService(ctx, id); err == nil && sv.PeerLinkID != nil && *sv.PeerLinkID == link.ID {
 			if sv.BaseURL != hs.BaseURL || sv.AuthType != hs.AuthType || sv.AuthName != hs.AuthName {
+				// The owner's say covers its own keys only. A key added
+				// here never follows the owner to a new target.
+				local, err := y.Store.ServiceHasLocalKeys(ctx, sv.ID)
+				if err != nil {
+					return 0, err
+				}
+				if local {
+					return 0, errors.New("the owner moved its base URL or auth, and this service also holds keys added on this server; move those keys to a service of your own")
+				}
 				sv.BaseURL, sv.AuthType, sv.AuthName = hs.BaseURL, hs.AuthType, hs.AuthName
 				if err := y.Store.UpdateService(ctx, sv); err != nil {
 					return 0, err

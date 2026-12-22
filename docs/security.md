@@ -824,6 +824,12 @@ docs say so plainly.
   these routes. A base URL from an owner that is not on a private network
   must resolve to public addresses, so an owner cannot aim the receiver's
   apps at its internal network.
+- **The owner's target covers only the owner's keys.** No key can be added
+  on the receiver to a service of another server (409 `peer_service`, on the
+  add keys route and the MCP `add_keys` tool), so none follows the owner when
+  it moves the base URL or auth. A service that already holds a key added
+  locally keeps its base URL and auth, and the sync reports the owner's move
+  as a problem on the link.
 - **Who decides.** Only a superadmin creates a handover share, and only a
   superadmin connects a receiver to one. A receiver from before this
   feature cannot redeem a handover share (it sends no box key).

@@ -309,7 +309,7 @@ export function ServicePage() {
               </Button>
             )}
             {perms.manage && service.auth_type === "oauth2" && <OAuthConnectButton onClick={() => setTab("keys")} className="flex-1 sm:flex-none" />}
-            {perms.manage && service.auth_type !== "oauth2" && (
+            {perms.manage && service.auth_type !== "oauth2" && !service.peer_link_id && (
               <Button variant="primary" leadingIcon={RiAddLine} onClick={() => setAdding(true)} className="flex-1 sm:flex-none">
                 Add keys
               </Button>
@@ -413,12 +413,14 @@ export function ServicePage() {
               icon={AcnKeyPool}
               title="No keys in this pool yet"
               body={
-                perms.manage
-                  ? "Paste a key from each account you own. Acnologia rotates through them and rests any key that hits a limit."
-                  : "No keys here yet. Ask an admin to add some."
+                service.peer_link_id
+                  ? "Keys here come from the other server."
+                  : perms.manage
+                    ? "Paste a key from each account you own. Acnologia rotates through them and rests any key that hits a limit."
+                    : "No keys here yet. Ask an admin to add some."
               }
               action={
-                perms.manage ? (
+                perms.manage && !service.peer_link_id ? (
                   <Button variant="primary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>
                     Add keys
                   </Button>

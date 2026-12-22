@@ -333,6 +333,15 @@ func (s *Store) EndedShares(ctx context.Context, t time.Time) ([]*Share, error) 
 
 // ---- receiver side: handed over keys ----
 
+// ServiceHasLocalKeys reports whether a service holds any key added on this
+// server rather than handed over, trashed keys included: a restore brings
+// them back.
+func (s *Store) ServiceHasLocalKeys(ctx context.Context, serviceID int64) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM keys WHERE service_id=? AND peer_link_id IS NULL`, serviceID).Scan(&n)
+	return n > 0, err
+}
+
 // HandoverKeys returns the keys handed over through a link.
 func (s *Store) HandoverKeys(ctx context.Context, linkID int64) ([]*Key, error) {
 	return s.queryKeys(ctx, `WHERE peer_link_id=? ORDER BY id`, linkID)

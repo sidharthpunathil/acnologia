@@ -318,6 +318,8 @@ var registry = map[string]Help{
 		"Change it on the server that owns it."),
 	"handover_service": eh(409, false, areaSharing, "This service holds keys another server handed over; its base URL, auth, provider and egress follow the owner.",
 		"Change it on the server that owns it."),
+	"peer_service": eh(409, false, areaSharing, "This service belongs to another server: its keys come from that server and go where it says, so no keys can be added here.",
+		"Add the keys to a service of your own for the same provider."),
 	"unknown_share": eh(404, false, areaSharing, "No share matches this revoke.",
 		"Nothing to do on this server."),
 	"stale": eh(409, false, areaSharing, "The request is out of date: an old revoke push, or a provider review that changed since it was read.",

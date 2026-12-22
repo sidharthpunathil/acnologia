@@ -863,6 +863,9 @@ func (s *Server) mcpAdminCall(ctx context.Context, a *store.App, name string, ra
 		if err != nil {
 			return nil, fmt.Errorf("no service named %q", args.Service)
 		}
+		if msg := peerServiceKeysProblem(sv); msg != "" {
+			return nil, errors.New(msg)
+		}
 		if len(args.Keys) == 0 || len(args.Keys) > 200 {
 			return nil, errors.New("send between 1 and 200 keys")
 		}
