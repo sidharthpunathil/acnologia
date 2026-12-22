@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/sidharthpunathil/acnologia/server/internal/store"
 )
 
 type mcpClient struct {
@@ -221,5 +224,47 @@ func TestRotatedExclusiveLeaseStaysExclusive(t *testing.T) {
 			t.Fatal("the rotated exclusive key was leased to someone else")
 		}
 		e.do(http.DefaultClient, "POST", "/api/v1/leases/"+l.LeaseID+"/report", map[string]any{"outcome": "ok"}, 200, nil, auth...)
+	}
+}
+
+// The insight and manage tools reach the keys the pool could hand the app:
+// a key restricted to another app stays out of list_keys, key_details,
+// check_keys and set_key_status.
+func TestMCPManageRespectsKeyRestriction(t *testing.T) {
+	e := newEnv(t)
+	ownerID, ownerTok := e.app(map[string]any{"name": "billing"})
+	otherID, otherTok := e.app(map[string]any{"name": "agent"})
+	for _, id := range []int64{ownerID, otherID} {
+		e.do(e.super, "PUT", "/api/admin/apps/"+itoa(int(id))+"/mcp", map[string]any{"core": true, "insights": true, "manage": true}, 200, nil)
+	}
+	ks := e.addKeys(map[string]any{"secret": "openkey1"}, map[string]any{"secret": "billkey1", "restricted": true, "app_ids": []int64{ownerID}})
+	waitCreationChecks(t, e, 1, 2)
+	restricted := float64(ks[1].ID)
+
+	other := &mcpClient{e: e, tok: otherTok}
+	keys, isErr := other.tool("list_keys", map[string]any{"service": "serpapi"})
+	if isErr || keys["count"].(float64) != 1 {
+		t.Fatalf("list_keys showed another app's restricted key: %v", keys)
+	}
+	for _, tool := range []string{"key_details", "set_key_status"} {
+		if out, isErr := other.tool(tool, map[string]any{"key_id": restricted, "status": "disabled"}); !isErr {
+			t.Fatalf("%s reached another app's restricted key: %v", tool, out)
+		}
+	}
+	chk, isErr := other.tool("check_keys", map[string]any{"service": "serpapi"})
+	if isErr || chk["checked"].(float64) != 1 {
+		t.Fatalf("check_keys checked another app's restricted key: %v", chk)
+	}
+	if k, _ := e.st.GetKey(context.Background(), ks[1].ID); k.Status != store.StatusActive {
+		t.Fatalf("the restricted key's status moved to %s", k.Status)
+	}
+
+	// The app the key serves still manages it.
+	owner := &mcpClient{e: e, tok: ownerTok}
+	if keys, _ := owner.tool("list_keys", map[string]any{"service": "serpapi"}); keys["count"].(float64) != 2 {
+		t.Fatalf("the owning app lost its key: %v", keys)
+	}
+	if st, isErr := owner.tool("set_key_status", map[string]any{"key_id": restricted, "status": "disabled"}); isErr || st["status"] != "disabled" {
+		t.Fatalf("set_key_status by the owning app: %v", st)
 	}
 }
