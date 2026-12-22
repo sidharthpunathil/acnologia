@@ -128,3 +128,47 @@ func TestAssistRedactsPoolKeysAtTheBoundary(t *testing.T) {
 		t.Fatalf("model request: %s", sent)
 	}
 }
+
+// A test key inside a URL path (Infura's /v3/<key>) or the GitHub field is
+// the run's own secret too: it is not stored, not shown on the run and not
+// sent to Claude, the naming request included.
+func TestSubmitScrubsTestKeysFromURLsAndNaming(t *testing.T) {
+	const hexKey = "9aa3d95b3bc440fa88ea12eaa4456161"
+	f := &recordingAnthropic{fallback: `{"content":[{"type":"text","text":"{\"title\":\"Infura\",\"description\":\"Ethereum RPC\"}"}],"stop_reason":"end_turn"}`}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	a, u := newLiveAgent(t, srv.URL)
+	ctx := context.Background()
+	run, err := a.Submit(ctx, u, RunRequest{Kind: "create_provider",
+		URLs:    []string{"https://mainnet.infura.io/v3/" + hexKey},
+		GitHub:  "https://github.com/x/y?token=" + hexKey,
+		TestKey: hexKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *store.AgentRun
+	for i := 0; i < 500; i++ {
+		got, _ = a.Store.GetRun(ctx, run.ID)
+		if got.Status == "failed" && got.Description != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	in, _ := json.Marshal(got.Input)
+	if !strings.Contains(string(in), "[key ...6161]") {
+		t.Fatalf("run input: %s", in)
+	}
+	if got.Input.URLs[0] != "https://mainnet.infura.io/v3/[key ...6161]" {
+		t.Fatalf("url %q", got.Input.URLs[0])
+	}
+	sent := f.all()
+	if !strings.Contains(sent, "mainnet.infura.io") {
+		t.Fatalf("no request named the run: %s", sent)
+	}
+	for where, text := range map[string]string{"the run input": string(in), "a model request": sent,
+		"the run title": got.Title + got.Description} {
+		if strings.Contains(text, hexKey) {
+			t.Fatalf("%s holds the test key", where)
+		}
+	}
+}
