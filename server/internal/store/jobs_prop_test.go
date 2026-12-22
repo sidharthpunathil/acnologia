@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -11,8 +13,9 @@ import (
 // running: whatever the last stop cut off is failed, and finished jobs stay
 // as they were. A second start right after changes nothing.
 func TestPropNoJobOutlivesRestart(t *testing.T) {
+	tmpl := templateDir(t)
 	rapid.Check(t, func(rt *rapid.T) {
-		dir := t.TempDir()
+		dir := freshCopy(t, rt, tmpl)
 		s, err := Open(dir)
 		if err != nil {
 			rt.Fatal(err)
@@ -66,4 +69,32 @@ func TestPropNoJobOutlivesRestart(t *testing.T) {
 			}
 		}
 	})
+}
+
+// templateDir is a data dir with an up to date, empty database, made once
+// per test; freshCopy copies it so each property check starts from a new
+// database without running every migration again.
+func templateDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func freshCopy(t *testing.T, ft fatalT, template string) string {
+	dir := t.TempDir()
+	b, err := os.ReadFile(filepath.Join(template, DBFile))
+	if err != nil {
+		ft.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, DBFile), b, 0o600); err != nil {
+		ft.Fatal(err)
+	}
+	return dir
 }

@@ -12,9 +12,9 @@ import (
 // its events, the newest rows, a prune), a new event never takes an id
 // already handed out, so a reader polling with AfterID sees it.
 func TestPropEventIDsNeverReused(t *testing.T) {
+	tmpl := templateDir(t)
 	rapid.Check(t, func(rt *rapid.T) {
-		dir := t.TempDir()
-		s, err := Open(dir)
+		s, err := Open(freshCopy(t, rt, tmpl))
 		if err != nil {
 			rt.Fatal(err)
 		}

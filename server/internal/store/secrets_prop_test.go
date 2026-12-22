@@ -77,8 +77,9 @@ func TestPropVerifySecretsRefusesWrongKey(t *testing.T) {
 		}
 	}
 	n := 0
+	tmpl := templateDir(t)
 	rapid.Check(t, func(rt *rapid.T) {
-		s, err := Open(t.TempDir())
+		s, err := Open(freshCopy(t, rt, tmpl))
 		if err != nil {
 			rt.Fatal(err)
 		}
