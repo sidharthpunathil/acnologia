@@ -56,6 +56,7 @@ func newTrashFixture(t *testing.T) *trashFixture {
 // Each read path that leaves trashed rows out, checked before and after
 // the trash and after a restore.
 func TestTrashReadPaths(t *testing.T) {
+	t.Parallel()
 	f := newTrashFixture(t)
 	s, ctx := f.s, context.Background()
 
@@ -155,6 +156,7 @@ func TestTrashReadPaths(t *testing.T) {
 }
 
 func TestTrashKeyConflictsAndOrder(t *testing.T) {
+	t.Parallel()
 	f := newTrashFixture(t)
 	s, ctx := f.s, context.Background()
 	kItem, err := s.TrashKeyByID(ctx, f.k1.ID, nil)
@@ -220,6 +222,7 @@ func TestTrashKeyConflictsAndOrder(t *testing.T) {
 // guard must see it: otherwise a restore brings it back trusted after its
 // target changed while it sat in the trash.
 func TestTrashedServiceTrust(t *testing.T) {
+	t.Parallel()
 	f := newTrashFixture(t)
 	s, ctx := f.s, context.Background()
 	if _, err := s.DB.Exec(`UPDATE services SET target_trusted=1 WHERE id=?`, f.svc.ID); err != nil {
@@ -253,6 +256,7 @@ func TestTrashedServiceTrust(t *testing.T) {
 
 // A hidden key in the trash still guards its proxy.
 func TestEgressTrustHoldersCountsTrashedHiddenKeys(t *testing.T) {
+	t.Parallel()
 	f := newTrashFixture(t)
 	s, ctx := f.s, context.Background()
 	if _, err := s.DB.Exec(`UPDATE keys SET hidden=1 WHERE id=?`, f.k1.ID); err != nil {

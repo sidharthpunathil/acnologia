@@ -11,6 +11,7 @@ import (
 // A new app token never takes a deleted token's id, so events.token_id
 // never shows a deleted token's calls under a new one.
 func TestAppTokenIDsAreNotReused(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openBaseline(dir)
 	if err != nil {
@@ -139,6 +140,7 @@ func TestAppTokenIDsAreNotReused(t *testing.T) {
 // The token high water read touches meta and the app_tokens primary key
 // only, never the events table (which has no token_id index).
 func TestAppTokenHighWaterPlan(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	plan := explain(t, s.DB, appTokensHighWater)
 	if strings.Contains(plan, "events") {

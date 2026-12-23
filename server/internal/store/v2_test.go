@@ -2,13 +2,29 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
 
+// openTest opens a fresh store in a new temporary directory. Every schema
+// step runs once per test binary, into a template database; each test
+// starts from a copy of that file, which Open finds at the latest version.
+// Tests of the upgrade itself open their own directories.
 func openTest(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(t.TempDir())
+	testTemplate.once.Do(buildTestTemplate)
+	if testTemplate.err != nil {
+		t.Fatalf("template store: %v", testTemplate.err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, DBFile), testTemplate.db, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -16,7 +32,40 @@ func openTest(t *testing.T) *Store {
 	return s
 }
 
+var testTemplate struct {
+	once sync.Once
+	db   []byte
+	err  error
+}
+
+// buildTestTemplate opens a store in a new directory, closes it, which
+// checkpoints the write ahead log into the database file, and keeps the
+// file.
+func buildTestTemplate() {
+	dir, err := os.MkdirTemp("", "acn-store-template")
+	if err != nil {
+		testTemplate.err = err
+		return
+	}
+	defer os.RemoveAll(dir)
+	s, err := Open(dir)
+	if err != nil {
+		testTemplate.err = err
+		return
+	}
+	if err := s.Close(); err != nil {
+		testTemplate.err = err
+		return
+	}
+	if fi, err := os.Stat(filepath.Join(dir, DBFile+"-wal")); err == nil && fi.Size() > 0 {
+		testTemplate.err = fmt.Errorf("the template database kept a %d byte write ahead log", fi.Size())
+		return
+	}
+	testTemplate.db, testTemplate.err = os.ReadFile(filepath.Join(dir, DBFile))
+}
+
 func TestMigrateV2IsIdempotent(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	if err := migrate(s.DB); err != nil {
 		t.Fatalf("second migrate failed: %v", err)
@@ -24,6 +73,7 @@ func TestMigrateV2IsIdempotent(t *testing.T) {
 }
 
 func TestAppUsageAndLimits(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a, err := s.CreateApp(ctx, &App{Name: "web", Mode: "both", Active: true}, "hash1")
@@ -56,6 +106,7 @@ func TestAppUsageAndLimits(t *testing.T) {
 }
 
 func TestCheckLimitsResets(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 3, 31, 15, 0, 0, 0, time.UTC)
 	b := 1.0
 	hit := CheckLimits(AppLimits{MonthlyBudget: &b}, AppUsage{MonthCost: 1}, at)
@@ -67,6 +118,7 @@ func TestCheckLimitsResets(t *testing.T) {
 // AdmitLimits counts the request itself: the call that would cross a budget
 // is refused instead of overshooting it by its own cost.
 func TestAdmitLimitsCountsTheRequest(t *testing.T) {
+	t.Parallel()
 	at := time.Now()
 	budget, reqs := 0.03, int64(3)
 	l := AppLimits{DailyBudget: &budget, DailyRequests: &reqs}
@@ -88,6 +140,7 @@ func TestAdmitLimitsCountsTheRequest(t *testing.T) {
 }
 
 func TestGroupsAndSlugNamespace(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	g, err := s.CreateGroup(ctx, &ServiceGroup{Slug: "search", Name: "Search", Members: []string{"serp-a", "serp-b"}})
@@ -107,6 +160,7 @@ func TestGroupsAndSlugNamespace(t *testing.T) {
 }
 
 func TestTokens(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	u, err := s.CreateUser(ctx, "a@b.c", "A", "x", RoleAdmin)

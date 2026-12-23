@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -115,11 +116,12 @@ func legacyProviderUsage(t *testing.T, s *Store, at time.Time, days int, include
 // UsageReport's provider numbers match the per window queries it replaced,
 // for short and long ranges, with and without hidden keys.
 func TestUsageReportMatchesPerWindowQueries(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedUsage(t, s)
 	ctx := context.Background()
 	at := time.Now()
-	sameRows := func(name string, a, b []ProviderUsageRow) {
+	sameRows := func(t *testing.T, name string, a, b []ProviderUsageRow) {
 		t.Helper()
 		if len(a) != len(b) {
 			t.Fatalf("%s: %d rows, want %d", name, len(a), len(b))
@@ -130,28 +132,33 @@ func TestUsageReportMatchesPerWindowQueries(t *testing.T) {
 			}
 		}
 	}
+	// The cases only read the seeded store, so they run side by side.
 	for _, days := range []int{1, 7, 14, 30, 90} {
 		for _, inc := range []bool{false, true} {
-			rep, err := s.UsageReport(ctx, at, days, inc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tot, byDay, bySvc, byApp := legacyProviderUsage(t, s, at, days, inc)
-			for k, want := range tot {
-				got := rep.Totals[k]
-				if got.Requests != want.Requests || got.CacheHits != want.CacheHits || !near(got.ProviderCostUSD, want.ProviderCostUSD) {
-					t.Fatalf("days=%d hidden=%v %s: %+v, want %+v", days, inc, k, got, want)
+			t.Run(fmt.Sprintf("days=%d/hidden=%v", days, inc), func(t *testing.T) {
+				t.Parallel()
+				rep, err := s.UsageReport(ctx, at, days, inc)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			sameRows("byDay", rep.Provider.ByDay, byDay)
-			sameRows("byService", rep.Provider.ByService, bySvc)
-			sameRows("byApp", rep.Provider.ByApp, byApp)
+				tot, byDay, bySvc, byApp := legacyProviderUsage(t, s, at, days, inc)
+				for k, want := range tot {
+					got := rep.Totals[k]
+					if got.Requests != want.Requests || got.CacheHits != want.CacheHits || !near(got.ProviderCostUSD, want.ProviderCostUSD) {
+						t.Fatalf("days=%d hidden=%v %s: %+v, want %+v", days, inc, k, got, want)
+					}
+				}
+				sameRows(t, "byDay", rep.Provider.ByDay, byDay)
+				sameRows(t, "byService", rep.Provider.ByService, bySvc)
+				sameRows(t, "byApp", rep.Provider.ByApp, byApp)
+			})
 		}
 	}
 }
 
 // The per service and per app sums read the range through events_ts.
 func TestUsageReportGroupingPlan(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedUsage(t, s)
 	for _, hid := range []string{"", notHidden} {

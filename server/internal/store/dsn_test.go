@@ -8,6 +8,7 @@ import (
 )
 
 func TestURIPath(t *testing.T) {
+	t.Parallel()
 	// The long path sits in its own group: gofmt's alignment of a group
 	// this uneven differs between amd64 and arm64.
 	cases := map[string]string{
@@ -26,6 +27,7 @@ func TestURIPath(t *testing.T) {
 // A data dir whose name holds URI punctuation still opens, and the database
 // lands inside it rather than at a truncated path.
 func TestOpenDirWithURIPunctuation(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "keys #2 100%")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)

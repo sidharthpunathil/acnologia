@@ -68,6 +68,7 @@ func testKey(t *testing.T, s *Store, svc *Service, fp string, hidden bool) *Key 
 // N concurrent usage records, some with a cancelled context as when the
 // client hangs up, all count.
 func TestRecordAppUsageConcurrentExact(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a, err := s.CreateApp(ctx, &App{Name: "a", Mode: "both", Active: true}, "h")
@@ -108,6 +109,7 @@ func TestRecordAppUsageConcurrentExact(t *testing.T) {
 
 // A job that fails inside a group transaction rolls back only itself.
 func TestGroupBatchIsolatesFailures(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	if err := s.SetMeta(context.Background(), "taken", "x"); err != nil {
 		t.Fatal(err)
@@ -153,6 +155,7 @@ func TestGroupBatchIsolatesFailures(t *testing.T) {
 // happened to its own write: the jobs before it were rolled back and fail,
 // and the jobs after it run on their own and succeed.
 func TestGroupBatchWholeRollback(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	if _, err := s.DB.Exec(`CREATE TABLE t(id INTEGER PRIMARY KEY, v BLOB)`); err != nil {
 		t.Fatal(err)
@@ -197,6 +200,7 @@ func TestGroupBatchWholeRollback(t *testing.T) {
 // Close lets every queued write commit before closing, and refuses writes
 // after it.
 func TestCloseDrainsQueuedWrites(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := Open(dir)
 	if err != nil {
@@ -244,6 +248,7 @@ func TestCloseDrainsQueuedWrites(t *testing.T) {
 // pick, reading through the read pool, already skips the key. The OK effect
 // that goes through group commit writes what the direct one did.
 func TestEffectsVisibleToNextPick(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	svc := testService(t, s)
@@ -302,6 +307,7 @@ func TestEffectsVisibleToNextPick(t *testing.T) {
 // Events of a hidden key, written through group commit, still go with the
 // key, whether it is deleted itself or with its service.
 func TestHiddenKeyEventsDeletedWithKey(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	svc := testService(t, s)
@@ -345,6 +351,7 @@ func TestHiddenKeyEventsDeletedWithKey(t *testing.T) {
 // shows to admins and members once nothing marks it hidden. A deleted
 // visible key's late event is kept as before.
 func TestHiddenKeyLateEventStaysHidden(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	svc := testService(t, s)

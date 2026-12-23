@@ -29,6 +29,7 @@ var shippedMigrations = []string{
 }
 
 func TestMigrationsKeepShippedOrder(t *testing.T) {
+	t.Parallel()
 	if len(migrations) < len(shippedMigrations) {
 		t.Fatalf("migrations has %d steps, %d have shipped", len(migrations), len(shippedMigrations))
 	}
@@ -132,6 +133,7 @@ func shapeOf(t fatalT, dir string) string {
 // versions, ends with the schema a fresh database gets once the current
 // list has run.
 func TestPropMigrationsReachFreshSchema(t *testing.T) {
+	t.Parallel()
 	fresh := t.TempDir()
 	s, err := Open(fresh)
 	if err != nil {

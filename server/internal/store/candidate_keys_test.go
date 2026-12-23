@@ -12,6 +12,7 @@ import (
 // AllowsApp ever starts reading AppIDs for an unrestricted key: the key in
 // step two keeps its key_apps rows, which CandidateKeys does not load.
 func TestCandidateKeysAppListsOnlyWhenRestricted(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	sv, err := s.CreateService(ctx, &Service{Slug: "s", Name: "S", Provider: "generic", BaseURL: "https://x.example", AuthType: "bearer",

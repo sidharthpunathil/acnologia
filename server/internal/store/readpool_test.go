@@ -18,6 +18,7 @@ import (
 // read through the read pool, with no wait in between. Each case runs many
 // times so a stale reader connection would show.
 func TestReadPoolSeesWritesAtOnce(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	svc, err := s.CreateService(ctx, &Service{Slug: "svc", Name: "Svc", Provider: "custom", BaseURL: "http://127.0.0.1:1",
@@ -108,6 +109,7 @@ func TestReadPoolSeesWritesAtOnce(t *testing.T) {
 // Pausing or revoking a share is seen by the next read of the share and of
 // its backing app.
 func TestReadPoolSeesSharePause(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	for i := 0; i < 20; i++ {
@@ -154,6 +156,7 @@ func itoa(i int) string { return strconv.Itoa(i) }
 // Reads made inside a transaction run on that transaction and see its own
 // uncommitted writes; the read pool sees them only after the commit.
 func TestReadsInTransactionStayOnIt(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a, err := s.CreateApp(ctx, &App{Name: "before", Mode: "both", Active: true}, "h")
@@ -186,6 +189,7 @@ func TestReadsInTransactionStayOnIt(t *testing.T) {
 // A write sent to the read pool fails with SQLITE_READONLY, both plain and
 // through a prepared statement.
 func TestReadPoolRejectsWrites(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	check := func(err error) {
@@ -206,6 +210,7 @@ func TestReadPoolRejectsWrites(t *testing.T) {
 // The database, its WAL and its shared memory file stay owner only once both
 // pools are open, and Close closes them.
 func TestOpenKeepsFilesPrivate(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("no unix modes")
 	}

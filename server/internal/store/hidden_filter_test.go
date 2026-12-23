@@ -41,6 +41,7 @@ func rowsOf(t *testing.T, s *Store, q string, args ...any) []string {
 // longer exist; it drops events of hidden keys. Checked on every query that
 // uses it, and through the store methods with includeHidden true and false.
 func TestNotHiddenMatchesOldFilter(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	svc := testService(t, s)

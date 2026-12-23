@@ -59,6 +59,7 @@ func activeSupers(m []modelUser) int {
 // (checked against a model: only a write that would leave none is
 // refused) or all at once.
 func TestPropAtLeastOneActiveSuperadmin(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	check := func(rt *rapid.T, when string) {
@@ -145,6 +146,7 @@ func TestPropAtLeastOneActiveSuperadmin(t *testing.T) {
 // changer's own session, and disables, and the sessions SessionUser
 // accepts are exactly the ones the model says are live.
 func TestPropPasswordChangeEndsOtherSessions(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	round := 0

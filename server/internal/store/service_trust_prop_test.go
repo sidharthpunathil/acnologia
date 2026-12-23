@@ -13,6 +13,7 @@ import (
 // sync) never bring back trust an untrust took away, nor take away trust a
 // superadmin gave since.
 func TestPropServiceTrustSurvivesStaleEdits(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	n := 0

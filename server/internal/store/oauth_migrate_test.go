@@ -11,6 +11,7 @@ import (
 // both tables and keeps every grant and token: a connection made before it
 // keeps working, and a grant with no app can be stored after it.
 func TestMigrateOAuthControlKeepsConnections(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openBaseline(dir)
 	if err != nil {

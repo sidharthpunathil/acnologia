@@ -20,6 +20,7 @@ func addProxyEvent(t *testing.T, s *Store, ts time.Time, kind string, sid int64,
 // and Acnologia's own refusals are not counted, and folding again adds
 // only new events.
 func TestFoldEndpointStats(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	sv, err := s.CreateService(ctx, &Service{Slug: "svc", Name: "Svc", Provider: "serpapi", BaseURL: "https://x.io", AuthType: "query", AuthName: "k", Strategy: "round_robin"})
@@ -114,6 +115,7 @@ func TestFoldEndpointStats(t *testing.T) {
 // that failed on this side (the caller left, a blocked address), an old
 // error event without the call in it, and other error events do not.
 func TestFoldCountsTransportFailures(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	sv, err := s.CreateService(ctx, &Service{Slug: "svc", Name: "Svc", Provider: "serpapi", BaseURL: "https://x.io", AuthType: "query", AuthName: "k", Strategy: "round_robin"})
@@ -149,6 +151,7 @@ func TestFoldCountsTransportFailures(t *testing.T) {
 }
 
 func TestProxyVerdict(t *testing.T) {
+	t.Parallel()
 	cases := map[int][2]bool{200: {true, false}, 302: {true, false}, 400: {false, false}, 401: {false, false}, 404: {false, false},
 		405: {false, true}, 422: {false, false}, 429: {false, true}, 500: {false, true}, 503: {false, true}, 0: {false, false}}
 	for code, want := range cases {
@@ -163,6 +166,7 @@ func TestProxyVerdict(t *testing.T) {
 }
 
 func TestHistPercentile(t *testing.T) {
+	t.Parallel()
 	h := make(hist, len(latencyBounds)+1)
 	for i := 0; i < 90; i++ {
 		h[latencyBucket(100)]++
@@ -184,6 +188,7 @@ func TestHistPercentile(t *testing.T) {
 // TestExampleResponseScrubbed: a stored sample never holds the key in any
 // spelling, is cut to SampleMax, and keeps the JSON shape.
 func TestExampleResponseScrubbed(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	key := "sk-live/abcdefghijklmnop1234"

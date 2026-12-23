@@ -38,6 +38,7 @@ func syncLike(ctx context.Context, s *Store, id int64, prev *ServiceMCP, names [
 // A sync that read the tools before an override changed and saves after
 // keeps the new override, and a tool new to the service keeps its own.
 func TestServiceMCPSyncKeepsLaterOverride(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	id := mcpTestService(t, s)
@@ -85,6 +86,7 @@ func TestServiceMCPSyncKeepsLaterOverride(t *testing.T) {
 // Syncs and override changes racing on one service: every override set
 // survives, and no sync's tools are lost to an override write.
 func TestServiceMCPOverrideRace(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	id := mcpTestService(t, s)

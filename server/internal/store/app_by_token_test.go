@@ -25,6 +25,7 @@ func twoStepAppByToken(s *Store, ctx context.Context, hash string) (*App, *AppTo
 }
 
 func TestAppByTokenMatchesTwoStepRead(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	u, err := s.CreateUser(ctx, "owner@example.com", "Owner", "x", RoleAdmin)

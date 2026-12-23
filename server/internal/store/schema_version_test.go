@@ -77,6 +77,7 @@ func addService(t *testing.T, s *Store) {
 }
 
 func TestFreshDatabaseGetsLatestVersion(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := Open(dir)
 	if err != nil {
@@ -94,6 +95,7 @@ func TestFreshDatabaseGetsLatestVersion(t *testing.T) {
 // A database made before versioning (user_version 0, and here missing a
 // column the baseline adds) gets the baseline and keeps its rows.
 func TestPreVersioningDatabaseUpgrades(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := Open(dir)
 	if err != nil {
@@ -128,6 +130,7 @@ func TestPreVersioningDatabaseUpgrades(t *testing.T) {
 }
 
 func TestNewerDatabaseIsRefused(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := Open(dir)
 	if err != nil {
@@ -171,6 +174,7 @@ func TestNewerDatabaseIsRefused(t *testing.T) {
 }
 
 func TestNumberedStepRunsOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	runs := make([]int, 2)
 	steps := countingSteps(2, runs)
@@ -197,6 +201,7 @@ func TestNumberedStepRunsOnce(t *testing.T) {
 
 // A failing step rolls back the steps before it and leaves the version.
 func TestFailedStepRollsBack(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openBaseline(dir)
 	if err != nil {
@@ -220,6 +225,7 @@ func TestFailedStepRollsBack(t *testing.T) {
 }
 
 func TestUpgradeCopiesAreTakenAndPruned(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	runs := make([]int, 4)
 	all := countingSteps(4, runs)

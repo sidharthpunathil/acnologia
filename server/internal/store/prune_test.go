@@ -10,6 +10,7 @@ import (
 // Prune deletes in batches until nothing old is left, across several
 // batches, and keeps everything newer.
 func TestPruneBatches(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	svc, err := s.CreateService(ctx, &Service{Slug: "svc", Name: "Svc", Provider: "custom", BaseURL: "http://127.0.0.1:1",
@@ -77,6 +78,7 @@ func TestPruneBatches(t *testing.T) {
 // Prune drops OAuth clients nothing refers to once they are a day old, and
 // keeps fresh ones and any a connection or a code names.
 func TestPruneOAuthClients(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	u, err := s.CreateUser(ctx, "owner@x.io", "Owner", "h", RoleSuperadmin)
@@ -125,6 +127,7 @@ func TestPruneOAuthClients(t *testing.T) {
 
 // The WAL check on the prune tick finds the WAL next to the database.
 func TestWarnLargeWALFindsFile(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	var file string
 	if err := s.DB.QueryRow(`SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&file); err != nil || file == "" {
@@ -139,6 +142,7 @@ func TestWarnLargeWALFindsFile(t *testing.T) {
 // Prune drops caller tag and token usage older than the longest window
 // anything reads, and keeps this month and the last 366 days.
 func TestPruneTagUsage(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a, err := s.CreateApp(ctx, &App{Name: "a", Mode: "both", Active: true}, "h")

@@ -13,6 +13,7 @@ import (
 // ran in one transaction the column stayed, the next start took the column
 // as done and skipped the backfill, and the share was refused every service.
 func TestMigrateFailureRollsBackEverything(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openBaseline(dir)
 	if err != nil {
@@ -63,6 +64,7 @@ func TestMigrateFailureRollsBackEverything(t *testing.T) {
 
 // An upgrade from before multi token support keeps the app's token working.
 func TestMigrateLegacyAppToken(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openBaseline(dir)
 	if err != nil {

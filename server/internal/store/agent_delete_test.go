@@ -7,6 +7,7 @@ import (
 )
 
 func TestDeleteAndClearRuns(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	mk := func(status string) int64 {

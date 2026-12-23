@@ -9,6 +9,7 @@ import (
 // sequential strategy, and so does the seeded provider's default; a strategy
 // chosen on purpose stays.
 func TestMigrateElevenLabsSequential(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openBaseline(dir)
 	if err != nil {
