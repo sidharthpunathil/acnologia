@@ -200,8 +200,15 @@ func AutoApply(d Diff, cur, next []providers.Offer, domains []string) (bool, str
 	for _, o := range cur {
 		old[offerKey(o)] = o
 	}
+	// Two proposed offers with one name (cleaning turns a zero width space
+	// into a space, so two names validation told apart can become one)
+	// would be checked against the last and published as the first, so
+	// they wait for review.
 	nu := map[string]providers.Offer{}
 	for _, o := range next {
+		if _, dup := nu[offerKey(o)]; dup {
+			return false, fmt.Sprintf("the check names the offer %q twice", o.Name)
+		}
 		nu[offerKey(o)] = o
 	}
 	for _, c := range d.Changed {
