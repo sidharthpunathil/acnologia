@@ -95,6 +95,7 @@ file in the next section.
 | `internal/egress` | Routes upstream traffic through HTTP, HTTPS or SOCKS5 proxies, per key or per service. Upstream transports keep up to 256 idle connections per host and resume TLS sessions, so a burst to one provider reuses connections instead of redialing. |
 | `internal/notify` | Delivers pool and sharing events to webhooks: Slack, Discord, Telegram or signed JSON. |
 | `internal/worker` | The background loops. See [Background work](#background-work). |
+| `internal/storetest` | Test only: a fresh store and catalog for each test, copied from one database the schema steps and the built-in providers were written to once per test binary. See [development](development.md#keeping-the-server-tests-fast). |
 | `internal/ctl` | The admin API command line client, built as `acn` and as `acnologia ctl`. |
 | `internal/mcpbridge` | The stdio to HTTP MCP loop shared by `acnologia mcp` and `acn mcp`, plus the control MCP tool filters (`--groups`, `--exclude`, `--read-only`, `--confirm`). |
 | `internal/apierr`, `internal/clientip`, `internal/keyscrub`, `internal/tokenmeter` | Leaf code taken out of `internal/api`: the error registry and envelope, client IP parsing, key scrubbing and token metering. See [Package layout](#package-layout). |
@@ -465,7 +466,9 @@ each app, which leases hold a slot, and the wait queue of each busy service
 (`fair.go`). Acnologia runs as a single instance, and on boot it rebuilds
 lease slots from the open leases in the database (`RestoreLeases`). The
 response cache (`internal/respcache`) and the circuit breakers also live in
-memory and start empty. Idempotency records and key affinities are in the
+memory and start empty, and so do the Assistant's running turns, the one time
+app tokens waiting for their owner and the per thread request locks, which
+are fields of the `Server` (`assistant.go`). Idempotency records and key affinities are in the
 database, so they survive a restart and do not depend on the cache.
 
 ## Waiting for a key
