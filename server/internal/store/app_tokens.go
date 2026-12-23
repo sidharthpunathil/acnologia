@@ -263,23 +263,36 @@ func (s *Store) RevokeOtherAppTokens(ctx context.Context, appID, keepID int64) (
 }
 
 // appByTokenQ reads a token and its app in one statement, so both come
-// from one snapshot and auth costs one read instead of two.
-var appByTokenQ = `SELECT ` + appTokenCols + `, ` + appColsAs("a") + `
+// from one snapshot and auth costs one read instead of two. The last column
+// is when the app's token count next changes by itself: the earliest expiry
+// of its tokens still counted.
+var appByTokenQ = `SELECT ` + appTokenCols + `, ` + appColsAs("a") + `,
+(SELECT MIN(te.expires_at) FROM app_tokens te WHERE te.app_id=a.id AND te.revoked_at IS NULL AND te.expires_at>CAST(strftime('%s','now') AS INTEGER))
 FROM app_tokens t LEFT JOIN users u ON u.id=t.created_by JOIN apps a ON a.id=t.app_id WHERE t.hash=? AND a.deleted_at IS NULL`
 
 // AppByToken finds the app a token hash belongs to, and the token itself.
 // It returns revoked and expired tokens too, and inactive apps; the caller
-// decides. Nothing is cached: every request reads the token and app state.
+// decides. The answer is cached until the next write to apps, app_tokens
+// or users (authcache.go), so a revoke, an expiry or a disabled app is
+// seen by the very next request. Unknown hashes are not cached.
 func (s *Store) AppByToken(ctx context.Context, hash string) (*App, *AppToken, error) {
+	r, err := cached(s.watch, watchApps, &s.caches.tokens, hash, tokenRead.clone, func() (tokenRead, int64, error) {
+		return s.readAppByToken(ctx, hash)
+	})
+	return r.a, r.t, err
+}
+
+func (s *Store) readAppByToken(ctx context.Context, hash string) (tokenRead, int64, error) {
 	var ts tokenScan
 	var as appScan
-	if err := s.r.QueryRowContext(ctx, appByTokenQ, hash).Scan(append(ts.dests(), as.dests()...)...); err != nil {
-		return nil, nil, notFound(err)
+	var until sql.NullInt64
+	if err := s.r.QueryRowContext(ctx, appByTokenQ, hash).Scan(append(append(ts.dests(), as.dests()...), &until)...); err != nil {
+		return tokenRead{}, 0, notFound(err)
 	}
 	t, a := ts.finish(), as.finish()
 	a.TokenID = t.ID
 	a.TokenReadOnly = t.ReadOnly
-	return a, t, nil
+	return tokenRead{a, t}, until.Int64, nil
 }
 
 // TokenTouchInterval is how often a token's last_used_at (and its app's) is

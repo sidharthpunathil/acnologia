@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/redact"
 )
@@ -40,6 +40,10 @@ type Store struct {
 	red atomic.Pointer[redact.Redactor]
 	// scopes caches share key scopes by app (see keyscope.go).
 	scopes scopeCache
+	// watch follows what the writer changes, and caches holds the hot reads
+	// it keeps valid (see watch.go and authcache.go).
+	watch  *changeWatch
+	caches readCaches
 	// schemaVersion is the database's PRAGMA user_version once open.
 	schemaVersion int
 	// lock is the data dir lock (lock.go), held until Close.
@@ -265,7 +269,6 @@ func DBFileIn(dataDir string) string {
 // page cache (commonPragmas). Writes stay on exactly one connection.
 var readPoolSize = max(4, runtime.GOMAXPROCS(0))
 
-
 // Options are the choices the server makes when it opens the store. The
 // zero value is what tests and tools want: no copy before an upgrade.
 type Options struct {
@@ -301,10 +304,14 @@ func open(dataDir string, opts Options, steps []migration) (_ *Store, err error)
 	file := DBFileIn(dataDir)
 	path := filepath.Join(dataDir, file)
 	slog.Info("opening database", "path", path)
-	db, err := sql.Open("sqlite", writerDSN(path))
+	// The writer reports every row it changes, so the read caches never
+	// serve a changed row (watch.go).
+	watch := &changeWatch{}
+	conn, err := sqlite.NewConnector(writerDSN(path))
 	if err != nil {
 		return nil, err
 	}
+	db := sql.OpenDB(watchConnector{base: conn, w: watch})
 	// One writer keeps SQLite simple and avoids SQLITE_BUSY under load.
 	db.SetMaxOpenConns(1)
 	version, err := migrateAtomically(db, path, opts, steps)
@@ -337,7 +344,7 @@ func open(dataDir string, opts Options, steps []migration) (_ *Store, err error)
 	}
 	chmodDB(dataDir, file)
 	w := newStmtCache(db)
-	return &Store{DB: db, rd: rd, w: w, r: newStmtCache(rd), gw: newGroupWriter(db, w), schemaVersion: version, lock: lock}, nil
+	return &Store{DB: db, rd: rd, w: w, r: newStmtCache(rd), gw: newGroupWriter(db, w), watch: watch, schemaVersion: version, lock: lock}, nil
 }
 
 // chmodDB keeps the database and its WAL and shared memory files owner only.
