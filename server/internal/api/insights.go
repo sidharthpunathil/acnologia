@@ -43,19 +43,35 @@ func (s *Server) listAllKeys(w http.ResponseWriter, r *http.Request) {
 	rows := []keyRow{}
 	// Members cannot see or search who a key belongs to.
 	canSeeAccounts := userFrom(r).Role.AtLeast(store.RoleAdmin)
-	for _, sv := range svcs {
-		if wantSvc != 0 && sv.ID != wantSvc {
-			continue
-		}
-		keys, err := s.Store.ListKeys(ctx, sv.ID, isSuper(r))
+	// Every key in two queries, then in-flight counts, sharing and twins
+	// for all of them at once, rather than a round of queries per service.
+	var byService map[int64][]*store.Key
+	if wantSvc != 0 {
+		keys, err := s.Store.ListKeys(ctx, wantSvc, isSuper(r))
 		if err != nil {
 			writeStoreErr(w, err)
 			return
 		}
-		s.fillInFlight(keys...)
-		s.fillSharing(r, keys...)
-		_ = s.Store.FillTwins(ctx, keys, isSuper(r))
-		maskAccounts(r, keys...)
+		byService = map[int64][]*store.Key{wantSvc: keys}
+	} else if byService, err = s.Store.ListKeysByService(ctx, isSuper(r)); err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	svcByID := make(map[int64]*store.Service, len(svcs))
+	listed := []*store.Key{}
+	for _, sv := range svcs {
+		svcByID[sv.ID] = sv
+		listed = append(listed, byService[sv.ID]...)
+	}
+	s.fillInFlightWith(svcByID, listed...)
+	s.fillSharing(r, listed...)
+	_ = s.Store.FillTwins(ctx, listed, isSuper(r))
+	maskAccounts(r, listed...)
+	for _, sv := range svcs {
+		if wantSvc != 0 && sv.ID != wantSvc {
+			continue
+		}
+		keys := byService[sv.ID]
 		hc := providers.Get(sv.Provider).Health != nil
 		for _, k := range keys {
 			if wantValidity != "" && k.Validity != wantValidity {

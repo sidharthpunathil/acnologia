@@ -90,6 +90,13 @@ func KeySourceFor(ctx context.Context, st *store.Store, svc *store.Service) (*st
 	if err := st.FillStats(ctx, svcs, false, nil); err != nil {
 		return nil, err
 	}
+	return KeySourceAmong(svc, svcs), nil
+}
+
+// KeySourceAmong is KeySourceFor over services already listed with their
+// stats filled as KeySourceFor fills them (no hidden keys, no in-flight
+// counts), so a caller asking for many services lists them once.
+func KeySourceAmong(svc *store.Service, svcs []*store.Service) *store.Service {
 	var best *store.Service
 	for _, c := range svcs {
 		if c.KeySourceID != nil || c.KeyCounts.Total-c.KeyCounts.Shared == 0 || !CanShareKeys(svc, c) {
@@ -99,7 +106,7 @@ func KeySourceFor(ctx context.Context, st *store.Store, svc *store.Service) (*st
 			best = c
 		}
 	}
-	return best, nil
+	return best
 }
 
 // AutoLinkKeys links a service that has no keys yet to the service of the

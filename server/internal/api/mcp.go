@@ -393,6 +393,16 @@ func (s *Server) mcpCall(ctx context.Context, r *http.Request, name string, raw 
 		if err != nil {
 			return nil, err
 		}
+		only := ""
+		if name == "pool_status" {
+			// One service: its stats alone, not every service's. An empty
+			// slug names none.
+			only = args.Service
+			if only == "" {
+				svcs = nil
+			}
+		}
+		svcs = usableServices(a, svcs, only)
 		if err := s.fillAppStats(ctx, a, svcs); err != nil {
 			return nil, err
 		}
