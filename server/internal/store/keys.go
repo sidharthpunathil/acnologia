@@ -352,7 +352,7 @@ func (s *Store) UpdateKey(ctx context.Context, id int64, p KeyPatch) error {
 	}
 	if p.SecretEnc != nil {
 		steps = append(steps, func() error {
-			return set(`secret_enc=?, secret_fp=?, hint=?, status='active', consecutive_fails=0, cooldown_until=NULL, last_error=''`, p.SecretEnc, p.SecretFP, p.Hint)
+			return set(`secret_enc=?, secret_fp=?, hint=?, status='active', consecutive_fails=0, cooldown_until=NULL, last_error='', peer_paused=0`, p.SecretEnc, p.SecretFP, p.Hint)
 		})
 	}
 	if p.Tier != nil {
@@ -366,10 +366,12 @@ func (s *Store) UpdateKey(ctx context.Context, id int64, p KeyPatch) error {
 	}
 	if p.Status != nil {
 		steps = append(steps, func() error {
+			// A person's status is theirs: a peer sync's resume no longer
+			// touches it (peer_paused).
 			if *p.Status == StatusActive {
-				return set(`status='active', cooldown_until=NULL, consecutive_fails=0`)
+				return set(`status='active', cooldown_until=NULL, consecutive_fails=0, peer_paused=0`)
 			}
-			return set(`status=?`, *p.Status)
+			return set(`status=?, peer_paused=0`, *p.Status)
 		})
 	}
 	if p.Weight != nil {

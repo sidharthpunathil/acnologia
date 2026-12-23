@@ -290,7 +290,11 @@ func (s *Server) handoverKeys(ctx context.Context, sh *store.Share) (peer.Handov
 		if err != nil {
 			return out, err
 		}
-		res := store.ResolveHandoverScope(sc, keys, appID, sh.IncludeHidden && sv.TargetTrusted, given)
+		trashed, err := s.Store.TrashedKeyIDs(ctx, sv.ID)
+		if err != nil {
+			return out, err
+		}
+		res := store.ResolveHandoverScope(sc, keys, appID, sh.IncludeHidden && sv.TargetTrusted, given, trashed)
 		out.Services = append(out.Services, peer.HandoverService{Slug: sv.Slug, Name: sv.Name, Provider: sv.Provider,
 			BaseURL: sv.BaseURL, AuthType: sv.AuthType, AuthName: sv.AuthName})
 		for _, k := range keys {

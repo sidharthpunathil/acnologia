@@ -1,6 +1,7 @@
 package peer
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -82,12 +83,13 @@ const (
 )
 
 // DefaultClient is SafeClient for untrusted links and a plain client for
-// trusted ones.
+// trusted ones. Neither follows a redirect: every call carries a share
+// token or a signed request (noRedirects).
 func DefaultClient(trusted bool) *http.Client {
 	if trusted {
-		return &http.Client{Timeout: 20 * time.Second}
+		return noRedirects(&http.Client{Timeout: 20 * time.Second})
 	}
-	return catalog.SafeClient(20 * time.Second)
+	return noRedirects(catalog.SafeClient(20 * time.Second))
 }
 
 func (y *Syncer) client(trusted bool) *http.Client {
@@ -268,31 +270,40 @@ func (y *Syncer) MarkRemoteState(ctx context.Context, linkID int64, state string
 
 // setStatus moves a link to paused, expired or revoked and disables its
 // services at once. Revoked also deletes the token and the keys holding it.
+// When handed over keys cannot be deleted it changes nothing and fails, so
+// the next sync tries again; their lease still ends them.
 func (y *Syncer) setStatus(ctx context.Context, link *store.PeerLink, state string) (*store.PeerLink, error) {
 	now := time.Now().UTC()
 	if link.Mode == ModeHandover {
 		// Pause, expiry and revoke all delete handed over keys; resume hands
 		// them over again.
-		y.wipeLink(ctx, link, "share "+state+" by "+link.PeerName)
+		if _, err := y.wipeLink(ctx, link, "share "+state+" by "+link.PeerName); err != nil {
+			return nil, err
+		}
 	}
 	for _, id := range link.Services {
 		if link.Mode == ModeHandover {
 			break
 		}
 		if state == LinkRevoked {
-			_ = y.Store.DeleteServiceKeys(ctx, id)
+			if err := y.Store.DeleteServiceKeys(ctx, id); err != nil {
+				return nil, err
+			}
 		} else {
 			_ = y.Store.SetServiceKeysStatus(ctx, id, store.StatusDisabled, "share "+state+" by "+link.PeerName)
 		}
 	}
-	link.Status, link.LastSyncAt, link.LastError = state, &now, ""
-	if err := y.Store.SavePeerLinkState(ctx, link); err != nil {
-		return nil, err
-	}
 	if state == LinkRevoked {
+		// The status and the token go in one write, first: a link that says
+		// revoked never still holds its token.
 		if err := y.Store.ClearPeerLinkToken(ctx, link.ID, LinkRevoked); err != nil {
 			return nil, err
 		}
+		link.TokenEnc = nil
+	}
+	link.Status, link.LastSyncAt, link.LastError = state, &now, ""
+	if err := y.Store.SavePeerLinkState(ctx, link); err != nil {
+		return nil, err
 	}
 	return y.Store.GetPeerLink(ctx, link.ID)
 }
@@ -307,9 +318,13 @@ func (y *Syncer) Disconnect(ctx context.Context, id int64) (*store.PeerLink, err
 		return nil, err
 	}
 	// Handed over keys go before the owner hears about it, so "left" on
-	// the owner means they are gone.
+	// the owner means they are gone. If they cannot go, nothing changes:
+	// the link keeps its token and the owner is not told.
 	if link.Mode == ModeHandover {
-		y.wipeLink(ctx, link, WipeDisconnected)
+		if _, err := y.wipeLink(ctx, link, WipeDisconnected); err != nil {
+			y.mu.Unlock()
+			return nil, err
+		}
 	}
 	token := ""
 	if len(link.TokenEnc) > 0 {
@@ -317,7 +332,10 @@ func (y *Syncer) Disconnect(ctx context.Context, id int64) (*store.PeerLink, err
 	}
 	if link.Mode != ModeHandover {
 		for _, sid := range link.Services {
-			_ = y.Store.DeleteServiceKeys(ctx, sid)
+			if err := y.Store.DeleteServiceKeys(ctx, sid); err != nil {
+				y.mu.Unlock()
+				return nil, err
+			}
 		}
 	}
 	err = y.Store.ClearPeerLinkToken(ctx, id, LinkDisconnected)
@@ -382,8 +400,9 @@ func (y *Syncer) apply(ctx context.Context, link *store.PeerLink, token string, 
 		y.mu.Unlock()
 		return err
 	}
-	if cur.Status == LinkDisconnected || cur.Status == LinkRevoked {
-		// Disconnected or revoked while the owner answered: leave it so.
+	if cur.Status == LinkDisconnected || cur.Status == LinkRevoked || !bytes.Equal(cur.TokenEnc, link.TokenEnc) {
+		// Disconnected, revoked or given a new token while the owner
+		// answered: the answer is for a link that is gone. Leave it so.
 		y.mu.Unlock()
 		return nil
 	}
@@ -407,6 +426,12 @@ func (y *Syncer) applyLocked(ctx context.Context, link *store.PeerLink, token st
 	var fu syncFollowUp
 	prevActive := link.Status == LinkActive
 	status := manifestStatus(m)
+	if status == LinkRevoked {
+		// Revoked is for good: the token and every key holding it go now,
+		// as when a proxied call hears it.
+		_, err := y.setStatus(ctx, link, LinkRevoked)
+		return fu, err
+	}
 	if len(m.Services) > maxManifestEntries {
 		problems = append(problems, fmt.Sprintf("the owner shares %d services; only the first %d are taken", len(m.Services), maxManifestEntries))
 		m.Services = m.Services[:maxManifestEntries]
@@ -476,17 +501,12 @@ func (y *Syncer) saveApplied(ctx context.Context, link *store.PeerLink, m *Manif
 	return y.Store.SavePeerLinkState(ctx, link)
 }
 
+// keysDisabled reports whether a service has keys a resume turns on: ones
+// a sync paused or the pool marked invalid. A key a person disabled is not
+// the sync's to turn on.
 func (y *Syncer) keysDisabled(ctx context.Context, serviceID int64) bool {
-	keys, err := y.Store.ListKeys(ctx, serviceID, true)
-	if err != nil {
-		return false
-	}
-	for _, k := range keys {
-		if k.Status == store.StatusDisabled || k.Status == store.StatusInvalid {
-			return true
-		}
-	}
-	return false
+	need, err := y.Store.ServiceKeysNeedResume(ctx, serviceID)
+	return err == nil && need
 }
 
 func (y *Syncer) createService(ctx context.Context, link *store.PeerLink, ms ManifestService, token string) (int64, error) {

@@ -1099,7 +1099,7 @@ What to do: Ask the owner for a new share or claim link.
 
 HTTP 403. Retry: no, not without a change.
 
-The key is a share token from another server and is never revealed.
+The key is a share token from another server: it is never revealed, and its secret, hidden flag and egress cannot change here.
 
 What to do: Use the service through the proxy.
 

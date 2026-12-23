@@ -74,7 +74,7 @@ func call(ctx context.Context, c *http.Client, method, url, token string, in, ou
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := c.Do(req)
+	resp, err := noRedirects(c).Do(req)
 	if err != nil {
 		return fmt.Errorf("could not reach the other server: %w", stripURL(err))
 	}
@@ -106,6 +106,17 @@ func call(ctx context.Context, c *http.Client, method, url, token string, in, ou
 		return errors.New("the other server's answer is not what Acnologia expects")
 	}
 	return nil
+}
+
+// noRedirects is c with redirects off. Every call to another server
+// carries a share token, a signed invite or a signed revoke, and Go keeps
+// the Authorization header on a redirect to the same host on another port
+// or to a subdomain, and replays a 307 or 308 body anywhere. A redirect
+// answer is a RemoteError instead, whoever built the client.
+func noRedirects(c *http.Client) *http.Client {
+	cp := *c
+	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &cp
 }
 
 // stripURL keeps transport errors short; they never carry a token, but the
@@ -167,7 +178,7 @@ func FetchProviderLogo(ctx context.Context, c *http.Client, base, token, slug st
 		return nil, "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := c.Do(req)
+	resp, err := noRedirects(c).Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("could not reach the other server: %w", stripURL(err))
 	}

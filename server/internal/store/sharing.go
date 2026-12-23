@@ -380,6 +380,12 @@ func (s *Store) ListShares(ctx context.Context) ([]*Share, error) {
 // UpdateShare saves a share's editable fields and mirrors them onto the
 // backing app: allowed services, hidden key access, name and limits. An
 // expired share whose expiry moved into the future becomes active again.
+//
+// The status is never taken from sh, which the caller read earlier: a
+// revoke, redeem or claim may have landed since. It is read here, in the
+// transaction, so a revoked share stays revoked (ErrShareRevoked), a
+// redeemed one never goes back to pending, and the app is on only for the
+// status stored now.
 func (s *Store) UpdateShare(ctx context.Context, sh *Share) error {
 	svcs, _ := json.Marshal(nonNil(sh.Services))
 	provs, _ := json.Marshal(nonNil(sh.Providers))
@@ -388,24 +394,40 @@ func (s *Store) UpdateShare(ctx context.Context, sh *Share) error {
 		return err
 	}
 	defer tx.Rollback()
-	status := sh.Status
+	sh.normalize()
+	var status, mode, oldIDs string
+	var claimed sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT status, mode, claimed_at, service_ids FROM shares WHERE id=?`, sh.ID).Scan(&status, &mode, &claimed, &oldIDs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if status == ShareRevoked {
+		return ErrShareRevoked
+	}
 	if status == ShareExpired && !sh.Expired(time.Now()) {
 		status = ShareActive
-	}
-	sh.normalize()
-	var oldIDs string
-	if err := tx.QueryRowContext(ctx, `SELECT service_ids FROM shares WHERE id=?`, sh.ID).Scan(&oldIDs); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
 	}
 	ids, err := bindServiceIDs(ctx, tx, sh.Services, decodeServiceIDs(oldIDs))
 	if err != nil {
 		return err
 	}
-	// The mode is fixed once redeemed: only a pending share's mode changes.
-	if _, err := tx.ExecContext(ctx, `UPDATE shares SET name=?, note=?, services=?, providers=?, include_hidden=?, expires_at=?, status=?, key_scopes=?,
-		mode=CASE WHEN status='pending' THEN ? ELSE mode END, lease_sec=?, end_action=?, private_network=?, label=?, email=?, service_ids=?, max_claims=? WHERE id=?`,
+	// The mode is fixed once redeemed or claimed: only a pending share's
+	// mode changes.
+	res, err := tx.ExecContext(ctx, `UPDATE shares SET name=?, note=?, services=?, providers=?, include_hidden=?, expires_at=?, status=?, key_scopes=?,
+		mode=CASE WHEN status='pending' AND redeemed_at IS NULL AND claimed_at IS NULL THEN ? ELSE mode END,
+		lease_sec=?, end_action=?, private_network=?, label=?, email=?, service_ids=?, max_claims=? WHERE id=? AND status<>?`,
 		sh.Name, sh.Note, string(svcs), string(provs), b2i(sh.IncludeHidden), fromTime(sh.ExpiresAt), status, encodeScopes(sh.KeyScopes),
-		sh.Mode, sh.LeaseSec, sh.EndAction, b2i(sh.PrivateNetwork), sh.Label, sh.Email, ids, sh.MaxClaims, sh.ID); err != nil {
+		sh.Mode, sh.LeaseSec, sh.EndAction, b2i(sh.PrivateNetwork), sh.Label, sh.Email, ids, sh.MaxClaims, sh.ID, ShareRevoked)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrShareRevoked
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT mode FROM shares WHERE id=?`, sh.ID).Scan(&mode); err != nil {
 		return err
 	}
 	if sh.AppID != nil {
@@ -416,10 +438,9 @@ func (s *Store) UpdateShare(ctx context.Context, sh *Share) error {
 			return *p
 		}
 		l := sh.Limits
-		active := status == ShareActive || status == SharePending
 		if _, err := tx.ExecContext(ctx, `UPDATE apps SET name=?, allowed_services=?, lease_hidden=?, active=?,
 			daily_requests=?, monthly_requests=?, daily_budget=?, monthly_budget=? WHERE id=?`,
-			"Share: "+sh.Name, shareAllowed(sh.Services), b2i(sh.IncludeHidden), b2i(active),
+			"Share: "+sh.Name, shareAllowed(sh.Services), b2i(sh.IncludeHidden), b2i(shareAppActive(status, mode, claimed.Valid)),
 			fromInt(l.DailyRequests), fromInt(l.MonthlyRequests), f(l.DailyBudget), f(l.MonthlyBudget), *sh.AppID); err != nil {
 			return err
 		}
@@ -428,9 +449,19 @@ func (s *Store) UpdateShare(ctx context.Context, sh *Share) error {
 		return err
 	}
 	s.invalidateScopes()
-	sh.Status = status
+	sh.Status, sh.Mode = status, mode
 	sh.serviceIDs = decodeServiceIDs(ids)
 	return nil
+}
+
+// shareAppActive is whether a share's backing app is on in a status. A
+// claimed reveal share's app stays off: its keys were shown once and it
+// never has a token.
+func shareAppActive(status, mode string, claimed bool) bool {
+	if mode == ShareModeReveal && claimed {
+		return false
+	}
+	return status == ShareActive || status == SharePending
 }
 
 // SetShareInvite replaces a pending share's invite.
@@ -525,9 +556,9 @@ func (s *Store) SetShareStatus(ctx context.Context, id, status string) (*Share, 
 		return nil, err
 	}
 	defer tx.Rollback()
-	var cur string
-	var app sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT status, app_id FROM shares WHERE id=?`, id).Scan(&cur, &app)
+	var cur, mode string
+	var app, claimed sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT status, mode, app_id, claimed_at FROM shares WHERE id=?`, id).Scan(&cur, &mode, &app, &claimed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -548,7 +579,7 @@ func (s *Store) SetShareStatus(ctx context.Context, id, status string) (*Share, 
 		return nil, err
 	}
 	if app.Valid {
-		active := status == ShareActive
+		active := status == ShareActive && shareAppActive(status, mode, claimed.Valid)
 		if _, err := tx.ExecContext(ctx, `UPDATE apps SET active=? WHERE id=?`, b2i(active), app.Int64); err != nil {
 			return nil, err
 		}
@@ -637,15 +668,33 @@ func scanPeerLink(row interface{ Scan(...any) error }) (*PeerLink, error) {
 	return &l, nil
 }
 
-// CreatePeerLink stores a redeemed share's link.
+// peerLinksHighWater keeps a link id from being used twice: keys and
+// services carry it (peer_link_id), and a new link must never own what an
+// old one left behind.
+const peerLinksHighWater = `SELECT MAX(COALESCE((SELECT CAST(v AS INTEGER) FROM meta WHERE k='peer_links_seq'),0),
+	COALESCE((SELECT MAX(id) FROM peer_links),0), COALESCE((SELECT MAX(peer_link_id) FROM keys),0),
+	COALESCE((SELECT MAX(peer_link_id) FROM services),0))`
+
+// CreatePeerLink stores a redeemed share's link, under an id never used
+// before.
 func (s *Store) CreatePeerLink(ctx context.Context, l *PeerLink, createdBy int64) (*PeerLink, error) {
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO peer_links(peer_id,peer_name,peer_url,peer_public_key,remote_share_id,token_enc,status,manifest,prefix,trusted,created_by,created_at,mode)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		l.PeerID, l.PeerName, l.PeerURL, l.PeerPublicKey, l.RemoteShareID, l.TokenEnc, l.Status, "{}", l.Prefix, b2i(l.Trusted), nz(createdBy), now(), linkMode(l.Mode))
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
+	defer tx.Rollback()
+	id, err := nextID(ctx, tx, peerLinksHighWater, "peer_links_seq")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO peer_links(id,peer_id,peer_name,peer_url,peer_public_key,remote_share_id,token_enc,status,manifest,prefix,trusted,created_by,created_at,mode)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		id, l.PeerID, l.PeerName, l.PeerURL, l.PeerPublicKey, l.RemoteShareID, l.TokenEnc, l.Status, "{}", l.Prefix, b2i(l.Trusted), nz(createdBy), now(), linkMode(l.Mode)); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	s.keysChanged()
 	return s.GetPeerLink(ctx, id)
 }
@@ -694,12 +743,35 @@ func (s *Store) ClearPeerLinkToken(ctx context.Context, id int64, status string)
 }
 
 // DeletePeerLink removes a link row. Its local services stay, unlinked.
+// Any key still handed over through it (one a failed wipe left) is wiped
+// in the same transaction: unlinked, it would look like a key of this
+// server and could be shared onward.
 func (s *Store) DeletePeerLink(ctx context.Context, id int64) error {
-	if _, err := s.DB.ExecContext(ctx, `UPDATE services SET peer_link_id=NULL WHERE peer_link_id=?`, id); err != nil {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM peer_links WHERE id=?`, id)
-	return err
+	defer tx.Rollback()
+	ids, err := int64s(ctx, tx, `SELECT id FROM keys WHERE peer_link_id=?`, id)
+	if err != nil {
+		return err
+	}
+	if _, err := wipeKeysTx(ctx, tx, ids); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE services SET peer_link_id=NULL WHERE peer_link_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM peer_links WHERE id=?`, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if len(ids) > 0 {
+		s.keysChanged()
+	}
+	return nil
 }
 
 // SetServicePeer marks a service as made for a peer link's remote service.
@@ -708,14 +780,43 @@ func (s *Store) SetServicePeer(ctx context.Context, serviceID, linkID int64, rem
 	return err
 }
 
-// SetServiceKeysStatus sets the status of every key of a service, clearing
-// cooldowns and errors when it turns them back on.
+// SetServiceKeysStatus pauses or resumes the keys of a peer service for a
+// sync: disabled pauses them, active resumes them. A pause marks the keys it
+// disabled (peer_paused), and a resume turns on only those and keys no one
+// disabled, so a key a person disabled, or the provider banned, stays so
+// until a person changes it. Resuming clears cooldowns and errors.
 func (s *Store) SetServiceKeysStatus(ctx context.Context, serviceID int64, status, lastError string) error {
-	q := `UPDATE keys SET status=?, last_error=? WHERE service_id=?`
+	q := `UPDATE keys SET status=?, last_error=?, peer_paused=1 WHERE service_id=? AND deleted_at IS NULL
+		AND (peer_paused=1 OR status NOT IN ('disabled','banned'))`
 	if status == StatusActive {
-		q = `UPDATE keys SET status=?, last_error=?, cooldown_until=NULL, consecutive_fails=0 WHERE service_id=?`
+		q = `UPDATE keys SET status=?, last_error=?, cooldown_until=NULL, consecutive_fails=0, peer_paused=0 WHERE service_id=? AND deleted_at IS NULL
+			AND (peer_paused=1 OR status NOT IN ('disabled','banned'))`
 	}
 	_, err := s.DB.ExecContext(ctx, q, status, s.Scrub(ctx, lastError), serviceID)
+	return err
+}
+
+// ServiceKeysNeedResume reports whether a peer service has keys a resume
+// would turn on: keys a sync paused, or ones the pool marked invalid.
+func (s *Store) ServiceKeysNeedResume(ctx context.Context, serviceID int64) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM keys WHERE service_id=? AND deleted_at IS NULL
+		AND (peer_paused=1 OR status=?)`, serviceID, StatusInvalid).Scan(&n)
+	return n > 0, err
+}
+
+// migratePeerPausedKeys adds keys.peer_paused, set on the keys a peer sync
+// disabled, so a resume never turns on a key a person disabled. Keys of
+// peer services disabled with a sync's message are marked, so a link paused
+// before the upgrade still resumes.
+func migratePeerPausedKeys(db *sql.DB) error {
+	added, err := addColumn(db, "keys", "peer_paused", "INTEGER NOT NULL DEFAULT 0")
+	if err != nil || !added {
+		return err
+	}
+	_, err = db.Exec(`UPDATE keys SET peer_paused=1 WHERE status='disabled'
+		AND service_id IN (SELECT id FROM services WHERE peer_link_id IS NOT NULL OR provider='acnologia-peer')
+		AND (last_error LIKE 'share % by %' OR last_error LIKE 'no longer shared by %')`)
 	return err
 }
 

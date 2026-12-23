@@ -290,7 +290,7 @@ var registry = map[string]Help{
 		"Ask the owner to extend it or for a new link."),
 	"share_ended": eh(409, false, areaSharing, "The share is paused or has ended, so no new link can be issued.",
 		"Resume the share first."),
-	"share_token": eh(403, false, areaSharing, "The key is a share token from another server and is never revealed.",
+	"share_token": eh(403, false, areaSharing, "The key is a share token from another server: it is never revealed, and its secret, hidden flag and egress cannot change here.",
 		"Use the service through the proxy."),
 	"share_app": eh(409, false, areaSharing, "This app backs a share to another server.",
 		"Manage it on the Sharing page, or pick another app."),

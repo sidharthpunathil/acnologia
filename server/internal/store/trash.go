@@ -48,6 +48,9 @@ const (
 // in the trash. ErrRestoreBlocked means it needs another item restored first
 // (a key whose service is in the trash).
 var (
+	// ErrHandedOverTrash means a key another server handed over was sent to
+	// the trash; it is deleted at once instead.
+	ErrHandedOverTrash = errors.New("a key handed over by another server is deleted, never trashed")
 	ErrRestoreConflict = errors.New("restore conflict")
 	ErrRestoreBlocked  = errors.New("restore blocked")
 )
@@ -147,10 +150,14 @@ func (s *Store) TrashKeyByID(ctx context.Context, id int64, by *User) (*TrashIte
 	var label, hint, slug string
 	var hidden int
 	var sid int64
-	err = tx.QueryRowContext(ctx, `SELECT k.label, k.hint, k.hidden, k.service_id, sv.slug FROM keys k JOIN services sv ON sv.id=k.service_id
-		WHERE k.id=? AND k.deleted_at IS NULL AND sv.deleted_at IS NULL`, id).Scan(&label, &hint, &hidden, &sid, &slug)
+	var link sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT k.label, k.hint, k.hidden, k.service_id, sv.slug, k.peer_link_id FROM keys k JOIN services sv ON sv.id=k.service_id
+		WHERE k.id=? AND k.deleted_at IS NULL AND sv.deleted_at IS NULL`, id).Scan(&label, &hint, &hidden, &sid, &slug, &link)
 	if err != nil {
 		return nil, notFound(err)
+	}
+	if link.Valid {
+		return nil, ErrHandedOverTrash
 	}
 	it := newTrashItem(TrashKey, id, label)
 	it.Hidden, it.Service, it.Hint = hidden == 1, slug, hint
@@ -181,6 +188,18 @@ func (s *Store) TrashServiceByID(ctx context.Context, id int64, by *User) (*Tras
 	}
 	it := newTrashItem(TrashService, id, slug)
 	it.detail.Slug = slug
+	// Keys another server handed over are its own and never go to the
+	// trash: a restore would bring them back past their lease. They go now.
+	handed, err := int64s(ctx, tx, `SELECT id FROM keys WHERE service_id=? AND peer_link_id IS NOT NULL`, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := wipeKeysTx(ctx, tx, handed); err != nil {
+		return nil, err
+	}
+	if len(handed) > 0 {
+		defer s.keysChanged()
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, hidden FROM keys WHERE service_id=? AND deleted_at IS NULL`, id)
 	if err != nil {
 		return nil, err

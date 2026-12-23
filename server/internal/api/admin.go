@@ -826,8 +826,14 @@ func (s *Server) updateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, "invalid", msg)
 		return
 	}
-	if k.IsHandedOver() && (in.Secret != nil || in.Hidden != nil || in.EgressID != nil) {
+	if k.IsHandedOver() && (in.Secret != nil || len(in.Parts) > 0 || in.Hidden != nil || in.EgressID != nil) {
 		writeErr(w, 403, "handed_over", "this key was handed over by another server; its secret, hidden flag and egress cannot change here")
+		return
+	}
+	// A share token is another server's too, and proxy only, even once its
+	// link is gone: unhidden, admins could read and edit it.
+	if sv.Provider == providers.PeerSlug && (in.Secret != nil || len(in.Parts) > 0 || in.Hidden != nil || in.EgressID != nil) {
+		writeErr(w, 403, "share_token", "this key is a share token from another server; its secret, hidden flag and egress cannot change here")
 		return
 	}
 	p := store.KeyPatch{

@@ -707,6 +707,10 @@ section.
 - **Key scopes hold on every pick.** A share limited to up to N keys or a
   picked list never gets a key outside it, through any path: the pool
   applies the scope for the backing app before choosing.
+- **A pause or resume from the owner never overrides a person.** A pause
+  disables the receiver's share token keys and marks them as the sync's; a
+  resume turns on only those, so a key a person on the receiver disabled, or
+  the provider banned, stays so until a person changes it.
 - **A share cannot take keys out of rotation.** A share holder shapes its own
   requests, so an invalid or banned answer to one does not change the key's
   status: the request moves on to another key in scope, and the health check
@@ -748,14 +752,26 @@ section.
   one transaction; the share check runs before the token check, so the next
   request is refused with `share_revoked`. Pause and expiry are checked on every
   request.
+- **Revoke is final.** An edit never takes the share's status from the
+  dashboard's copy: it reads the stored status in its transaction, so an
+  edit saved after a revoke is refused, one saved after a redeem or claim
+  never makes the share pending again (which would let a second invite
+  redeem it), the mode stops changing once the share is redeemed or claimed,
+  and a claimed reveal share's backing app stays off.
 - **Tokens are kept like keys.** The owner stores only the token's hash. The
   receiver stores it encrypted with the master key (in the link and as the
   services' hidden key), it is in the redactor's list, `/keys/{id}/reveal`
-  refuses it, and revoke or disconnect deletes it. `acninv_` codes are a
+  refuses it, its secret, hidden flag and egress cannot change (403
+  `share_token`, so it can never be unhidden to admins), and revoke or
+  disconnect deletes it, also when the owner's manifest says revoked. `acninv_` codes are a
   redactor pattern too, so neither reaches logs, events, audit detail, webhooks
   or Claude.
 - **Outbound calls.** Preview, redeem, sync and leave use `SafeClient` unless the
   superadmin ticked "this server is on my private network" for that link.
+  No server to server call follows a redirect: each carries a share token, a
+  signed invite or a signed revoke, and Go would keep the token on a
+  redirect to another port of the same host and replay a 307 body anywhere.
+  A 3xx answer is a refusal.
   Proxied calls and health checks go to the service's base URL, and for a
   link not on a private network they use a client that refuses non public
   addresses on every dial, so an owner whose host looked public at sync
@@ -820,7 +836,9 @@ docs say so plainly.
   with no network: the worker checks every minute and zeroes the ciphertext
   before deleting the row. So a receiver the owner can no longer reach, or
   that loses the owner, keeps a key at most one lease past the last renewal.
-  The owner stops renewing on pause, expiry, revoke and scope changes.
+  The owner stops renewing on pause, expiry, revoke and scope changes. The
+  owner's record of a lease only moves later, so two overlapping syncs cannot
+  leave it ending before the lease the receiver holds.
 - **Why the push exists.** Revoke (and a timer that revokes) sends a signed
   revoke to the receiver so a cooperating receiver deletes the keys now
   rather than at the next sync or the end of the lease. It is Ed25519 signed
@@ -854,13 +872,15 @@ docs say so plainly.
 - **An up to N scope hands over at most N keys, ever.** A key handed over
   cannot be taken back, so for a handover share a key that leaves rotation
   keeps its place in the scope: the receiver gets a new key only while fewer
-  than N of the keys it was ever given still exist. Deleting a key frees its
-  place.
+  than N of the keys it was ever given still exist. A key in the trash still
+  exists (a restore would bring it back next to its replacement); deleting it
+  for good frees its place.
 - **On the receiver the key stays inside the proxy.** A handed over key is a
   hidden key of a service whose target the owner chose. Local apps use it
   only through the proxy; `/keys/{id}/reveal` refuses it, leases (REST and
   MCP `acnologia_get_key`) refuse it even for apps with `lease_hidden`, it cannot be
-  shared onward (its service is a peer service), and its secret, hidden flag
+  shared onward (its service is a peer service, and a service holding one
+  cannot be shared), and its secret, hidden flag
   and egress, and its service's base URL, auth, provider and egress, cannot
   be changed to send it elsewhere, also in the same request that changes the
   provider. Any local app may proxy it, so the proxy masks the key in
@@ -869,6 +889,12 @@ docs say so plainly.
   these routes. A base URL from an owner that is not on a private network
   must resolve to public addresses, so an owner cannot aim the receiver's
   apps at its internal network.
+- **A handed over key never outlives its link.** It never goes to the trash:
+  trashing its service deletes it at once, as does removing its link from
+  the list. A disconnect, pause or revoke that cannot delete the keys fails
+  and changes nothing, so a disconnect does not tell the owner "left" while
+  the keys remain. Link ids are never used twice, so a later link can never
+  own keys an old one left behind.
 - **The owner's target covers only the owner's keys.** No key can be added
   on the receiver to a service of another server (409 `peer_service`, on the
   add keys route and the MCP `add_keys` tool), so none follows the owner when

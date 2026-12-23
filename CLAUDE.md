@@ -17,8 +17,9 @@ lives, so check there first.
   and path escaped) from relayed headers and bodies, streams included (`api/proxy.go`, `internal/keyscrub`).
 - App tokens never reach a provider: `X-Acnologia-Token`, `acn_token` query params and a Bearer app token are
   stripped before forwarding, with the hop headers (`buildUpstream` in `api/proxy.go`).
-- A request that carries a key never follows a redirect (`CheckRedirect` returns `ErrUseLastResponse` in
-  `api/proxy.go`, `pool/pool.go`, `egress/egress.go`).
+- A request that carries a key, a share token or a signed peer request never follows a redirect (`CheckRedirect`
+  returns `ErrUseLastResponse` in `api/proxy.go`, `pool/pool.go`, `egress/egress.go`, and `noRedirects` in
+  `peer/client.go`).
 - The SSRF checks run in the dialer's `Control` hook on the resolved address of every connection, never on the URL
   alone: `catalog.NoMetadata` for service calls, `catalog.PublicOnly` for peer services, passthrough tunnels and
   `SafeClient` (`catalog/netguard.go`, `catalog/logo.go`).

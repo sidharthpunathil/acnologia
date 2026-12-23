@@ -902,6 +902,8 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 		writeErr(w, 404, "not_found", "not found")
 	case errors.Is(err, store.ErrDuplicate):
 		writeErr(w, 409, "duplicate", "that key already exists in this service")
+	case errors.Is(err, store.ErrShareRevoked):
+		writeErr(w, 409, "share_revoked", "a revoked share cannot change")
 	case err != nil && strings.Contains(err.Error(), "UNIQUE"):
 		writeErr(w, 409, "duplicate", "already exists")
 	default:

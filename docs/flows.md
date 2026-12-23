@@ -1182,14 +1182,17 @@ under those limits and enforces the share's request and budget caps.
   with `X-Acnologia-Share: revoked`. B marks the link revoked as soon as it
   sees that answer (from the proxy or the manifest), deletes the token and
   the services' key, and the services stop. Revoking is final: a revoked
-  share cannot be edited or resumed, so share again with a new invite.
+  share cannot be edited or resumed, even by an edit saved from a copy read
+  before the revoke, so share again with a new invite.
 - **Pause** answers `share_paused` and **expiry** `share_expired`, checked on
   every request. B disables the services' key but keeps the token, and a
-  resume turns the services back on at the next sync.
+  resume turns the services back on at the next sync. A resume turns on only
+  what the pause turned off: a key a person on B disabled stays disabled.
 
 **Disconnect.** B tells A (`POST /api/peer/v1/leave`, best effort), deletes
 the token and the keys holding it, and leaves the services in place without a
-key. A shows the share as left by the peer. Providers imported from A stay on
+key. If B cannot delete handed over keys, the disconnect fails and changes
+nothing, and A is not told. A shows the share as left by the peer. Providers imported from A stay on
 B after a disconnect or revoke, whether or not B added keys to them: they are
 plain specs with no secret, B's own services may use them, and a superadmin
 can delete one B does not use from the Providers page.
@@ -1290,7 +1293,12 @@ needed. A receiver cut off from the owner lets go of the keys on its own.
 - the manifest or a refusal says paused, expired or revoked,
 - a key is no longer sent,
 - B disconnects (before telling the owner),
-- a signed revoke arrives.
+- a signed revoke arrives,
+- B removes the link from its list, or trashes the service holding them:
+  handed over keys never go to the trash.
+
+A person's status on a handed over key is kept: if B disabled it, or the
+provider banned it, an owner renewing or rotating it does not turn it back on.
 
 Pause wipes too; resume hands the keys over again at the next sync. B audits
 and announces arrivals and wipes (`peer.handover_received`,

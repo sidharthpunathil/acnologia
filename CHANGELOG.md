@@ -239,6 +239,38 @@
   cannot make it load every event into memory. The totals still count
   every request.
 
+### Invariant fixes
+
+**sharing-peer**
+
+- Saving a share edit no longer writes the status from the copy the
+  dashboard read. A revoke, redeem or claim that landed in between stays:
+  a revoked share answers 409 `share_revoked`, a redeemed one never goes
+  back to pending, and a claimed reveal share's app stays off.
+- A peer sync's resume turns on only the keys its pause turned off. A share
+  token key a person disabled, or the provider banned, stays so, and an
+  owner rotating a handed over key no longer turns on one a person disabled.
+  Schema step 7 adds `keys.peer_paused` and marks keys a sync already
+  paused.
+- A manifest that says revoked deletes the link's token and keys at once,
+  as a refused proxied call already did.
+- Handed over keys never outlive their link: a disconnect, pause or revoke
+  that cannot delete them fails and changes nothing (a disconnect no longer
+  tells the owner "left"), removing a link deletes any key still tied to it,
+  trashing a service deletes its handed over keys instead of trashing them,
+  a service holding one cannot be shared, and link ids are never used twice.
+- An up to N handover scope counts trashed keys: trashing a handed over key
+  and restoring it no longer lets the receiver collect N+1 keys. Only
+  deleting a key for good frees its place.
+- The owner's record of a handed over key's lease only moves later, so two
+  overlapping syncs cannot leave it ending before the receiver's lease.
+- Calls to another server (preview, redeem, sync, leave, logos, reports and
+  revoke pushes) never follow a redirect, so the share token and signed
+  bodies cannot be sent on to another port or host.
+- A share token key's secret, hidden flag and egress cannot be changed
+  (403 `share_token`), so it can never be unhidden to admins. A handed over
+  key's secret can no longer be replaced through `parts` either.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`
