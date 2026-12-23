@@ -135,13 +135,6 @@ func appToken(r *http.Request) string {
 	return q.Get(legacyTokenParam)
 }
 
-// isBearerAppToken reports whether an Authorization value carries an app
-// token, with the new acn_ prefix or the old cog_ one.
-func isBearerAppToken(v string) bool {
-	_, ok := bearerAppToken(v)
-	return ok
-}
-
 // bearerAppToken is the app token in an Authorization value. The scheme
 // matches in any case (RFC 9110), so "bearer acn_..." is the token too and
 // is never mistaken for a provider credential.
