@@ -562,6 +562,10 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 		}
 		latency := time.Since(start).Milliseconds()
 		picked.Release()
+		// Once the upstream has answered, its verdict must land on the key
+		// even if the client hangs up now: a lost 429 leaves the key in
+		// rotation (the proxy does the same in proxy.go).
+		wctx := context.WithoutCancel(ctx)
 
 		detail := "MCP " + t.upstreamTool
 		if waited >= 100*time.Millisecond {
@@ -592,7 +596,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 			cls := prov.Classify(status, callRes.Headers, callRes.RawBody)
 			cls.Message = scrubMCPText(cls.Message, picked.Secret)
 			s.Store.AddEvent(ctx, store.NewEvent{Kind: "proxy", ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, StatusCode: status, LatencyMS: latency, Detail: detail})
-			_ = s.Pool.ApplyProxied(ctx, sv, k, a.ID, a.ShareID != nil, cls)
+			_ = s.Pool.ApplyProxied(wctx, sv, k, a.ID, a.ShareID != nil, cls)
 			if cls.Outcome.ProviderFault() {
 				s.Breakers.Failure(sv.ID, a.ID, bcfg, cls.Message)
 				verdict = true
@@ -612,7 +616,7 @@ func (s *Server) callUpstreamMCPTool(ctx context.Context, r *http.Request, a *st
 		// HTTP 2xx: check JSON-RPC error vs tool result.
 		s.Breakers.Success(sv.ID)
 		verdict = true
-		_ = s.Pool.ApplyProxied(ctx, sv, k, a.ID, a.ShareID != nil, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(callRes.Headers)})
+		_ = s.Pool.ApplyProxied(wctx, sv, k, a.ID, a.ShareID != nil, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(callRes.Headers)})
 		if errors.Is(callErr, mcpclient.ErrTooLarge) {
 			// The key and the upstream are fine, but the app never got an
 			// answer: logged as an error, not billed to the app.

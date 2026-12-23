@@ -489,9 +489,10 @@ func (s *Server) cliDeviceApprove(w http.ResponseWriter, r *http.Request) {
 		writeDeviceLookupErr(w, limited)
 		return
 	}
-	if req.state != "pending" {
+	// The state is read under the lock: a concurrent approve writes it.
+	if st := req.state; st != "pending" {
 		d.mu.Unlock()
-		writeErr(w, 409, "already_decided", "this sign in was already "+req.state)
+		writeErr(w, 409, "already_decided", "this sign in was already "+st)
 		return
 	}
 	// Claim it before the store call, so a second approve cannot mint a
@@ -543,9 +544,10 @@ func (s *Server) cliDeviceDeny(w http.ResponseWriter, r *http.Request) {
 		writeDeviceLookupErr(w, limited)
 		return
 	}
-	if req.state != "pending" {
+	// The state is read under the lock: a concurrent approve writes it.
+	if st := req.state; st != "pending" {
 		d.mu.Unlock()
-		writeErr(w, 409, "already_decided", "this sign in was already "+req.state)
+		writeErr(w, 409, "already_decided", "this sign in was already "+st)
 		return
 	}
 	req.state = "denied"
