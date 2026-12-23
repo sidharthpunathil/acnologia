@@ -198,7 +198,7 @@ Content-Type: application/json
 {"error": {"code": "all_keys_busy", "message": "every usable key is at its concurrency limit, retry shortly"}, "retry_after_sec": 1}
 ```
 
-For `no_key_available`, `retry_after_sec` is the time until the earliest cooldown ends, when known. For `all_keys_busy` it is usually 1: a slot frees as soon as another caller reports. When the keys are held back by a rate limit the provider publishes in its offers, it is the time until the first key's window frees, and the message says so. Both also set a `Retry-After` header. Selection prefers `primary` keys and only uses `backup` keys when no primary key is free; within a tier the service strategy (`round_robin`, `fill_first`, `least_used`, `most_quota`, `random`, `sequential`) decides. With `sequential` every request goes to one key until it is out of quota, banned or disabled: a busy key makes requests wait (or get `all_keys_busy`) instead of moving to another key.
+For `no_key_available`, `retry_after_sec` is the time until the earliest cooldown ends, when known. For `all_keys_busy` it is usually 1: a slot frees as soon as another caller reports. When the keys are held back by a rate limit the provider publishes in its offers, it is the time until the first key's window frees, and the message says so. Both also set a `Retry-After` header. Selection prefers `primary` keys and only uses `backup` keys when no primary key is free; within a tier the service strategy (`round_robin`, `fill_first`, `least_used`, `most_quota`, `random`, `sequential`) decides. With `sequential` every request goes to one key until it is out of quota, banned or disabled: a busy key makes requests wait (or get `all_keys_busy`) instead of moving to another key. A request tied to another key there (a job created on it) gets 503 `key_unavailable_for_resource`, and an app that may not use the key in use gets none until that key is done.
 
 ## POST /api/v1/leases/{lease_id}/report
 
@@ -220,7 +220,7 @@ Only `outcome` is required.
 
 With `rotate: true` the response carries a new lease on a different key in `next`, or `null` when none is available. With `rotate: false`, `next` is `null`.
 
-Rules: report within 10 minutes after `expires_at` (later reports get 410), only once per lease (a second report gets 409), and only while the app may still use the service (403 otherwise). `retry_after_sec` is capped at 86400. Do not put the secret in `message`; Acnologia removes it anyway because messages are shown on the dashboard.
+Rules: report within 10 minutes after `expires_at` (later reports get 410), only once per lease (a second report gets 409), and only while the app could still lease the key: lease mode, the service, and for a hidden key the app's grant (403 otherwise, which ends the lease and drops the verdict). `retry_after_sec` is capped at 86400. Do not put the secret in `message`; Acnologia removes it anyway because messages are shown on the dashboard.
 
 ## POST /api/v1/leases/{lease_id}/renew
 

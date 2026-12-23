@@ -110,10 +110,11 @@ remains.
 
 Each app has its own token (stored as a hash), a list of services it may use
 (empty means all) and a mode: `proxy`, `lease` or `both`. An app learns
-whether a service has a key available, never how many keys exist. Renewing a
-lease checks the app's access again, so an app whose mode, services, hidden
-key grant or share scope changed cannot keep a key (or an exclusive hold on
-it) by renewing; the lease ends. An admin who takes lease mode or a service
+whether a service has a key available, never how many keys exist. Renewing or
+reporting on a lease checks the app's access again, as for a new lease, so
+an app whose mode, services, hidden key grant or share scope changed cannot
+keep a key (or an exclusive hold on it) by renewing, or pass a verdict on
+it by reporting; the lease ends. An admin who takes lease mode or a service
 from an app, turns it off, rotates its token away from a hidden key grant or
 deletes it ends the leases it may no longer hold right then, with any
 exclusive hold, so the key is free for others at once. A lease that rotates
@@ -240,7 +241,10 @@ Windows ignores those modes, so there the folder's ACL does the job:
 
 - Upstream error text, health check errors and lease report messages are
   scrubbed of the key (raw, query escaped and path escaped forms) before they
-  are stored in `last_error` or events, or logged.
+  are stored in `last_error` or events, or logged. A lease report is also
+  scrubbed of what the lease handed out, the Basic and JSON escaped forms
+  included: for an OAuth key that is the access token, kept encrypted on the
+  lease, so a refresh since does not let the old token through.
 - Request logs record the path only, never the query string.
 - Proxied response headers are scrubbed of the key, so a redirect that keeps
   the query string cannot hand a query-auth key to the app.

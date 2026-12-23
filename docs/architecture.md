@@ -592,7 +592,7 @@ never holds up another.
 
 | Loop | Interval | Does |
 |---|---|---|
-| Housekeeping | 30 s | Resets daily usage at UTC midnight, frees the slots of expired leases and reactivates exhausted keys whose quota reset time has passed. Every 10 minutes it also prunes expired sessions, leases older than 7 days, events past `ACNOLOGIA_EVENT_RETENTION_DAYS`, and expired idempotency records and key affinities. |
+| Housekeeping | 30 s | Resets daily usage at UTC midnight, frees the slots of expired leases and reactivates exhausted keys whose quota reset time has passed. Every 10 minutes it also prunes expired sessions, leases older than 7 days that were reported or expired a week ago (a renewed lease still open keeps its row), events past `ACNOLOGIA_EVENT_RETENTION_DAYS`, and expired idempotency records and key affinities. |
 | Health | 1 min tick | Re-checks keys whose last check is older than the interval (the one set in Settings, else `ACNOLOGIA_HEALTH_INTERVAL`); exhausted keys hourly. Skips disabled and banned keys, keys at their concurrency cap, providers without a health check, and hidden keys on services whose target is not trusted. |
 | Peers | 10 min | Reads the manifest of every share another server gave this one: imports the providers of shared services this server lacks, adds new services, disables removed ones, and for handover links fetches, renews or deletes the sealed keys (`internal/peer`). |
 | Sharing | 1 min | Deletes handed over keys whose lease ended without renewal (no network needed), ends shares whose timer ran out, and records lapsed handovers on the owner's side. |
