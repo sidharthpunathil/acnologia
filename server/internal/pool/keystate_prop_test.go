@@ -34,6 +34,7 @@ func newPropKey(t *rapid.T, p *Pool, sv *store.Service, hidden bool) *store.Key 
 // Rate limits that arrive together on one key all count, though every
 // request read the key at the same pick: the backoff climbs under load.
 func TestPropConcurrentRateLimitsAllCount(t *testing.T) {
+	t.Parallel()
 	p, st, sv, _ := leastUsedPool(t)
 	ctx := context.Background()
 	rapid.Check(t, func(t *rapid.T) {
@@ -78,6 +79,7 @@ func TestPropConcurrentRateLimitsAllCount(t *testing.T) {
 // as other lasting verdicts do. A success with quota left clears what was
 // suspected.
 func TestPropProxiedZeroQuotaNeedsCorroboration(t *testing.T) {
+	t.Parallel()
 	p, st, sv, _ := leastUsedPool(t)
 	ctx := context.Background()
 	rapid.Check(t, func(t *rapid.T) {

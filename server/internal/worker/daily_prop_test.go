@@ -14,6 +14,7 @@ import (
 // whichever write fails; and once a day has begun, a tick whose writes go
 // through zeroes it.
 func TestPropDailyResetOncePerDay(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

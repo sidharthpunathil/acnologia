@@ -12,6 +12,7 @@ import (
 // One party may hold several shares, so two share apps never confirm each
 // other's verdict on a key: it lands once an app of the server's own agrees.
 func TestShareAppsDoNotCorroborateEachOther(t *testing.T) {
+	t.Parallel()
 	p, st, sv, ids := leastUsedPool(t)
 	ctx := context.Background()
 	status := func(id int64) *store.Key {

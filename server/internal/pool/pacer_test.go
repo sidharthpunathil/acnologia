@@ -17,6 +17,7 @@ func searchSpec() *providers.Spec {
 }
 
 func TestPacerHoldsAKeyAtItsMinuteLimit(t *testing.T) {
+	t.Parallel()
 	p := newPacer()
 	a := searchSpec().OffersFor("GET", "/search")
 	now := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
@@ -52,6 +53,7 @@ func TestPacerHoldsAKeyAtItsMinuteLimit(t *testing.T) {
 }
 
 func TestPacerNeverExceedsTheRollingWindow(t *testing.T) {
+	t.Parallel()
 	p := newPacer()
 	spec := &providers.Spec{Offers: []providers.Offer{{Name: "x", Limits: []providers.Limit{{Count: 10, Per: "second"}}}}}
 	a := spec.OffersFor("", "")
@@ -79,6 +81,7 @@ func TestPacerNeverExceedsTheRollingWindow(t *testing.T) {
 }
 
 func TestPacerEndpointConcurrency(t *testing.T) {
+	t.Parallel()
 	p := newPacer()
 	a := searchSpec().OffersFor("POST", "/run/abc")
 	if a.Specific == nil || a.Specific.Name != "Agent" {
@@ -96,6 +99,7 @@ func TestPacerEndpointConcurrency(t *testing.T) {
 }
 
 func TestPacerPrunesEmptyWindows(t *testing.T) {
+	t.Parallel()
 	p := newPacer()
 	a := searchSpec().OffersFor("GET", "/search")
 	now := time.Now()
@@ -110,6 +114,7 @@ func TestPacerPrunesEmptyWindows(t *testing.T) {
 }
 
 func TestNextPickNeverTies(t *testing.T) {
+	t.Parallel()
 	var p Pool
 	a := p.nextPick(100)
 	b := p.nextPick(100) // a coarse clock that did not move

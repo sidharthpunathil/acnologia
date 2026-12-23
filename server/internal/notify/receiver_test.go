@@ -6,6 +6,7 @@ import (
 )
 
 func TestReceiverText(t *testing.T) {
+	t.Parallel()
 	if got := receiverText("text/html", []byte("no_team")); got != ": no_team" {
 		t.Fatalf("short text labelled html should be kept, got %q", got)
 	}

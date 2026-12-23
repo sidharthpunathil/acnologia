@@ -45,6 +45,7 @@ func slotPool(t *testing.T, keys int) (*Pool, *store.Store, *store.Service, []in
 // app's request, sent while they wait, is served after at most a couple of
 // the swarm's, not after all of them.
 func TestWaitQueueIsFairAcrossApps(t *testing.T) {
+	t.Parallel()
 	p, _, sv, _ := slotPool(t, 1)
 	ctx := context.Background()
 	const swarm, hold = 8, 15 * time.Millisecond
@@ -94,6 +95,7 @@ func TestWaitQueueIsFairAcrossApps(t *testing.T) {
 
 // Within one app, waiters are served in the order they came.
 func TestWaitQueueIsFIFOWithinAnApp(t *testing.T) {
+	t.Parallel()
 	p, _, sv, _ := slotPool(t, 1)
 	ctx := context.Background()
 	first, err := p.PickFor(ctx, sv, 1, false, nil, time.Second, false, Request{})
@@ -130,6 +132,7 @@ func TestWaitQueueIsFIFOWithinAnApp(t *testing.T) {
 // A waiter that gives up passes its wake on, so the next waiter is not
 // left asleep with a free slot.
 func TestWaiterThatLeavesPassesItsWakeOn(t *testing.T) {
+	t.Parallel()
 	p, _, sv, _ := slotPool(t, 1)
 	held, err := p.PickFor(context.Background(), sv, 1, false, nil, time.Second, false, Request{})
 	if err != nil {
@@ -173,6 +176,7 @@ func TestWaiterThatLeavesPassesItsWakeOn(t *testing.T) {
 // A key cooling down for less than the queue timeout is waited for; one
 // cooling down for longer fails at once.
 func TestPickWaitsForACooldownEndingWithinTheQueueTimeout(t *testing.T) {
+	t.Parallel()
 	p, st, sv, ids := slotPool(t, 1)
 	ctx := context.Background()
 	soon := time.Now().Add(time.Second)
@@ -207,6 +211,7 @@ func TestPickWaitsForACooldownEndingWithinTheQueueTimeout(t *testing.T) {
 // Request.Key binds the pick to one key: it waits for that key's slot and
 // never moves to another key; when the key cannot serve, the error says so.
 func TestRequiredKeyNeverMoves(t *testing.T) {
+	t.Parallel()
 	p, st, sv, ids := slotPool(t, 3)
 	ctx := context.Background()
 	want := ids[1]
@@ -245,6 +250,7 @@ func TestRequiredKeyNeverMoves(t *testing.T) {
 
 // The wait queue keeps no state for apps that stopped waiting.
 func TestWaitQueueForgetsIdleApps(t *testing.T) {
+	t.Parallel()
 	p, _, sv, _ := slotPool(t, 1)
 	ctx := context.Background()
 	held, _ := p.PickFor(ctx, sv, 1, false, nil, 0, false, Request{})

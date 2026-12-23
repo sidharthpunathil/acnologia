@@ -14,6 +14,7 @@ import (
 // wake waiting streams, and Done closes when Run returns. key.cooling and
 // job.done reach only webhooks that list them.
 func TestRecordWakeDoneAndOptIn(t *testing.T) {
+	t.Parallel()
 	n, st, box := setup(t)
 	all := &sink{}
 	allSrv := httptest.NewServer(http.HandlerFunc(all.handler))

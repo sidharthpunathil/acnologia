@@ -78,6 +78,7 @@ func minCap(a, b int) int {
 // allow, through picks from both services at once; and an exclusive hold
 // always means the key has exactly one slot taken.
 func TestPropSharedKeyConcurrencyCap(t *testing.T) {
+	t.Parallel()
 	s := newSharedSetup(t, 2, "generic", "generic")
 	ctx := context.Background()
 	rapid.Check(t, func(rt *rapid.T) {
@@ -236,6 +237,7 @@ func TestPropBorrowedKeyPacedByOwner(t *testing.T) {
 // lease, sweeps, renewals and reports. A mark naming a lease that is gone
 // (one a lost race left) never keeps the key from a pick.
 func TestPropExclusiveMarkPointsAtLiveLease(t *testing.T) {
+	t.Parallel()
 	p, _, sv, ids := leastUsedPool(t)
 	ctx := context.Background()
 	rapid.Check(t, func(rt *rapid.T) {
@@ -316,6 +318,7 @@ func TestPropExclusiveMarkPointsAtLiveLease(t *testing.T) {
 // A sequential service has at most one key in use at any time, whatever
 // affinity, hidden key grant or app the requests come with.
 func TestPropSequentialOneKeyInUse(t *testing.T) {
+	t.Parallel()
 	p, st, base, ids := leastUsedPool(t)
 	ctx := context.Background()
 	rapid.Check(t, func(rt *rapid.T) {
@@ -372,6 +375,7 @@ func TestPropSequentialOneKeyInUse(t *testing.T) {
 // Usage counts only the picks that were handed out: an OAuth key whose
 // token cannot be resolved is not counted as used.
 func TestPropUsageCountsOnlyReturnedPicks(t *testing.T) {
+	t.Parallel()
 	p, st, base, ids := leastUsedPool(t)
 	ctx := context.Background()
 	sv := *base

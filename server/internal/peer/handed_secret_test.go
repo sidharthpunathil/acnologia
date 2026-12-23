@@ -8,6 +8,7 @@ import (
 // The redactor masks a key's parts too, so a part that is a word or a
 // phrase would let an owner blank that text on the receiver.
 func TestCheckHandedSecretParts(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{
 		`{"a":"Authorization","b":"application"}`,
 		`{"k":"acn_srv_abcdefghijklmnop","p":"short-pw"}`,

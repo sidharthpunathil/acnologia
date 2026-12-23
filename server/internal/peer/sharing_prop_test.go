@@ -24,6 +24,7 @@ import (
 // server was given, only the first request goes out: the share token, the
 // signed invite and the signed revoke never reach where it points.
 func TestPropPeerCallsNeverFollowRedirects(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var sink []string
 	sinkSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +154,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 // a link that says revoked or disconnected holds no token and no key, and a
 // key a person disabled stays disabled until a person changes it.
 func TestPropRevokedLinkHoldsNothing(t *testing.T) {
+	t.Parallel()
 	y, _ := propSyncer(t)
 	rapid.Check(t, func(t *rapid.T) {
 		link := propLink(t, y, ModeProxy)
@@ -255,6 +257,7 @@ func failWipes(t *rapid.T, st *store.Store, on bool) {
 // it. A disconnect that cannot delete the keys leaves the link as it was
 // and does not tell the owner.
 func TestPropHandedKeysFollowTheirLink(t *testing.T) {
+	t.Parallel()
 	y, leaves := propSyncer(t)
 	st := y.Store
 	installFailWipes(t, st)

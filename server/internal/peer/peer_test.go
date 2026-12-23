@@ -13,6 +13,7 @@ import (
 )
 
 func TestIdentityStableAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	box, _ := crypto.New(bytes.Repeat([]byte{3}, 32))
 	ctx := context.Background()
@@ -59,6 +60,7 @@ func TestIdentityStableAcrossRestarts(t *testing.T) {
 }
 
 func TestInviteRoundTripAndSignature(t *testing.T) {
+	t.Parallel()
 	secret := NewInviteSecret()
 	code := Invite{URL: "https://a.example/", ShareID: "shr_x", Secret: secret}.Encode()
 	if !strings.HasPrefix(code, InvitePrefix) {
@@ -92,6 +94,7 @@ func TestInviteRoundTripAndSignature(t *testing.T) {
 }
 
 func TestSlugPrefix(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"Sid's Laptop": "sid-s-laptop", "  ": "peer", "railway.app prod server one two": "railway-app-prod-server"} {
 		if got := SlugPrefix(in); got != want || !ValidPrefix(got) {
 			t.Fatalf("%q: %q", in, got)

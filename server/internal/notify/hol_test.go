@@ -13,6 +13,7 @@ import (
 // retry wait. Another webhook still gets every event right away, and Run
 // returns promptly once ctx ends, even mid retry wait.
 func TestFailingHookDoesNotDelayOthers(t *testing.T) {
+	t.Parallel()
 	n, st, box := setup(t)
 	// The retry wait lasts until ctx ends, standing in for the real 2s and 10s.
 	n.sleep = func(ctx context.Context, _ time.Duration) error {
@@ -63,6 +64,7 @@ func TestFailingHookDoesNotDelayOthers(t *testing.T) {
 }
 
 func TestSleepCtxStopsOnCancel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	at := time.Now()
@@ -80,6 +82,7 @@ func TestSleepCtxStopsOnCancel(t *testing.T) {
 // TestDeletedHookWorkerStops: when a webhook is deleted, its worker stops on
 // the next event, even in the middle of a retry wait, and gets no more events.
 func TestDeletedHookWorkerStops(t *testing.T) {
+	t.Parallel()
 	n, st, box := setup(t)
 	waiting := make(chan struct{}, 10)
 	stopped := make(chan struct{}, 10)

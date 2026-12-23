@@ -107,6 +107,7 @@ func checkLevelled(t *testing.T, p *Pool, st *store.Store, ids []int64, held []*
 // Pick writes usage after it lets go of the service lock. least_used must
 // still count the writes in flight, or a burst all goes to one key.
 func TestLeastUsedCountsPendingUsage(t *testing.T) {
+	t.Parallel()
 	t.Run("writes_held", func(t *testing.T) {
 		// Hold the only writer connection so no usage write can commit until
 		// every pick has chosen its key: only the pending counts can spread them.

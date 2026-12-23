@@ -13,6 +13,7 @@ import (
 // address client even with an egress proxy set: the proxy would resolve the
 // peer owner's host itself, out of the check's reach.
 func TestCheckClientKeepsPublicOnlyOverEgress(t *testing.T) {
+	t.Parallel()
 	p, st, sv, ids := leastUsedPool(t)
 	ctx := context.Background()
 	enc, _ := p.Box.Encrypt("http://127.0.0.1:9")
