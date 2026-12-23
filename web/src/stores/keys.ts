@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api } from "../lib/api";
 import type { DeleteResult, Key, KeyPatch, NewKeyInput } from "../lib/types";
 import { useInsights } from "./insights";
+import { reuseRows } from "../lib/reuse";
 
 interface KeysStore {
   byService: Record<number, Key[]>;
@@ -36,10 +37,16 @@ export const useKeys = create<KeysStore>((set, get) => {
       set({ loading: { ...get().loading, [serviceId]: true } });
       try {
         const res = await api.listKeys(serviceId);
-        set({
-          byService: { ...get().byService, [serviceId]: res.keys ?? [] },
-          sharedByService: { ...get().sharedByService, [serviceId]: res.shared ?? [] },
-        });
+        // Unchanged lists keep their identity, so a poll that changed nothing renders nothing.
+        const { byService, sharedByService } = get();
+        const keys = reuseRows(byService[serviceId], res.keys ?? []);
+        const shared = reuseRows(sharedByService[serviceId], res.shared ?? []);
+        if (keys !== byService[serviceId] || shared !== sharedByService[serviceId]) {
+          set({
+            byService: { ...byService, [serviceId]: keys },
+            sharedByService: { ...sharedByService, [serviceId]: shared },
+          });
+        }
       } finally {
         set({ loading: { ...get().loading, [serviceId]: false } });
       }
