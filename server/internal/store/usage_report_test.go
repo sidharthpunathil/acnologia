@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +115,30 @@ func legacyProviderUsage(t *testing.T, s *Store, at time.Time, days int, include
 	return tot, byDay, bySvc, byApp
 }
 
+// provRows reads provider usage rows (key, id, name and the providerSums)
+// for the legacy queries.
+func (s *Store) provRows(ctx context.Context, q string, args ...any) ([]ProviderUsageRow, error) {
+	rows, err := s.r.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("provider usage: %w", err)
+	}
+	defer rows.Close()
+	out := []ProviderUsageRow{}
+	for rows.Next() {
+		var r ProviderUsageRow
+		var id sql.NullInt64
+		if err := rows.Scan(&r.Key, &id, &r.Name, &r.Requests, &r.CostUSD, &r.CacheHits); err != nil {
+			return nil, err
+		}
+		r.ID = id.Int64
+		if r.Name == "" && r.ID != 0 {
+			r.Name = "Deleted (" + strconv.FormatInt(r.ID, 10) + ")"
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // UsageReport's provider numbers match the per window queries it replaced,
 // for short and long ranges, with and without hidden keys.
 func TestUsageReportMatchesPerWindowQueries(t *testing.T) {
@@ -150,13 +177,61 @@ func TestUsageReportMatchesPerWindowQueries(t *testing.T) {
 	}
 }
 
-// The per service and per app sums read the range through events_ts.
-func TestUsageReportGroupingPlan(t *testing.T) {
+// The one pass over the range reads events_ts alone, with or without the
+// hidden key filter.
+func TestUsageReportReadsTheIndexOnly(t *testing.T) {
 	s := openTest(t)
 	seedUsage(t, s)
 	for _, hid := range []string{"", notHidden} {
-		if plan := explain(t, s.DB, serviceAppUsageSQL+hid+` GROUP BY 1, 2`, 0); !strings.Contains(plan, "events_ts") {
-			t.Errorf("plan %q does not use events_ts", plan)
+		plan := explain(t, s.DB, providerUsageSQL+hid, 0, 0)
+		if !strings.Contains(plan, "COVERING INDEX events_ts") || strings.Contains(plan, "TEMP B-TREE") {
+			t.Errorf("plan %q does not read events_ts alone", plan)
 		}
 	}
+}
+
+// HasRequestsSince answers as CountEvents(since, includeHidden, "proxy",
+// "lease") > 0 does: a hidden key's request counts only with includeHidden,
+// and other kinds never count.
+func TestHasRequestsSinceMatchesCount(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := s.DB.Exec(q, args...); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	exec(`INSERT INTO services(id,slug,name,provider,base_url,auth_type,auth_name,strategy,cooldown_sec,max_attempts,created_at) VALUES(1,'s','S','custom','https://x','bearer','Authorization','round_robin',30,3,1)`)
+	exec(`INSERT INTO keys(id,service_id,label,secret_enc,secret_fp,hint,created_at,hidden) VALUES(1,1,'k',x'00','fp','h',1,1)`)
+	nowS := time.Now().Unix()
+	since := time.Unix(nowS-3600, 0)
+	check := func(step string) {
+		t.Helper()
+		for _, inc := range []bool{false, true} {
+			n, err := s.CountEvents(ctx, since, inc, "proxy", "lease")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ok, err := s.HasRequestsSince(ctx, since, inc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok != (n > 0) {
+				t.Fatalf("%s, includeHidden=%v: HasRequestsSince=%v, CountEvents=%d", step, inc, ok, n)
+			}
+		}
+	}
+	check("no events")
+	exec(`INSERT INTO events(ts,kind,service_id,key_id) VALUES(?,'proxy',1,NULL)`, nowS-7200)
+	check("a request before since")
+	exec(`INSERT INTO events(ts,kind,service_id,key_id) VALUES(?,'error',1,NULL)`, nowS)
+	check("an error")
+	exec(`INSERT INTO events(ts,kind,service_id,key_id) VALUES(?,'lease',1,1)`, nowS)
+	check("a hidden key's lease")
+	if ok, _ := s.HasRequestsSince(ctx, since, false); ok {
+		t.Fatal("a hidden key's lease counts without includeHidden")
+	}
+	exec(`INSERT INTO events(ts,kind,service_id,key_id) VALUES(?,'proxy',1,NULL)`, nowS)
+	check("a request")
 }

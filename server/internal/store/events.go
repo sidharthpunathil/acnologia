@@ -248,6 +248,19 @@ func (s *Store) CountEvents(ctx context.Context, since time.Time, includeHidden 
 	return n, err
 }
 
+// HasRequestsSince reports whether a request (a proxied call or a lease)
+// was recorded since a time, as CountEvents(since, includeHidden, "proxy",
+// "lease") > 0 would, but it stops at the first one.
+func (s *Store) HasRequestsSince(ctx context.Context, since time.Time, includeHidden bool) (bool, error) {
+	q := `SELECT EXISTS(SELECT 1 FROM events e WHERE e.ts>=? AND e.kind IN ('proxy','lease')`
+	if !includeHidden {
+		q += notHidden
+	}
+	var ok bool
+	err := s.r.QueryRowContext(ctx, q+`)`, since.Unix()).Scan(&ok)
+	return ok, err
+}
+
 // How a request reached the server, recorded on audit rows as via.
 const (
 	ViaDashboard  = "dashboard"   // a signed in browser session
@@ -529,6 +542,28 @@ func migrateEventIDsNeverReused(db *sql.DB) error {
 	}
 	// The planner statistics went with the old table (see migrateIndexes).
 	_, err = db.Exec(`PRAGMA analysis_limit=0; ANALYZE events; PRAGMA analysis_limit=` + analysisLimit)
+	return err
+}
+
+// migrateCoveringEventIndexes widens events_ts and events_app so the
+// aggregates over a time range read only the index. events_ts(ts) made each
+// event in the range a lookup in the table, one random page read per event
+// when ids and times do not line up: the overview's 24 hour counts and
+// spend, a service's 24 hour requests (FillStats), the usage report and the
+// spend explanation. Every column those read, save the request line, is
+// now in the index. events_app gets what a share's per service counts and
+// an app's hidden key usage read. An insert still updates the same four
+// indexes, each a few bytes wider.
+func migrateCoveringEventIndexes(db *sql.DB) error {
+	if _, err := db.Exec(`DROP INDEX IF EXISTS events_ts;
+		CREATE INDEX events_ts ON events(ts, kind, key_id, service_id, app_id, cost);
+		DROP INDEX IF EXISTS events_app;
+		CREATE INDEX events_app ON events(app_id, ts, kind, service_id, key_id, cost)`); err != nil {
+		return err
+	}
+	// Dropping an index drops its statistics: gather them again, in full,
+	// as migrateIndexes does.
+	_, err := db.Exec(`PRAGMA analysis_limit=0; ANALYZE events; PRAGMA analysis_limit=` + analysisLimit)
 	return err
 }
 

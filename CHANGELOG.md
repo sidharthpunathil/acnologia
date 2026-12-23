@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Faster
+
+**store**
+
+- The overview, each service's last day of requests, a share's per
+  service counts and the usage report read their events from an index
+  alone. Schema step 12 widens `events_ts` to (time, kind, key, service,
+  app, cost) and `events_app` to (app, time, kind, service, key, cost), so
+  an event in the range is no longer a lookup in the table. On 500,000
+  events over 30 days the overview's reads take 24 ms of CPU instead of
+  132 ms, and the 30 day spend 108 ms instead of 851 ms.
+- The usage report reads its range once and sums by day, service and app
+  as it goes, instead of running three `GROUP BY` queries, two of which
+  sorted every event: 450 ms of CPU instead of 2.75 s for 30 days.
+- The Getting started checklist asks only whether a request was made in
+  the last 90 days and stops at the first, instead of building a 90 day
+  usage report on every load (2.6 s of CPU on the same data).
+- Step 12 rebuilds the two indexes once at startup, about 3 s of CPU per
+  500,000 events. Each event insert then costs about 1 µs more CPU in a
+  group commit.
+
 ### Where the money went
 
 - The Usage page explains spend: each line is one app calling one endpoint

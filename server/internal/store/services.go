@@ -134,6 +134,12 @@ func (s *Store) ListServices(ctx context.Context) ([]*Service, error) {
 	return out, rows.Err()
 }
 
+// serviceRequestsSQL counts each service's requests since a time. events_ts
+// holds every column it reads, so the last day is read from the index
+// alone; left to itself the planner skip-scans events_service for its order
+// and looks each event up in the table.
+const serviceRequestsSQL = `SELECT e.service_id, COUNT(*) FROM events e INDEXED BY events_ts WHERE e.ts>? AND e.kind IN ('lease','proxy')`
+
 // FillStats computes key counts and 24h request totals. Hidden keys are
 // counted only when includeHidden is set.
 func (s *Store) FillStats(ctx context.Context, svcs []*Service, includeHidden bool, inflight map[int64]int) error {
@@ -233,7 +239,7 @@ func (s *Store) FillStats(ctx context.Context, svcs []*Service, includeHidden bo
 			}
 		}
 	}
-	rq := `SELECT e.service_id, COUNT(*) FROM events e WHERE e.ts>? AND e.kind IN ('lease','proxy')`
+	rq := serviceRequestsSQL
 	if !includeHidden {
 		rq += notHidden
 	}

@@ -372,6 +372,7 @@ var migrations = []migration{
 	{"peer paused keys", migratePeerPausedKeys},                          // version 9
 	{"repair steps an older numbering skipped", migrateRepairRenumbered}, // version 10
 	{"event ids never reused", migrateEventIDsNeverReused},               // version 11
+	{"covering event indexes", migrateCoveringEventIndexes},              // version 12
 }
 
 // migrateRepairRenumbered runs again the steps an older list of migrations

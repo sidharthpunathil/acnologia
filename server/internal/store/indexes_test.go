@@ -57,6 +57,32 @@ func TestEventIndexPlans(t *testing.T) {
 	}
 }
 
+// The overview's counts and spend, a service's last day of requests, a
+// share's per service counts and an app's hidden key usage read the range
+// from an index alone, with or without the hidden key filter.
+func TestCoveringEventIndexPlans(t *testing.T) {
+	s := openTest(t)
+	seedSmall(t, s)
+	d := time.Now().Add(-24 * time.Hour).Unix()
+	for _, hid := range []string{"", notHidden} {
+		for _, c := range []struct {
+			name, q, want string
+			args          []any
+		}{
+			{"CountEvents", `SELECT COUNT(*) FROM events e WHERE e.ts>=?` + hid + ` AND e.kind IN (?,?)`, "COVERING INDEX events_ts", []any{d, "lease", "proxy"}},
+			{"SpendSince", `SELECT COALESCE(SUM(e.cost),0) FROM events e WHERE e.ts>=?` + hid, "COVERING INDEX events_ts", []any{d}},
+			{"FillStats", serviceRequestsSQL + hid + ` GROUP BY e.service_id`, "COVERING INDEX events_ts", []any{d}},
+			{"ShareServiceCounts", shareServiceCountsSQL, "COVERING INDEX events_app", []any{3, d}},
+			{"hidden key usage", `SELECT e.ts/86400, COALESCE(SUM(CASE WHEN e.kind IN ('proxy','lease') THEN 1 ELSE 0 END),0), COALESCE(SUM(e.cost),0)
+				FROM events e WHERE e.app_id=? AND e.ts>=? AND e.key_id IN (SELECT id FROM keys WHERE hidden=1) GROUP BY 1`, "COVERING INDEX events_app", []any{3, d}},
+		} {
+			if plan := explain(t, s.DB, c.q, c.args...); !strings.Contains(plan, c.want) {
+				t.Errorf("%s (hidden filter %v): plan %q does not use %s", c.name, hid != "", plan, c.want)
+			}
+		}
+	}
+}
+
 // Open on a database made before the late indexes adds them, and a second
 // Open leaves them alone.
 func TestLateIndexesMigrate(t *testing.T) {

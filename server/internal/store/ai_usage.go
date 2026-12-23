@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -187,19 +190,13 @@ func (s *Store) UsageReport(ctx context.Context, at time.Time, days int, include
 		hid = notHidden
 	}
 
-	// One pass over the events, by UTC day, gives the chart and the provider
-	// side of every window: each window starts at a UTC midnight. It covers at
-	// least 30 days so the 30d window is complete for shorter ranges. The day
-	// is grouped as ts/86400 (a Unix day is a UTC day), which is cheaper than
-	// formatting a date for every event, and formatted once per day here.
-	provDays, err := s.provRows(ctx, `SELECT e.ts/86400, 0, '', `+providerSums+
-		` FROM events e WHERE e.ts>=?`+hid+` GROUP BY 1`, dayStart(at, max(days, 30)).Unix())
+	// One pass over the events gives the chart, the provider side of every
+	// window and the per service and per app sums (see providerUsage). Each
+	// window starts at a UTC midnight. The pass covers at least 30 days so
+	// the 30d window is complete for shorter ranges.
+	provDays, bySvc, byApp, err := s.providerUsage(ctx, dayStart(at, max(days, 30)).Unix(), from.Unix(), hid)
 	if err != nil {
 		return nil, err
-	}
-	for i := range provDays {
-		d, _ := strconv.ParseInt(provDays[i].Key, 10, 64)
-		provDays[i].Key = dayOf(time.Unix(d*86400, 0))
 	}
 	windows := []struct {
 		name string
@@ -263,7 +260,7 @@ func (s *Store) UsageReport(ctx context.Context, at time.Time, days int, include
 	}
 
 	// Only services and apps that saw traffic in the range are listed.
-	if rep.Provider.ByService, rep.Provider.ByApp, err = s.serviceAppUsage(ctx, since, hid); err != nil {
+	if rep.Provider.ByService, rep.Provider.ByApp, err = s.nameProviderRows(ctx, bySvc, byApp); err != nil {
 		return nil, err
 	}
 	return rep, nil
@@ -287,70 +284,111 @@ func (s *Store) aiRows(ctx context.Context, q string, args ...any) ([]AIUsageRow
 	return out, rows.Err()
 }
 
-func (s *Store) provRows(ctx context.Context, q string, args ...any) ([]ProviderUsageRow, error) {
-	rows, err := s.r.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, fmt.Errorf("provider usage: %w", err)
-	}
-	defer rows.Close()
-	out := []ProviderUsageRow{}
-	for rows.Next() {
-		var r ProviderUsageRow
-		var id sql.NullInt64
-		if err := rows.Scan(&r.Key, &id, &r.Name, &r.Requests, &r.CostUSD, &r.CacheHits); err != nil {
-			return nil, err
-		}
-		r.ID = id.Int64
-		if r.Name == "" && r.ID != 0 {
-			r.Name = "Deleted (" + strconv.FormatInt(r.ID, 10) + ")"
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+// providerUsageSQL reads each event of a range once, from events_ts alone
+// (it holds every column read here). ?1 is the first second of the range,
+// a UTC midnight, so (ts-?1)/86400 is the UTC day counted from it, and ?2
+// starts the per service and per app sums. kind comes back as a number:
+// 1 a request (proxy, lease), 2 a cache hit, 0 anything else.
+const providerUsageSQL = `SELECT (e.ts-?1)/86400, e.ts>=?2,
+	CASE WHEN e.kind IN ('proxy','lease') THEN 1 WHEN e.kind='cache_hit' THEN 2 ELSE 0 END,
+	e.service_id, e.app_id, e.cost FROM events e INDEXED BY events_ts WHERE e.ts>=?1`
+
+// provAcc sums provider usage for one day, service or app.
+type provAcc struct {
+	requests, hits int64
+	cost           kbnSum
 }
 
-const serviceAppUsageSQL = `SELECT e.service_id, e.app_id, ` + providerSums + ` FROM events e INDEXED BY events_ts
-	WHERE e.ts>=? AND (e.service_id IS NOT NULL OR e.app_id IS NOT NULL) AND e.kind IN ('proxy','lease','cache_hit')`
+func (a *provAcc) add(kind int64, cost float64) {
+	switch kind {
+	case 1:
+		a.requests++
+	case 2:
+		a.hits++
+	}
+	a.cost.add(cost)
+}
 
-// serviceAppUsage sums provider usage per service and per app since a time,
-// in one pass over the range read through events_ts (left to itself the
-// planner skip-scans events_service or events_app and fetches rows out of
-// order, which is slower than reading the range). Rows are ordered by cost,
-// then requests, then key, as the per service and per app queries were.
-func (s *Store) serviceAppUsage(ctx context.Context, since int64, hid string) ([]ProviderUsageRow, []ProviderUsageRow, error) {
-	rows, err := s.r.QueryContext(ctx, serviceAppUsageSQL+hid+` GROUP BY 1, 2`, since)
+// kbnSum adds floats the way SQLite's SUM does (Kahan-Babuska-Neumaier), so
+// sums made here are as exact as the ones SQL made before.
+type kbnSum struct{ sum, err float64 }
+
+func (k *kbnSum) add(v float64) {
+	t := k.sum + v
+	if math.Abs(k.sum) > math.Abs(v) {
+		k.err += (k.sum - t) + v
+	} else {
+		k.err += (v - t) + k.sum
+	}
+	k.sum = t
+}
+
+func (k kbnSum) value() float64 { return k.sum + k.err }
+
+// providerUsage sums provider usage over the events since start in a single
+// read of the range: by UTC day over every event, and by service and by
+// app over the requests and cache hits since since. Summing here replaces
+// three GROUP BY queries, two of which sorted every event of the range.
+// The days come back in order; only days with events are listed.
+func (s *Store) providerUsage(ctx context.Context, start, since int64, hid string) (days []ProviderUsageRow, svc, app map[int64]*ProviderUsageRow, err error) {
+	rows, err := s.r.QueryContext(ctx, providerUsageSQL+hid, start, since)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, fmt.Errorf("provider usage: %w", err)
 	}
-	svc, app := map[int64]*ProviderUsageRow{}, map[int64]*ProviderUsageRow{}
-	add := func(m map[int64]*ProviderUsageRow, id int64, r ProviderUsageRow) {
-		p := m[id]
-		if p == nil {
-			p = &ProviderUsageRow{ID: id}
-			m[id] = p
+	defer rows.Close()
+	dayAcc, svcAcc, appAcc := map[int64]*provAcc{}, map[int64]*provAcc{}, map[int64]*provAcc{}
+	acc := func(m map[int64]*provAcc, id int64) *provAcc {
+		a := m[id]
+		if a == nil {
+			a = &provAcc{}
+			m[id] = a
 		}
-		p.Requests += r.Requests
-		p.CostUSD += r.CostUSD
-		p.CacheHits += r.CacheHits
+		return a
 	}
+	// The row variables and the Scan arguments are made once: declared in
+	// the loop they would cost several allocations an event.
+	var day, inRange, kind int64
+	var sid, aid sql.NullInt64
+	var cost float64
+	dest := []any{&day, &inRange, &kind, &sid, &aid, &cost}
 	for rows.Next() {
-		var sid, aid sql.NullInt64
-		var r ProviderUsageRow
-		if err := rows.Scan(&sid, &aid, &r.Requests, &r.CostUSD, &r.CacheHits); err != nil {
-			rows.Close()
-			return nil, nil, err
+		if err := rows.Scan(dest...); err != nil {
+			return nil, nil, nil, err
+		}
+		acc(dayAcc, day).add(kind, cost)
+		if inRange == 0 || kind == 0 {
+			continue
 		}
 		if sid.Valid {
-			add(svc, sid.Int64, r)
+			acc(svcAcc, sid.Int64).add(kind, cost)
 		}
 		if aid.Valid {
-			add(app, aid.Int64, r)
+			acc(appAcc, aid.Int64).add(kind, cost)
 		}
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	days = make([]ProviderUsageRow, 0, len(dayAcc))
+	for _, d := range slices.Sorted(maps.Keys(dayAcc)) {
+		a := dayAcc[d]
+		days = append(days, ProviderUsageRow{Key: dayOf(time.Unix(start+d*86400, 0)),
+			Requests: a.requests, CostUSD: a.cost.value(), CacheHits: a.hits})
+	}
+	rowsOf := func(m map[int64]*provAcc) map[int64]*ProviderUsageRow {
+		out := make(map[int64]*ProviderUsageRow, len(m))
+		for id, a := range m {
+			out[id] = &ProviderUsageRow{ID: id, Requests: a.requests, CostUSD: a.cost.value(), CacheHits: a.hits}
+		}
+		return out
+	}
+	return days, rowsOf(svcAcc), rowsOf(appAcc), nil
+}
+
+// nameProviderRows names the per service and per app sums and orders them
+// by cost, then requests, then key, as the per service and per app queries
+// were.
+func (s *Store) nameProviderRows(ctx context.Context, svc, app map[int64]*ProviderUsageRow) ([]ProviderUsageRow, []ProviderUsageRow, error) {
 	finish := func(m map[int64]*ProviderUsageRow, q string, slugKey bool) ([]ProviderUsageRow, error) {
 		names := map[int64][2]string{}
 		rs, err := s.r.QueryContext(ctx, q)

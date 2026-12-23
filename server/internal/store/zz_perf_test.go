@@ -261,6 +261,22 @@ func BenchmarkDashboard(b *testing.B) {
 		_ = s.FillStats(ctx, svcs, false, nil)
 	})
 	run("UsageReport_30d", func() { _, _ = s.UsageReport(ctx, time.Now(), 30, false) })
+	run("UsageReport_90d", func() { _, _ = s.UsageReport(ctx, time.Now(), 90, false) })
+	run("Checklist_first_call_90d", func() { _, _ = s.HasRequestsSince(ctx, dayStart(time.Now(), 90), false) })
+	// The overview's reads (adminOverview): three counts, the spend and the
+	// services' stats over the last day.
+	run("Overview_24h", func() {
+		d := time.Now().Add(-24 * time.Hour)
+		_, _ = s.CountEvents(ctx, d, false, "lease", "proxy")
+		_, _ = s.CountEvents(ctx, d, false, "rate_limited", "busy", "quota_exhausted")
+		_, _ = s.CountEvents(ctx, d, false, "cache_hit")
+		_, _ = s.SpendSince(ctx, d, false)
+		svcs, _ := s.ListServices(ctx)
+		_ = s.FillStats(ctx, svcs, false, nil)
+	})
+	run("SpendGroups_30d", func() {
+		_, _ = s.SpendGroups(ctx, time.Now().AddDate(0, 0, -30), time.Now(), false, 50)
+	})
 	run("ShareServiceCounts_14d", func() { _, _ = s.ShareServiceCounts(ctx, 4, time.Now().AddDate(0, 0, -14)) })
 	run("ListApps", func() { _, _ = s.ListApps(ctx) })
 	run("ListKeys_service", func() { _, _ = s.ListKeys(ctx, 3, false) })

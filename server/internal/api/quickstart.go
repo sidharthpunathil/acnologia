@@ -98,9 +98,15 @@ func (s *Server) adminChecklist(w http.ResponseWriter, r *http.Request) {
 			cliUsed = true
 		}
 	}
-	// A first call: requests in the last 90 days, plus the last day's.
-	if rep, err := s.Store.UsageReport(ctx, time.Now(), checklistUsageDays, isSuper(r)); err == nil {
-		requests += rep.Totals["range"].Requests
+	// A first call: requests in the last 90 days (from a UTC midnight, as
+	// the usage report counts them), or the last day's. Only whether there
+	// was one matters, so the read stops at the first.
+	if requests == 0 {
+		y, m, d := time.Now().UTC().Date()
+		since := time.Date(y, m, d-(checklistUsageDays-1), 0, 0, 0, 0, time.UTC)
+		if ok, err := s.Store.HasRequestsSince(ctx, since, isSuper(r)); err == nil && ok {
+			requests = 1
+		}
 	}
 
 	callCmd := fmt.Sprintf(`curl "%s/proxy/<service>/<path>" -H "Authorization: Bearer acn_..."`, base)
