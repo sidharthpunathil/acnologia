@@ -200,6 +200,20 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 	if err != nil {
 		return nil, err
 	}
+	// least_used orders keys by their stored usage, so it reads them under
+	// the service lock (see below). Every other strategy decides on state
+	// kept in memory (slots, pacing, pick times) or on key state that only
+	// changes after an upstream answers, never under this lock, so its keys
+	// are read before taking it: picks on one service do not queue behind
+	// each other's database reads.
+	leastUsed := svc.Strategy == "least_used"
+	var keys []*store.Key
+	var src *store.Service
+	if !leastUsed {
+		if keys, src, err = p.candidates(ctx, svc); err != nil {
+			return nil, err
+		}
+	}
 	l := p.lock(svc.ID)
 	l.Lock()
 	locked := true
@@ -214,23 +228,11 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 	// that commits in between is counted twice (harmless), never missed:
 	// new pending writes on this service only start under this lock.
 	var pending map[int64]int64
-	if svc.Strategy == "least_used" {
+	if leastUsed {
 		pending = p.slots.pendingSnapshot()
-	}
-	keys, err := p.Store.CandidateKeys(ctx, svc.ID)
-	if err != nil {
-		return nil, err
-	}
-	src := p.keySource(ctx, svc)
-	if shared, err := p.sharedKeys(ctx, svc, src); err != nil {
-		return nil, err
-	} else if len(shared) > 0 {
-		// A service's own keys go first; the account's shared keys back
-		// them up, as backup tier keys do.
-		for _, k := range shared {
-			k.Tier = "backup"
+		if keys, src, err = p.candidates(ctx, svc); err != nil {
+			return nil, err
 		}
-		keys = append(keys, shared...)
 	}
 	now := time.Now()
 	p.slots.sweep(now)
@@ -437,6 +439,27 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 		return nil, err
 	}
 	return &Picked{Key: k, Secret: secret, exclusive: exclusive, reserved: reserved, freeOffer: freeOffer, release: release, svcID: svcID, appID: appID}, nil
+}
+
+// candidates are the active keys a pick on the service chooses from: its
+// own, then the shared keys of its key source (src, nil when it has none) as
+// backups.
+func (p *Pool) candidates(ctx context.Context, svc *store.Service) ([]*store.Key, *store.Service, error) {
+	keys, err := p.Store.CandidateKeys(ctx, svc.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	src := p.keySource(ctx, svc)
+	shared, err := p.sharedKeys(ctx, svc, src)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A service's own keys go first; the account's shared keys back them
+	// up, as backup tier keys do.
+	for _, k := range shared {
+		k.Tier = "backup"
+	}
+	return append(keys, shared...), src, nil
 }
 
 // strictestCap is the smaller of two concurrency caps, 0 being none.
