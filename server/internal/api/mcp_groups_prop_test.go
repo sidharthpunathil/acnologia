@@ -24,7 +24,9 @@ func TestPropBridgeAcceptsServerGroups(t *testing.T) {
 		bad := ""
 		if rapid.Bool().Draw(t, "unknown") {
 			bad = rapid.SampledFrom([]string{"Keys", "key", "everything", "admin2", "sharing-x", "ALL", "powers"}).Draw(t, "name")
-			if slices.Contains(ids, bad) {
+			// Group names are matched without case, so a known one in
+			// other letters is not unknown.
+			if low := strings.ToLower(bad); slices.Contains(ids, low) || low == "all" {
 				bad = ""
 			}
 		}

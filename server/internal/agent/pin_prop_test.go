@@ -133,8 +133,9 @@ func TestPropRegistrableDomainNeverSpansTenants(t *testing.T) {
 	shared := []string{"vercel.app", "github.io", "supabase.co", "netlify.app", "pages.dev", "onrender.com", "web.val.run", "amazonaws.com"}
 	// A name with no dot is itself (an intranet host), so only dotted suffixes.
 	suffixes := append([]string{"co.uk", "com.au", "org.uk"}, shared...)
-	// qz keeps a drawn label off the public suffix list (br.com, us.com).
-	label := rapid.StringMatching(`qz[a-z0-9-]{0,8}[a-z0-9]`)
+	// The acnqz prefix keeps a drawn label off the public suffix list, which
+	// holds short names such as br.com, us.com and qzz.io.
+	label := rapid.StringMatching(`acnqz[a-z0-9-]{0,8}[a-z0-9]`)
 	rapid.Check(t, func(t *rapid.T) {
 		// A bare suffix vouches for nobody.
 		suf := rapid.SampledFrom(suffixes).Draw(t, "suffix")

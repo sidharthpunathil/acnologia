@@ -236,8 +236,8 @@ func draftFor(t *rapid.T, a *Agent, slug, base string) []byte {
 
 // TestPropCheckPricesKeepsOnlyKnownValid: a price research answer is
 // accepted only when every price it gives for a model asked about is
-// valid, and what it keeps is exactly those models, each a valid price
-// with its cache prices filled in.
+// valid once its missing cache prices are filled in, and what it keeps is
+// exactly those models, each a valid price with its cache prices filled in.
 func TestPropCheckPricesKeepsOnlyKnownValid(t *testing.T) {
 	known := map[string]bool{"claude-opus-5-5": true, "claude-haiku-5-5": true, "claude-sonnet-5-5": true}
 	models := []string{"claude-opus-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-fake-9", "", "gpt-x"}
@@ -266,7 +266,16 @@ func TestPropCheckPricesKeepsOnlyKnownValid(t *testing.T) {
 			if !known[e.Model] {
 				continue
 			}
-			if validPrice(PriceOverride{Input: e.Input, Output: e.Output, CacheWrite: e.CacheWrite, CacheRead: e.CacheRead, SourceURL: e.SourceURL}) != nil {
+			// A zero cache price means the usual ratio to input, and the
+			// filled in price is the one that must be valid.
+			cw, cr := e.CacheWrite, e.CacheRead
+			if cw == 0 {
+				cw = e.Input * 1.25
+			}
+			if cr == 0 {
+				cr = e.Input * 0.1
+			}
+			if validPrice(PriceOverride{Input: e.Input, Output: e.Output, CacheWrite: cw, CacheRead: cr, SourceURL: e.SourceURL}) != nil {
 				wantOK = false
 			}
 			want = append(want, e.Model)

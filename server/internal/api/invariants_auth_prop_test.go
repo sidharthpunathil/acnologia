@@ -118,7 +118,10 @@ func TestPropCookieWritesNeedJSONOnly(t *testing.T) {
 	type route struct{ method, pattern string }
 	var writes []route
 	_ = chi.Walk(mux, func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if method != "GET" && method != "HEAD" && method != "OPTIONS" {
+		// chi.Walk also lists CONNECT and TRACE for routes mounted for
+		// every method; those are not writes a form can send.
+		switch method {
+		case "POST", "PUT", "PATCH", "DELETE":
 			writes = append(writes, route{method, pattern})
 		}
 		return nil

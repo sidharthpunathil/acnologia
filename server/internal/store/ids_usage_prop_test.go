@@ -14,7 +14,7 @@ import (
 // deleted (the newest rows too), pruned or made at once by concurrent
 // writers, a new row never takes an id one of its kind already had, so a
 // stale reference can never point at someone else's row.
-func TestPropIDsNeverReused(t *testing.T) {
+func TestPropIDsNeverReusedByUsage(t *testing.T) {
 	tmpl := templateDir(t)
 	rapid.Check(t, firstChecks(30, func(rt *rapid.T) {
 		s, err := Open(freshCopy(t, rt, tmpl))

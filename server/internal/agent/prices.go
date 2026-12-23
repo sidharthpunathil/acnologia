@@ -477,15 +477,17 @@ func checkPrices(known map[string]bool, raw []byte, res *PricesResult) (string, 
 		if !known[p.Model] {
 			continue // only the models asked about
 		}
-		if err := validPrice(PriceOverride{Input: p.Input, Output: p.Output, CacheWrite: p.CacheWrite, CacheRead: p.CacheRead, SourceURL: p.SourceURL}); err != nil {
-			problems = append(problems, p.Model+": "+err.Error())
-			continue
-		}
+		// Fill the cache prices first, so what is checked is what is kept:
+		// input 1000 with no cache_write would keep a 1250 write otherwise.
 		if p.CacheWrite == 0 {
 			p.CacheWrite = p.Input * 1.25
 		}
 		if p.CacheRead == 0 {
 			p.CacheRead = p.Input * 0.1
+		}
+		if err := validPrice(PriceOverride{Input: p.Input, Output: p.Output, CacheWrite: p.CacheWrite, CacheRead: p.CacheRead, SourceURL: p.SourceURL}); err != nil {
+			problems = append(problems, p.Model+": "+err.Error())
+			continue
 		}
 		out = append(out, p)
 	}

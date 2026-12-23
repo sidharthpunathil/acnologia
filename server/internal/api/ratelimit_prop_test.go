@@ -36,11 +36,14 @@ type gateModel struct {
 	all      win
 }
 
-func (m *gateModel) client(c string) (*win, *win) {
+// client returns c's windows. As in the limiter, a client is tracked from
+// its first counted miss on, so its windows start there: until then they
+// are fresh ones, kept only when a miss is counted.
+func (m *gateModel) client(c string) (mn, dy *win, tracked bool) {
 	if m.min[c] == nil {
-		m.min[c], m.day[c] = &win{per: gateFailWindow}, &win{per: 24 * time.Hour}
+		return &win{per: gateFailWindow}, &win{per: 24 * time.Hour}, false
 	}
-	return m.min[c], m.day[c]
+	return m.min[c], m.day[c], true
 }
 
 // Every guess at the access password, from the lock screen or the header,
@@ -69,7 +72,7 @@ func TestPropGateGuessesFollowModel(t *testing.T) {
 			if right {
 				secret = "right-password-1"
 			}
-			mn, dy := m.client(c)
+			mn, dy, tracked := m.client(c)
 			mn.look(now)
 			dy.look(now)
 			ownFull := mn.n >= gateFailLimit || dy.n >= gateDailyLimit
@@ -94,6 +97,9 @@ func TestPropGateGuessesFollowModel(t *testing.T) {
 				t.Fatalf("guess right=%v answered ok=%v", right, ok)
 			}
 			if !limited && !right {
+				if !tracked {
+					m.min[c], m.day[c] = mn, dy
+				}
 				mn.n++
 				dy.n++
 				if !allFull {
