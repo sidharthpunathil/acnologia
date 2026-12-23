@@ -90,7 +90,7 @@ func (c *cli) safety(args *[]string) (done bool, err error) {
 		return true, c.trash(rest[1:])
 	case "backup":
 		return true, c.backup(rest[1:])
-	case "version":
+	case "version", "--version":
 		return true, c.serverVersion(rest[1:])
 	case "help", "-h", "--help":
 		fmt.Fprintf(c.out, usage, c.name())

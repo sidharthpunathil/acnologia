@@ -28,12 +28,18 @@ func main() {
 			v = bi.Main.Version
 		}
 	}
-	// acn version --server asks the server instead (ctl/safety.go).
-	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") && !slices.Contains(os.Args[2:], "--server") {
+	if localVersion(os.Args[1:]) {
 		fmt.Println("acn", v)
 		return
 	}
 	// The server's audit log records the client as acn/<version>.
 	ctl.Version = v
 	os.Exit(ctl.RunAs("acn", os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+// localVersion reports whether args ask for this client's version, which
+// main prints without a server. acn version --server asks the server
+// instead (ctl/safety.go).
+func localVersion(args []string) bool {
+	return len(args) > 0 && (args[0] == "version" || args[0] == "--version") && !slices.Contains(args[1:], "--server")
 }
