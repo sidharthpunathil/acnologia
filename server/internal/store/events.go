@@ -460,11 +460,14 @@ func migrateEventIDsNeverReused(db *sql.DB) error {
 
 	// Everything else that names events, to drop now and make again after.
 	// A trigger on another table (hidden_key_events_gone) would otherwise
-	// fail the rename while events is missing.
+	// fail the rename while events is missing. Only the indexes on events
+	// itself: they go with the table, while one on another table stays and
+	// must not be made twice.
 	type dep struct{ typ, name, sql string }
 	var deps []dep
 	rows, err := db.Query(`SELECT type, name, sql FROM sqlite_master
-		WHERE type IN ('index','trigger','view') AND sql IS NOT NULL AND (tbl_name='events' OR sql LIKE '%events%')
+		WHERE sql IS NOT NULL AND ((type='index' AND tbl_name='events')
+			OR (type IN ('trigger','view') AND (tbl_name='events' OR sql LIKE '%events%')))
 		ORDER BY CASE type WHEN 'index' THEN 0 WHEN 'view' THEN 1 ELSE 2 END, name`)
 	if err != nil {
 		return err
