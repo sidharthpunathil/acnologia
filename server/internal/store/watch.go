@@ -109,7 +109,7 @@ func (c watchConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	}
 	h, ok := conn.(hooker)
 	if !ok {
-		conn.Close()
+		_ = conn.Close()
 		return nil, errors.New("sqlite connection has no hooks")
 	}
 	h.RegisterPreUpdateHook(c.w.preUpdate)

@@ -85,10 +85,9 @@ func (s *Store) FillTwins(ctx context.Context, keys []*Key, includeHidden bool) 
 	}
 	defer rows.Close()
 	type twinRow struct {
-		t    KeyTwin
-		fp   string
-		ok   bool // live, in a live service, and visible
-		mine bool // one of keys
+		t  KeyTwin
+		fp string
+		ok bool // live, in a live service, and visible
 	}
 	all := []twinRow{}
 	holders := map[string][]*Key{}

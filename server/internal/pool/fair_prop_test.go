@@ -13,11 +13,11 @@ import (
 
 // waitModel is the model of one waiter in a service's queue.
 type waitModel struct {
-	w          *waiter
-	app        int64
-	seq        int
-	woke       uint64 // a wake sent and not taken
-	tried, cur uint64
+	w     *waiter
+	app   int64
+	seq   int
+	woke  uint64 // a wake sent and not taken
+	tried uint64
 }
 
 // The wait queue hands each freed slot to one waiter, chosen fairly: the

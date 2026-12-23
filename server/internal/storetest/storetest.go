@@ -35,7 +35,7 @@ func build() {
 		template.err = err
 		return
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	st, err := store.Open(dir)
 	if err != nil {
 		template.err = err
