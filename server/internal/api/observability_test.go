@@ -25,6 +25,7 @@ type auditPage struct {
 // the dashboard, an admin token, the CLI and the control MCP (with the
 // client from initialize) are told apart, and the log filters on them.
 func TestAuditAttribution(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var tok struct {
 		Token string `json:"token"`
@@ -107,6 +108,7 @@ func TestAuditAttribution(t *testing.T) {
 
 // App MCP calls carry the app, its token and the client from initialize.
 func TestAppMCPAttribution(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	_, tok := e.app(map[string]any{"name": "agent"})
 	ctx := context.Background()
@@ -136,6 +138,7 @@ type eventPage struct {
 }
 
 func TestEventCursors(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	appID, _ := e.app(map[string]any{"name": "a"})
@@ -321,6 +324,7 @@ func TestAdminEventStream(t *testing.T) {
 // An app's stream has its own events and resting notifications for the
 // services it can use, never other apps' events, key labels or share news.
 func TestAppEventStream(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	runNotifier(t, e)
 	ctx := context.Background()
@@ -370,6 +374,7 @@ func TestAppEventStream(t *testing.T) {
 // An open stream reads on only while its caller may: a lowered role, a
 // revoked token or a deleted app ends it before it sends what came after.
 func TestEventStreamEndsWhenAccessDoes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	runNotifier(t, e)
 	ctx := context.Background()
@@ -448,6 +453,7 @@ func waitJob(t *testing.T, e *env, c *http.Client, url string, hdr ...string) st
 }
 
 func TestAsyncJobs(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	runNotifier(t, e)
 	var added struct {

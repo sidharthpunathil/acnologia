@@ -14,6 +14,7 @@ import (
 )
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"http://proxy.example:3128":        "http://proxy.example:3128",
 		"socks5://user:pass@10.0.0.2:1080": "socks5://user:***@10.0.0.2:1080",
@@ -34,6 +35,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestPickPrefersKey(t *testing.T) {
+	t.Parallel()
 	k, s := int64(1), int64(2)
 	if *Pick(&k, &s) != 1 || *Pick(nil, &s) != 2 || Pick(nil, nil) != nil {
 		t.Fatal("key proxy wins, then service, then direct")
@@ -41,6 +43,7 @@ func TestPickPrefersKey(t *testing.T) {
 }
 
 func TestParseIP(t *testing.T) {
+	t.Parallel()
 	if got := parseIP(strings.NewReader("fl=1\nh=x\nip=203.0.113.9\nts=1")); got != "203.0.113.9" {
 		t.Fatalf("trace: %q", got)
 	}
@@ -52,6 +55,7 @@ func TestParseIP(t *testing.T) {
 // TestTrafficGoesThroughProxy runs a tiny forward proxy and checks that a
 // request made with the proxy's transport reaches it.
 func TestTrafficGoesThroughProxy(t *testing.T) {
+	t.Parallel()
 	var seen string
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = r.URL.String() // a forward proxy sees the absolute URL

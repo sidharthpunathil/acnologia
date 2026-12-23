@@ -10,6 +10,7 @@ import (
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
 func TestAIUsageLedgerAndReport(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	if err := migrate(s.DB); err != nil {

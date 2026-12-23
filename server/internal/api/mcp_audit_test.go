@@ -16,6 +16,7 @@ import (
 // check_keys with no service must not check every pool key against one
 // service picked at random: that sends other services' secrets to its host.
 func TestMCPCheckKeysOnlyChecksItsOwnService(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "serpkey001"})
 	var mu sync.Mutex
@@ -54,6 +55,7 @@ func TestMCPCheckKeysOnlyChecksItsOwnService(t *testing.T) {
 }
 
 func TestPoolCheckRefusesAnotherServicesKey(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ks := e.addKeys(map[string]any{"secret": "serpkey002"})
 	k, _ := e.st.GetKey(context.Background(), ks[0].ID)

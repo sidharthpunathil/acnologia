@@ -19,6 +19,7 @@ import (
 // API, and a Chat Completions call of the same model is priced by its
 // tokens at the same rates, so the app's spend counts it.
 func TestChatCompletionsTokenCost(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -51,6 +52,7 @@ func TestChatCompletionsTokenCost(t *testing.T) {
 // the upstream ignores does not set the price), and when the answer names a
 // dearer model than the request, the dearer one is charged.
 func TestTokenCostModel(t *testing.T) {
+	t.Parallel()
 	prov := &providers.Spec{Offers: []providers.Offer{
 		{Name: "Big", Match: &providers.OfferMatch{Method: "POST", Path: "/v1/chat"}, Model: "big", Price: &providers.Price{Amount: 1e-5, Unit: "token"}},
 		{Name: "Small", Match: &providers.OfferMatch{Method: "POST", Path: "/v1/chat"}, Model: "small", Price: &providers.Price{Amount: 1e-7, Unit: "token"}},

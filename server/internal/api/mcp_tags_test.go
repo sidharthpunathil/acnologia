@@ -13,6 +13,7 @@ import (
 // sent with another value is a tag_pinned isError result, and a malformed
 // header is 400 bad_meta.
 func TestMCPCallerTags(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("svc", nil, "k1")
 	var leaked atomic.Bool

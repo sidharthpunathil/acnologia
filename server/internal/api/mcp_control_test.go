@@ -66,6 +66,7 @@ func adminToken(e *env, scope string) string {
 }
 
 func TestControlMCPInitializeAndRoles(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sup := &ctlClient{e: e, tok: adminToken(e, "admin")}
 	init := sup.call("initialize", map[string]any{"protocolVersion": "2025-06-18"})["result"].(map[string]any)
@@ -131,6 +132,7 @@ func TestControlMCPInitializeAndRoles(t *testing.T) {
 }
 
 func TestControlMCPFilters(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tok := adminToken(e, "admin")
 	only := (&ctlClient{e: e, tok: tok, path: "/mcp/control?groups=services,keys&exclude=delete_service"}).names()
@@ -162,6 +164,7 @@ func TestControlMCPFilters(t *testing.T) {
 }
 
 func TestControlMCPConfirmStep(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "ck1"}, map[string]any{"secret": "ck2"})
 	c := &ctlClient{e: e, tok: adminToken(e, "admin")}
@@ -193,6 +196,7 @@ func TestControlMCPConfirmStep(t *testing.T) {
 }
 
 func TestControlMCPWritePath(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := &ctlClient{e: e, tok: adminToken(e, "write")}
 	sc, text, isErr := c.tool("create_service", map[string]any{"provider": "serpapi", "slug": "search2", "name": "Search two", "base_url": e.upURL})
@@ -242,6 +246,7 @@ func TestControlMCPWritePath(t *testing.T) {
 }
 
 func TestControlMCPAuth(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	_, appTok := e.app(map[string]any{"name": "site"})
 	body := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
@@ -263,6 +268,7 @@ func TestControlMCPAuth(t *testing.T) {
 }
 
 func TestControlMCPRawRequest(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tok := adminToken(e, "admin")
 	c := &ctlClient{e: e, tok: tok, path: "/mcp/control?groups=raw"}
@@ -328,6 +334,7 @@ func TestControlMCPRawRequest(t *testing.T) {
 }
 
 func TestControlMCPResourcesAndPrompts(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := &ctlClient{e: e, tok: adminToken(e, "read")}
 	list := c.call("resources/list", nil)["result"].(map[string]any)["resources"].([]any)
@@ -373,6 +380,7 @@ func TestControlMCPResourcesAndPrompts(t *testing.T) {
 }
 
 func TestControlMCPListingEndpoint(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var out struct {
 		URL    string           `json:"url"`
@@ -407,6 +415,7 @@ func TestControlMCPListingEndpoint(t *testing.T) {
 }
 
 func TestControlMCPBehindGate(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	body := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
 	var out map[string]any
@@ -437,6 +446,7 @@ func adminTokenGated(e *env, scope string) string {
 }
 
 func TestControlMCPCallService(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.up.bad["k1"] = "Your searches for the past hour have exceeded the limit."
 	e.addKeys(map[string]any{"secret": "k1", "priority": 1}, map[string]any{"secret": "k2", "priority": 2})
@@ -512,6 +522,7 @@ func TestControlMCPCallService(t *testing.T) {
 
 // TestControlMCPLimit checks a huge route result is trimmed to the cap.
 func TestControlMCPResultCap(t *testing.T) {
+	t.Parallel()
 	big := bytes.Repeat([]byte("é"), ctlResultCap)
 	res := ctlText(`"`+string(big)+`"`, false)
 	text := res["content"].([]map[string]any)[0]["text"].(string)

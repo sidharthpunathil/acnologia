@@ -13,6 +13,7 @@ import (
 // that key is free, whatever the strategy would choose, and falls back to the
 // strategy when the key cannot take the request.
 func TestPinnedPickIsDeterministic(t *testing.T) {
+	t.Parallel()
 	p, st, sv, _ := leastUsedPool(t)
 	ctx := context.Background()
 	pickOne := func(pin string, exclude map[int64]bool) int64 {

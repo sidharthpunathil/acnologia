@@ -109,6 +109,7 @@ func waitInFlight(t *testing.T, e *env, n int) {
 }
 
 func TestProxyNeverExceedsKeyConcurrency(t *testing.T) {
+	t.Parallel()
 	e, tts, tok := newTTSEnv(t, 1, 0)
 	codes := make(chan int, 3)
 	for i := 0; i < 2; i++ {
@@ -134,6 +135,7 @@ func TestProxyNeverExceedsKeyConcurrency(t *testing.T) {
 // ElevenLabs suspends accounts used together from one address: by default a
 // busy key makes the next request wait or fail, never move to the other key.
 func TestElevenLabsUsesOneKeyAtATime(t *testing.T) {
+	t.Parallel()
 	e, tts, tok := newTTSEnvStrategy(t, 1, 0, "")
 	codes := make(chan int, 1)
 	go func() { c, _ := ttsCall(e, tok); codes <- c }()
@@ -151,6 +153,7 @@ func TestElevenLabsUsesOneKeyAtATime(t *testing.T) {
 }
 
 func TestProxyQueuesForFreeKey(t *testing.T) {
+	t.Parallel()
 	e, tts, tok := newTTSEnv(t, 1, 5)
 	codes := make(chan int, 5)
 	for i := 0; i < 5; i++ {
@@ -174,6 +177,7 @@ func TestProxyQueuesForFreeKey(t *testing.T) {
 }
 
 func TestLeaseHoldsSlotUntilReported(t *testing.T) {
+	t.Parallel()
 	e, _, tok := newTTSEnv(t, 1, 0)
 	auth := []string{"Authorization", "Bearer " + tok}
 	var a, b leaseDTO
@@ -209,6 +213,7 @@ func TestLeaseHoldsSlotUntilReported(t *testing.T) {
 }
 
 func TestExpiredLeaseFreesSlot(t *testing.T) {
+	t.Parallel()
 	e, _, tok := newTTSEnv(t, 1, 0)
 	auth := []string{"Authorization", "Bearer " + tok}
 	for i := 0; i < 2; i++ {
@@ -220,6 +225,7 @@ func TestExpiredLeaseFreesSlot(t *testing.T) {
 }
 
 func TestPerKeyOverrideAndRestore(t *testing.T) {
+	t.Parallel()
 	e, _, tok := newTTSEnv(t, 1, 0)
 	auth := []string{"Authorization", "Bearer " + tok}
 	var keys struct{ Keys []store.Key }

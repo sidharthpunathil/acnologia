@@ -5,6 +5,7 @@ import "testing"
 // A token another server hands over is kept and masked as a secret, so only
 // the shape this server mints is taken, never a phrase behind the prefix.
 func TestWellFormedAppToken(t *testing.T) {
+	t.Parallel()
 	for tok, want := range map[string]bool{
 		"acn_" + "Abcdefghijklmnopqrstuvwxyz0123456789-_ABCDEF": true,
 		"cog_" + "Abcdefghijklmnopqrstuvwxyz0123456789-_ABCDEF": true,

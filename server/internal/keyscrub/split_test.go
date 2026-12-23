@@ -34,6 +34,7 @@ func (c *chunkReader) Read(p []byte) (int, error) {
 // carry it (as is, query and path escaped, JSON escaped), also when a form
 // is split across reads of any size, and passes everything else through.
 func TestScrubReaderSplitReads(t *testing.T) {
+	t.Parallel()
 	secret := "sk/live+key=0123456789"
 	body := `{"a":"` + secret + `","q":"` + url.QueryEscape(secret) + `","p":"` + url.PathEscape(secret) +
 		`","j":"sk\/live+key=0123456789","tail":"sk/li"}`
@@ -58,6 +59,7 @@ func TestScrubReaderSplitReads(t *testing.T) {
 // TestScrubReaderSplitKey: a key split across reads is still replaced, and
 // bytes that cannot start the key are released at once.
 func TestScrubReaderSplitKey(t *testing.T) {
+	t.Parallel()
 	in := "a " + echoSecret + " b " + url.QueryEscape(echoSecret) + " c " + url.PathEscape(echoSecret) + " sk/ end"
 	got, err := io.ReadAll(NewReader(iotest.OneByteReader(strings.NewReader(in)), echoSecret))
 	if err != nil {

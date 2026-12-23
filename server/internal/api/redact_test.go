@@ -28,6 +28,7 @@ const (
 // the count. Keys keyparse misses (in a URL, after Bearer) are found by the
 // pattern detector and vaulted too.
 func TestUserItemKeyListContract(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{replies: []string{text("Which service?")}}
 	e.api.chatModel = f.converse
@@ -75,6 +76,7 @@ func TestUserItemKeyListContract(t *testing.T) {
 // upstream error that echoes the key is the same) reaches the Anthropic API
 // and the stored transcript redacted.
 func TestToolResultWithPoolKeyReachesModelRedacted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	note := "backup copy " + poolKeyA
 	e.do(e.super, "POST", "/api/admin/services/1/keys", map[string]any{
@@ -104,6 +106,7 @@ func TestToolResultWithPoolKeyReachesModelRedacted(t *testing.T) {
 // Events, audit rows, key last_error and webhook payloads are scrubbed at
 // the store and notifier, whatever the caller forgot.
 func TestStoredTextAndWebhooksAreScrubbed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.do(e.super, "POST", "/api/admin/services/1/keys", map[string]any{

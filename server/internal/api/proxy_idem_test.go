@@ -25,11 +25,7 @@ import (
 // memory (cache, claims, slots) carries over.
 func newIdemEnv(t *testing.T, cacheBytes int64) (*env, func() *env) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openTestStore(t)
 	start := func() *env {
 		box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 		cat := &catalog.Catalog{Store: st}
@@ -51,6 +47,7 @@ func newIdemEnv(t *testing.T, cacheBytes int64) (*env, func() *env) {
 // A stored answer is replayed after a restart, and with the response
 // cache off.
 func TestIdempotencySurvivesRestartWithCacheOff(t *testing.T) {
+	t.Parallel()
 	e, restart := newIdemEnv(t, 0)
 	up, _ := e.upstream("pay", nil, "k1")
 	var n atomic.Int32
@@ -98,6 +95,7 @@ func mustApp(t *testing.T, e *env, tok string) *store.App {
 // Many requests with one key at once: one reaches the provider, the
 // others get 409 while it runs or its answer after.
 func TestIdempotencyConcurrentClaim(t *testing.T) {
+	t.Parallel()
 	e, _ := newIdemEnv(t, 8<<20)
 	up, _ := e.upstream("slow", nil, "k1", "k2")
 	up.answer = func(string, *http.Request) (int, map[string]string, string) {
@@ -128,6 +126,7 @@ func TestIdempotencyConcurrentClaim(t *testing.T) {
 
 // Cache traffic cannot evict an idempotent answer: it is not in the cache.
 func TestIdempotencyIndependentOfCacheEviction(t *testing.T) {
+	t.Parallel()
 	e, _ := newIdemEnv(t, 16<<10)
 	up, _ := e.upstream("svc", map[string]any{"cache_ttl_sec": 60}, "k1")
 	up.answer = func(_ string, r *http.Request) (int, map[string]string, string) {
@@ -150,6 +149,7 @@ func TestIdempotencyIndependentOfCacheEviction(t *testing.T) {
 // An answer over the cap is delivered whole once; a retry is refused, not
 // run again.
 func TestIdempotencyLargeAnswerIsUnreplayable(t *testing.T) {
+	t.Parallel()
 	e, _ := newIdemEnv(t, 0)
 	up, _ := e.upstream("big", nil, "k1")
 	big := strings.Repeat("a", idemMaxBody+10)
@@ -224,6 +224,7 @@ func TestIdempotencyStoreBoundedPerApp(t *testing.T) {
 // A pending record a stopped server left behind blocks the key until it
 // is stale, then the request runs; a client that hangs up frees its key.
 func TestIdempotencyPendingRecords(t *testing.T) {
+	t.Parallel()
 	e, _ := newIdemEnv(t, 0)
 	up, _ := e.upstream("svc", nil, "k1")
 	_, tok := e.app(map[string]any{"name": "x"})
@@ -282,6 +283,7 @@ func TestIdempotencyPendingRecords(t *testing.T) {
 // The MCP proxy_request tool's idempotency_key goes through the same
 // records, with the response cache off.
 func TestMCPIdempotencyKeyWithCacheOff(t *testing.T) {
+	t.Parallel()
 	e, _ := newIdemEnv(t, 0)
 	up, _ := e.upstream("shop", nil, "k1")
 	up.answer = func(string, *http.Request) (int, map[string]string, string) { return 201, nil, `{"id":42}` }

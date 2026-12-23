@@ -393,7 +393,7 @@ func (s *Server) chatCompactNow(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, "ai_disabled", agent.ErrDisabled.Error())
 		return
 	}
-	unlock, ok := lockThread(id)
+	unlock, ok := s.lockThread(id)
 	if !ok {
 		writeErr(w, 409, "busy", "this chat is still answering the previous message")
 		return

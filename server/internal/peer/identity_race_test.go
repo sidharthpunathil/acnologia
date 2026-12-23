@@ -15,6 +15,7 @@ import (
 // get the identity that ends up stored. Before insert-if-absent, a later
 // writer overwrote the key an earlier caller had already read back.
 func TestKeysFirstUseRace(t *testing.T) {
+	t.Parallel()
 	const trials, callers = 10, 8
 	box, err := crypto.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
@@ -59,6 +60,7 @@ func TestKeysFirstUseRace(t *testing.T) {
 // TestKeysReadErrorIsNotAMiss: a failed read returns an error instead of
 // making a new identity that would replace the stored one.
 func TestKeysReadErrorIsNotAMiss(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +87,7 @@ func TestKeysReadErrorIsNotAMiss(t *testing.T) {
 
 // TestBoxKeysFirstUseRace is the same check for the X25519 handover key.
 func TestBoxKeysFirstUseRace(t *testing.T) {
+	t.Parallel()
 	const trials, callers = 10, 8
 	box, err := crypto.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
@@ -128,6 +131,7 @@ func TestBoxKeysFirstUseRace(t *testing.T) {
 // TestBoxKeysReadErrorIsNotAMiss: a failed read returns an error and the
 // stored key stays as it was.
 func TestBoxKeysReadErrorIsNotAMiss(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

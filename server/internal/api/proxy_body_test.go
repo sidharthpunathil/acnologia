@@ -52,6 +52,7 @@ func waitBodiesFree(t *testing.T, s *Server) {
 // budget comes back when requests end, and other apps are not held back by
 // one app's share.
 func TestProxyBodyBudget(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	e.upstream("svc", nil, "k1")
 	appID, tok := e.app(map[string]any{"name": "uploader"})

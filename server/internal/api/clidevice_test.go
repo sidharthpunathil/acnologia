@@ -61,6 +61,7 @@ func (e *env) devicePoll(code string, want int) deviceGrant {
 var userCodeRe = regexp.MustCompile(`^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$`)
 
 func TestCLIDeviceFlowEndToEnd(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	clock := useFakeClock(e)
 
@@ -157,6 +158,7 @@ func TestCLIDeviceFlowEndToEnd(t *testing.T) {
 }
 
 func TestCLIDeviceDeny(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	st := e.deviceStart()
 	e.do(e.super, "POST", "/api/cli/device/deny", map[string]any{"user_code": st.UserCode}, 200, nil)
@@ -167,6 +169,7 @@ func TestCLIDeviceDeny(t *testing.T) {
 }
 
 func TestCLIDeviceExpiry(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	clock := useFakeClock(e)
 	st := e.deviceStart()
@@ -178,6 +181,7 @@ func TestCLIDeviceExpiry(t *testing.T) {
 }
 
 func TestCLIDeviceSlowDown(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	clock := useFakeClock(e)
 	st := e.deviceStart()
@@ -203,6 +207,7 @@ func TestCLIDeviceSlowDown(t *testing.T) {
 }
 
 func TestCLIDeviceScopeCappedByRole(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "m@x.io", "password": "memberpass1", "role": "member"}, 201, nil)
 	m := client()
@@ -221,6 +226,7 @@ func TestCLIDeviceScopeCappedByRole(t *testing.T) {
 }
 
 func TestCLIDeviceNeedsSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var tok struct {
 		Token string `json:"token"`
@@ -233,6 +239,7 @@ func TestCLIDeviceNeedsSession(t *testing.T) {
 }
 
 func TestCLIDeviceRateLimits(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	useFakeClock(e)
 	// Wrong user codes: 10 a minute, then refused unseen, even a right one.
@@ -264,6 +271,7 @@ func TestCLIDeviceRateLimits(t *testing.T) {
 // TestCLIDeviceLimitsArePerSource: one source that spends the create, poll
 // or lookup budget cannot stop anyone else's sign in.
 func TestCLIDeviceLimitsArePerSource(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	clock := useFakeClock(e)
 	d := e.api.devices
@@ -328,6 +336,7 @@ func TestCLIDeviceLimitsArePerSource(t *testing.T) {
 }
 
 func TestNormalUserCode(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"wdjb-mjht": "WDJB-MJHT", " WDJBMJHT ": "WDJB-MJHT", "WDJB MJHT": "WDJB-MJHT",
 		"WDJB-MJH": "", "AEIO-UUUU": "", "": "",
@@ -344,6 +353,7 @@ func TestNormalUserCode(t *testing.T) {
 }
 
 func TestGateAdminTokenPasses(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	e.unlock(e.super)
 	var tok struct {

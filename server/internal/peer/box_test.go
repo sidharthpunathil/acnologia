@@ -16,6 +16,7 @@ import (
 
 // TestCleanName keeps another server's name to one plain line.
 func TestCleanName(t *testing.T) {
+	t.Parallel()
 	if got := CleanName("  Evil\n\tCorp‮\x00 "); got != "Evil Corp" {
 		t.Fatalf("got %q", got)
 	}
@@ -34,6 +35,7 @@ func boxPair(t *testing.T) (*ecdh.PrivateKey, string) {
 }
 
 func TestSealOpenRoundTrip(t *testing.T) {
+	t.Parallel()
 	priv, pub := boxPair(t)
 	sealed, err := Seal(pub, "shr_1", 7, "acn_srv_b", "sk-secret-value")
 	if err != nil {
@@ -54,6 +56,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 }
 
 func TestSealFailsWhenTamperedOrMisbound(t *testing.T) {
+	t.Parallel()
 	priv, pub := boxPair(t)
 	other, _ := boxPair(t)
 	sealed, err := Seal(pub, "shr_1", 7, "acn_srv_b", "sk-secret-value")
@@ -92,6 +95,7 @@ func TestSealFailsWhenTamperedOrMisbound(t *testing.T) {
 }
 
 func TestBoxKeysStableAndEncrypted(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	box, _ := crypto.New(bytes.Repeat([]byte{3}, 32))
 	ctx := context.Background()
@@ -118,6 +122,7 @@ func TestBoxKeysStableAndEncrypted(t *testing.T) {
 }
 
 func TestRevokeSignature(t *testing.T) {
+	t.Parallel()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	otherPub, _, _ := ed25519.GenerateKey(rand.Reader)
 	req := SignRevoke(priv, ServerID(pub), "shr_1", "acn_srv_b", time.Now())
@@ -142,6 +147,7 @@ func TestRevokeSignature(t *testing.T) {
 }
 
 func TestRedeemBoxSignatureBindsBoxKey(t *testing.T) {
+	t.Parallel()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	sig := SignRedeemBox(priv, "shr_1", "h", "nonce-0123456789", "acn_srv_b", "BOXKEY")
 	if !VerifyRedeemBox(pub, sig, "shr_1", "h", "nonce-0123456789", "acn_srv_b", "BOXKEY") {
@@ -156,6 +162,7 @@ func TestRedeemBoxSignatureBindsBoxKey(t *testing.T) {
 }
 
 func TestRedeemV3SignatureBindsOwner(t *testing.T) {
+	t.Parallel()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	sig := SignRedeemV3(priv, "acn_srv_o", "shr_1", "h", "nonce-0123456789", "acn_srv_b", "BOXKEY")
 	if !VerifyRedeemV3(pub, sig, "acn_srv_o", "shr_1", "h", "nonce-0123456789", "acn_srv_b", "BOXKEY") {

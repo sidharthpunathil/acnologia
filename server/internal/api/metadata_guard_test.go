@@ -31,6 +31,7 @@ func (e *env) proxyTo(slug, baseURL string) (int, string) {
 }
 
 func TestProxyRefusesMetadataAndLinkLocal(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for slug, base := range map[string]string{
 		"aws-meta":   "http://169.254.169.254",

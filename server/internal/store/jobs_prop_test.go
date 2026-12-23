@@ -13,6 +13,7 @@ import (
 // running: whatever the last stop cut off is failed, and finished jobs stay
 // as they were. A second start right after changes nothing.
 func TestPropNoJobOutlivesRestart(t *testing.T) {
+	t.Parallel()
 	tmpl := templateDir(t)
 	rapid.Check(t, func(rt *rapid.T) {
 		dir := freshCopy(t, rt, tmpl)

@@ -16,6 +16,7 @@ import (
 // parts share starts and extend one another, so one form can be a prefix of
 // a longer one that the next read completes.
 func TestPropStreamScrubEqualsWhole(t *testing.T) {
+	t.Parallel()
 	alpha := rapid.StringMatching(`[ab1/+"=]{1,6}`)
 	rapid.Check(t, func(t *rapid.T) {
 		base := rapid.StringMatching(`[ab1]{8,10}`).Draw(t, "base")

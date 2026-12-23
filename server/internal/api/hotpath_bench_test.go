@@ -12,7 +12,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -89,15 +88,16 @@ func newHPEnv(tb testing.TB) *hpEnv {
 // a normal app whose token is e.token.
 func newHPEnvWith(tb testing.TB, upstream http.Handler, secrets ...string) *hpEnv {
 	tb.Helper()
-	prev := slog.Default()
-	hpLogging()
-	tb.Cleanup(func() { slog.SetDefault(prev) })
-	e := &hpEnv{}
-	st, err := store.Open(tb.TempDir())
-	if err != nil {
-		tb.Fatal(err)
+	// Benchmarks and the HOTPATH=1 measurements silence the request log, which
+	// would weigh on the numbers. Plain tests keep it: they run in parallel,
+	// and the default logger is the whole process's.
+	if _, isTest := tb.(*testing.T); !isTest || os.Getenv("HOTPATH") != "" {
+		prev := slog.Default()
+		hpLogging()
+		tb.Cleanup(func() { slog.SetDefault(prev) })
 	}
-	tb.Cleanup(func() { st.Close() })
+	e := &hpEnv{}
+	st := openTestStore(tb)
 	box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 	e.up = httptest.NewUnstartedServer(upstream)
 	e.up.Config.ConnState = func(_ net.Conn, s http.ConnState) {
@@ -107,10 +107,7 @@ func newHPEnvWith(tb testing.TB, upstream http.Handler, secrets ...string) *hpEn
 	}
 	e.up.Start()
 	tb.Cleanup(e.up.Close)
-	cat := &catalog.Catalog{Store: st}
-	if err := cat.Boot(context.Background()); err != nil {
-		tb.Fatal(err)
-	}
+	cat := testCatalog(tb, st)
 	ag := agent.New(agent.Config{}, st, cat, box)
 	e.api = New(config.Config{Version: "test", MaxBodyBytes: 1 << 20}, st, testPool(st, box), cat, ag,
 		fstest.MapFS{"index.html": {Data: []byte("ui")}}, []byte("# Acnologia {{BASE_URL}}"))

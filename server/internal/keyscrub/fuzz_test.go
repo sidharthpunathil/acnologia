@@ -2,9 +2,11 @@ package keyscrub
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -68,10 +70,20 @@ func splitAt(b []byte, at ...int) [][]byte {
 }
 
 // readAllBy drains r with reads of at most size bytes.
+// scratch reuses the test's own 32 KiB read buffers. The checks run by
+// the ten thousand, and a fresh buffer each time made the garbage collector,
+// not the scrubbing, most of their cost.
+var scratch = sync.Pool{New: func() any { return new([32 << 10]byte) }}
+
 func readAllBy(t testing.TB, r io.Reader, size int) []byte {
 	t.Helper()
 	var out []byte
-	p := make([]byte, size)
+	buf := scratch.Get().(*[32 << 10]byte)
+	defer scratch.Put(buf)
+	p := buf[:min(size, len(buf))]
+	if size > len(buf) {
+		p = make([]byte, size)
+	}
 	for {
 		n, err := r.Read(p)
 		out = append(out, p[:n]...)
@@ -156,7 +168,9 @@ func checkScrubStream(t testing.TB, secret string, chunks [][]byte, size int) []
 	}
 	forms := Forms(secret)
 	got := readAllBy(t, NewReader(&chunkedReader{clone()}, secret), size)
-	want := readAllBy(t, &legacyScrubReader{r: &chunkedReader{clone()}, forms: forms, buf: make([]byte, 32<<10)}, size)
+	legacyBuf := scratch.Get().(*[32 << 10]byte)
+	defer scratch.Put(legacyBuf)
+	want := readAllBy(t, &legacyScrubReader{r: &chunkedReader{clone()}, forms: forms, buf: legacyBuf[:]}, size)
 	if hasAnyForm(got, forms) {
 		t.Fatalf("secret %q leaked with chunks %q: %q", secret, chunks, got)
 	}
@@ -168,31 +182,44 @@ func checkScrubStream(t testing.TB, secret string, chunks [][]byte, size int) []
 
 // TestScrubReaderEverySplit splits a body holding every key form at every
 // offset, at every pair of offsets for one secret, and into single bytes.
+// The cases share nothing, so they run as parallel subtests: one per
+// secret, and the pairs of offsets dealt out over a few more.
 func TestScrubReaderEverySplit(t *testing.T) {
-	for _, secret := range scrubSecrets {
-		body := scrubBody(secret, []byte("-x-"))
-		for i := 0; i <= len(body); i++ {
-			for _, size := range []int{1, 7, 32 << 10} {
-				checkScrubSplit(t, secret, body, splitAt(body, i), size)
+	t.Parallel()
+	for n, secret := range scrubSecrets {
+		t.Run(fmt.Sprintf("secret%d", n), func(t *testing.T) {
+			t.Parallel()
+			body := scrubBody(secret, []byte("-x-"))
+			for i := 0; i <= len(body); i++ {
+				for _, size := range []int{1, 7, 32 << 10} {
+					checkScrubSplit(t, secret, body, splitAt(body, i), size)
+				}
 			}
-		}
-		one := make([][]byte, len(body))
-		for i := range body {
-			one[i] = body[i : i+1]
-		}
-		checkScrubSplit(t, secret, body, one, 3)
+			one := make([][]byte, len(body))
+			for i := range body {
+				one[i] = body[i : i+1]
+			}
+			checkScrubSplit(t, secret, body, one, 3)
+		})
 	}
 	body := scrubBody(echoSecret, nil)
-	for i := 0; i <= len(body); i++ {
-		for j := i; j <= len(body); j++ {
-			checkScrubSplit(t, echoSecret, body, splitAt(body, i, j), 32<<10)
-		}
+	const shards = 8
+	for shard := range shards {
+		t.Run(fmt.Sprintf("pairs%d", shard), func(t *testing.T) {
+			t.Parallel()
+			for i := shard; i <= len(body); i += shards {
+				for j := i; j <= len(body); j++ {
+					checkScrubSplit(t, echoSecret, body, splitAt(body, i, j), 32<<10)
+				}
+			}
+		})
 	}
 }
 
 // TestScrubReaderBigStream: a body far larger than one read keeps matching
 // the legacy reader, with the key on and across read boundaries.
 func TestScrubReaderBigStream(t *testing.T) {
+	t.Parallel()
 	unit := scrubBody(echoSecret, bytes.Repeat([]byte("a"), 997))
 	body := bytes.Repeat(unit, (1<<20)/len(unit)+1)
 	for _, step := range []int{4096, 32 << 10, 32<<10 + 13} {

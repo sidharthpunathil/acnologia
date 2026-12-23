@@ -30,6 +30,7 @@ func mapsCapability(strategy string) map[string]any {
 }
 
 func TestCapabilityTranslatesAndFallsBack(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	omkar, _ := e.upstream("omkar", nil, "o1")
 	serp, _ := e.upstream("serp", nil, "s1")
@@ -134,6 +135,7 @@ func TestCapabilityStrategies(t *testing.T) {
 }
 
 func TestCapabilityValidation(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	e.upstream("omkar", nil, "o1")
 	bad := []map[string]any{
@@ -171,6 +173,7 @@ func TestGroupRoundRobin(t *testing.T) {
 }
 
 func TestOrderRoutesWeightedAndCheapest(t *testing.T) {
+	t.Parallel()
 	cands := []routeCand{{idx: 0, cost: 0.01, weight: 1}, {idx: 1, cost: 0.001, weight: 1000}, {idx: 2, cost: 0.005, down: true}}
 	if o := orderRoutes("t", StrategyCheapest, cands); o[0].idx != 1 || o[2].idx != 2 {
 		t.Fatalf("cheapest: %+v", o)
@@ -188,6 +191,7 @@ func TestOrderRoutesWeightedAndCheapest(t *testing.T) {
 
 // Each capability is an MCP tool whose arguments are its params.
 func TestCapabilityMCPTool(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	omkar, _ := e.upstream("omkar", nil, "o1")
 	e.upstream("serp", nil, "s1")

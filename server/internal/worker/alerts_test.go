@@ -81,6 +81,7 @@ func addKey(t *testing.T, st *store.Store, hidden bool) (*store.Service, *store.
 }
 
 func TestKeyCoolingOncePerRest(t *testing.T) {
+	t.Parallel()
 	w, st := alertEnv(t)
 	ctx := context.Background()
 	_, k := addKey(t, st, false)
@@ -110,6 +111,7 @@ func TestKeyCoolingOncePerRest(t *testing.T) {
 }
 
 func TestShareExpiringWarnsOncePerThreshold(t *testing.T) {
+	t.Parallel()
 	w, st := alertEnv(t)
 	ctx := context.Background()
 	sh, err := st.CreateShare(ctx, &store.Share{ID: "shr_partner", Name: "partner"}, "hash", 0)
@@ -148,6 +150,7 @@ func TestShareExpiringWarnsOncePerThreshold(t *testing.T) {
 }
 
 func TestAppLimitNearOncePerPeriod(t *testing.T) {
+	t.Parallel()
 	w, st := alertEnv(t)
 	ctx := context.Background()
 	a, err := st.CreateApp(ctx, &store.App{Name: "bot", Mode: "both", Active: true, TokenPrefix: "acn_test"}, "apphash")

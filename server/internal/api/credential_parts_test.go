@@ -15,6 +15,7 @@ import (
 // Basic auth): the key is added as two parts, stored as one, and the proxy
 // sends it as Authorization: Basic, replacing the app's own token.
 func TestBasicAuthServiceTakesALoginAndPassword(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	var mu sync.Mutex
 	seen := []string{}

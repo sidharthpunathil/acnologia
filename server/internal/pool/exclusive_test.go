@@ -9,6 +9,7 @@ import (
 // An exclusive pick reserves its key before its lease is written, so a pick
 // by another app in between is never handed the same key.
 func TestExclusivePickReservesKeyBeforeLease(t *testing.T) {
+	t.Parallel()
 	p, _, sv, ids := leastUsedPool(t)
 	ctx := context.Background()
 

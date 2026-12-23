@@ -34,6 +34,7 @@ func seedSmall(t *testing.T, s *Store) {
 // The per key and per app event reads use their indexes instead of scanning
 // every event, and so do the full scans that used to hold the writer.
 func TestEventIndexPlans(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedSmall(t, s)
 	cases := []struct {
@@ -60,6 +61,7 @@ func TestEventIndexPlans(t *testing.T) {
 // Open on a database made before the late indexes adds them, and a second
 // Open leaves them alone.
 func TestLateIndexesMigrate(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := openBaseline(dir)
 	if err != nil {
@@ -90,6 +92,7 @@ func TestLateIndexesMigrate(t *testing.T) {
 // sorting every event of the service or key, and lists the same events, newest
 // first, as the id order.
 func TestListEventsFilteredOrder(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	seedSmall(t, s)
 	ctx := context.Background()

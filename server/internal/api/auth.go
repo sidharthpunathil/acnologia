@@ -243,9 +243,15 @@ func validPassword(p string) bool { return len(p) >= 10 && len(p) <= 72 }
 
 const passwordRule = "password must be 10 to 72 characters"
 
+// passwordCost is the bcrypt cost of every password hash the server makes.
+// The server always uses the library default; the package tests lower it
+// (main_test.go), since a hash at the default cost is most of the CPU a test
+// spends.
+var passwordCost = bcrypt.DefaultCost
+
 // hashPassword returns the bcrypt hash or writes a 400 and returns false.
 func hashPassword(w http.ResponseWriter, p string) (string, bool) {
-	h, err := bcrypt.GenerateFromPassword([]byte(p), bcrypt.DefaultCost)
+	h, err := bcrypt.GenerateFromPassword([]byte(p), passwordCost)
 	if err != nil {
 		writeErr(w, 400, "weak_password", passwordRule)
 		return "", false
@@ -255,7 +261,7 @@ func hashPassword(w http.ResponseWriter, p string) (string, bool) {
 
 // dummyHash is compared against when the user does not exist, so a login
 // takes the same time whether or not the email is registered.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("acnologia-timing-equalizer"), bcrypt.DefaultCost)
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("acnologia-timing-equalizer"), passwordCost)
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	if !s.setupHostOK(r) {

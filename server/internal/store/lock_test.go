@@ -8,6 +8,7 @@ import (
 // One process per data dir: a second open is refused while the first is
 // open, and allowed once it has closed.
 func TestOpenLocksDataDir(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a, err := Open(dir)
 	if err != nil {

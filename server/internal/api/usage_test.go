@@ -22,6 +22,7 @@ type usageResp struct {
 }
 
 func TestUsageRecordsEveryFeatureAndAggregates(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 

@@ -36,6 +36,7 @@ func (e *env) raw(c *http.Client, method, path, ctype string, body []byte, hdr .
 }
 
 func TestLoginLimiterIgnoresSpoofedIPHeaders(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	got429 := false
 	for i := 0; i < 15; i++ {
@@ -52,6 +53,7 @@ func TestLoginLimiterIgnoresSpoofedIPHeaders(t *testing.T) {
 }
 
 func TestLoginLimiterDoesNotGrowForUnknownKeys(t *testing.T) {
+	t.Parallel()
 	l := newLoginLimiter()
 	for i := 0; i < 1000; i++ {
 		l.allow("ip-" + itoa(i))
@@ -62,6 +64,7 @@ func TestLoginLimiterDoesNotGrowForUnknownKeys(t *testing.T) {
 }
 
 func TestSetupRaceCreatesOneSuperadmin(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// newEnv already ran setup; wipe users to reopen the first-run window.
 	if _, err := e.st.DB.Exec(`DELETE FROM users`); err != nil {
@@ -90,6 +93,7 @@ func TestSetupRaceCreatesOneSuperadmin(t *testing.T) {
 }
 
 func TestCSRFBodylessTextPlainRejected(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id, _ := e.app(map[string]any{"name": "site"})
 	resp := e.raw(e.super, "POST", "/api/admin/apps/"+itoa(int(id))+"/rotate-token", "text/plain", nil)
@@ -99,6 +103,7 @@ func TestCSRFBodylessTextPlainRejected(t *testing.T) {
 }
 
 func TestLongPasswordRejectedNotStoredBroken(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	long := strings.Repeat("a", 100)
 	e.do(e.super, "PATCH", "/api/admin/me", map[string]any{"current_password": "supersecret1", "password": long}, 400, nil)
@@ -108,6 +113,7 @@ func TestLongPasswordRejectedNotStoredBroken(t *testing.T) {
 }
 
 func TestPasswordResetEndsTargetSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var u store.User
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "m@x.io", "password": "memberpass1", "role": "member"}, 201, &u)
@@ -120,6 +126,7 @@ func TestPasswordResetEndsTargetSessions(t *testing.T) {
 // A password change or reset ends the API tokens and control MCP
 // connections a stolen session could have minted, not only the sessions.
 func TestPasswordChangeRevokesTokensAndConnections(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tok := adminToken(e, "admin")
 	f := registerClient(t, e)
@@ -172,6 +179,7 @@ func TestPasswordChangeRevokesTokensAndConnections(t *testing.T) {
 }
 
 func TestDisabledSuperadminCanBeDeleted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var u store.User
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "s2@x.io", "password": "superpass12", "role": "superadmin"}, 201, &u)
@@ -180,6 +188,7 @@ func TestDisabledSuperadminCanBeDeleted(t *testing.T) {
 }
 
 func TestProxyRejectsQueryAndFragmentInPath(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"}, map[string]any{"secret": "k2"})
 	_, tok := e.app(map[string]any{"name": "site"})
@@ -206,6 +215,7 @@ func TestProxyRejectsQueryAndFragmentInPath(t *testing.T) {
 }
 
 func TestProxyRefusesTraceAndSandboxesResponses(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"})
 	_, tok := e.app(map[string]any{"name": "site"})
@@ -219,6 +229,7 @@ func TestProxyRefusesTraceAndSandboxesResponses(t *testing.T) {
 }
 
 func TestReportCooldownIsCapped(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"})
 	_, tok := e.app(map[string]any{"name": "site"})
@@ -241,6 +252,7 @@ func TestReportCooldownIsCapped(t *testing.T) {
 }
 
 func TestHealthCheckErrorDoesNotStoreQuerySecret(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ks := e.addKeys(map[string]any{"secret": "sk_SUPERSECRET_123"})
 	// Point the service at a closed port so the transport error quotes the URL.
@@ -259,6 +271,7 @@ func TestHealthCheckErrorDoesNotStoreQuerySecret(t *testing.T) {
 }
 
 func TestHiddenTrafficNotCountedForAdmins(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "hidden01", "hidden": true})
 	_, tok := e.app(map[string]any{"name": "site", "lease_hidden": true})
@@ -280,6 +293,7 @@ func TestHiddenTrafficNotCountedForAdmins(t *testing.T) {
 }
 
 func TestDeletedKeyIDIsNotReused(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ks := e.addKeys(map[string]any{"secret": "k1"}, map[string]any{"secret": "k2"})
 	last := ks[1].ID
@@ -291,6 +305,7 @@ func TestDeletedKeyIDIsNotReused(t *testing.T) {
 }
 
 func TestEventRetentionZeroKeepsEvents(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.st.AddEvent(ctx, store.NewEvent{Kind: "proxy", Detail: "x"})
@@ -303,12 +318,14 @@ func TestEventRetentionZeroKeepsEvents(t *testing.T) {
 }
 
 func TestKeyInputValidation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.do(e.super, "POST", "/api/admin/services/1/keys", map[string]any{"keys": []map[string]any{{"secret": "q1", "quota_limit": -5}}}, 400, nil)
 	e.do(e.super, "POST", "/api/admin/services/1/keys", map[string]any{"keys": []map[string]any{{"secret": "q2", "restricted": true, "app_ids": []int64{999}}}}, 400, nil)
 }
 
 func TestUpstreamURL(t *testing.T) {
+	t.Parallel()
 	q := func(kv ...string) map[string][]string {
 		m := map[string][]string{}
 		for i := 0; i+1 < len(kv); i += 2 {
@@ -335,6 +352,7 @@ func TestUpstreamURL(t *testing.T) {
 }
 
 func TestProxyScrubsKeyFromRedirect(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/next/?"+r.URL.RawQuery, http.StatusMovedPermanently)
@@ -351,6 +369,7 @@ func TestProxyScrubsKeyFromRedirect(t *testing.T) {
 }
 
 func TestDashboardCSPAllowsShippedInlineScript(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	resp, err := http.Get(e.srv.URL + "/")
 	if err != nil {

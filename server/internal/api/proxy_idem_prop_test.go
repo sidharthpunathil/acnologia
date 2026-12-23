@@ -19,6 +19,7 @@ const headerKey = "Echokey-0123456789abc"
 // read the key can become proxy only in between), for a success and for an
 // error answer alike.
 func TestPropIdempotentReplayNeverHoldsKey(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	for slug, key := range map[string]string{"echo": echoSecret, "echoh": headerKey} {
 		up, _ := e.upstream(slug, nil, key)

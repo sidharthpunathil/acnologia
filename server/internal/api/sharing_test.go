@@ -205,6 +205,7 @@ func mustKeys(t *testing.T, e *env, serviceID int64) []store.Key {
 }
 
 func TestShareRedeemChecks(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	sh := a.newShare(map[string]any{"name": "x", "services": []string{"serpapi"}})
 
@@ -283,6 +284,7 @@ func TestShareRedeemChecks(t *testing.T) {
 }
 
 func TestSharePauseResumeLimitsAndExpiry(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1"})
 	sh := a.newShare(map[string]any{"name": "x", "services": []string{"serpapi"}, "limits": map[string]any{"daily_requests": 2}})
@@ -391,6 +393,7 @@ func TestShareManifestHasNoSecrets(t *testing.T) {
 }
 
 func TestShareRoles(t *testing.T) {
+	t.Parallel()
 	a := newEnv(t)
 	a.do(a.super, "POST", "/api/admin/users", map[string]any{"email": "ad@x.io", "password": "adminpass12", "role": "admin"}, 201, nil)
 	admin := client()
@@ -429,6 +432,7 @@ func TestShareHopGuardAndNoReshare(t *testing.T) {
 }
 
 func TestShareReceiverSyncAddsAndDisables(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1"})
 	var tav store.Service
@@ -492,6 +496,7 @@ func TestShareReceiverSyncAddsAndDisables(t *testing.T) {
 }
 
 func TestWellKnownIdentityOpenInGate(t *testing.T) {
+	t.Parallel()
 	a := newEnv(t)
 	a.api.setAccessPassword("a-long-access-password")
 	code, body, _ := peerCall(t, "GET", a.srv.URL+"/.well-known/acnologia", "")

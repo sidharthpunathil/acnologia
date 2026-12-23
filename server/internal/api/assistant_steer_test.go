@@ -13,6 +13,7 @@ import (
 // Send now hands a message to the running turn: the model reads it on its
 // next call in the same turn, and the transcript shows it as the user's.
 func TestAssistantSteerReachesTheRunningTurn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{replies: []string{
 		toolUse("t1", "list_services", `{}`),
@@ -85,6 +86,7 @@ func TestAssistantSteerReachesTheRunningTurn(t *testing.T) {
 // A message sent now as the model writes its final reply still gets an
 // answer in the same turn.
 func TestAssistantSteerAfterTheLastStepContinues(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{replies: []string{text("all set"), text("noted the extra ask")}}
 	var calls atomic.Int32

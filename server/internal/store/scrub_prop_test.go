@@ -124,6 +124,7 @@ func sortStrings(a []string) []string {
 // Free text a store write keeps is cut only after it is scrubbed, so a
 // secret that straddles the cut leaves no piece of 8 bytes or more.
 func TestPropStoredTextCutAfterScrub(t *testing.T) {
+	t.Parallel()
 	s := scrubStore(t)
 	ctx := context.Background()
 	sv := scrubService(t, s)
@@ -173,6 +174,7 @@ func TestPropStoredTextCutAfterScrub(t *testing.T) {
 // with characters encoding/json escapes (<, >, &, ") is gone from every
 // decoded string, and what is stored is still valid JSON.
 func TestPropStoredJSONScrubbed(t *testing.T) {
+	t.Parallel()
 	s := scrubStore(t)
 	ctx := context.Background()
 	sv := scrubService(t, s)
@@ -241,6 +243,7 @@ func hasString(v any, secret string) bool {
 // reload the redactor, which must never wait on the writer the transaction
 // holds.
 func TestNoScrubInsideTransaction(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	files, _ := filepath.Glob("*.go")
 	for _, f := range files {

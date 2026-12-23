@@ -8,6 +8,7 @@ import (
 )
 
 func TestIdempotencyClaimFinishRelease(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -77,6 +78,7 @@ func claimOther(t *testing.T, s *Store, hash, owner string) bool {
 // A pending record whose owner died is taken over once it is stale, but
 // only by a request with the same body.
 func TestIdempotencyStalePendingIsReclaimed(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	t0 := time.Now().Add(-10 * time.Minute)
@@ -99,6 +101,7 @@ func TestIdempotencyStalePendingIsReclaimed(t *testing.T) {
 }
 
 func TestPruneDropsExpiredIdempotencyAndAffinity(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	past := time.Now().Add(-48 * time.Hour)

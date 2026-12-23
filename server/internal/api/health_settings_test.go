@@ -16,6 +16,7 @@ type healthSettingsResp struct {
 }
 
 func TestHealthIntervalSetting(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.api.Cfg.HealthInterval = 6 * time.Hour
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "ad@x.io", "password": "adminpass12", "role": "admin"}, 201, nil)

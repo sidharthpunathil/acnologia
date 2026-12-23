@@ -18,6 +18,7 @@ type reportResp struct {
 // An app's report on its lease must not move a key an admin disabled back
 // into rotation, through the API or MCP.
 func TestReportKeepsAdminDisabledKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, outcome := range []string{"quota_exhausted", "invalid", "banned"} {
 		t.Run(outcome, func(t *testing.T) {
@@ -52,6 +53,7 @@ func TestReportKeepsAdminDisabledKey(t *testing.T) {
 }
 
 func TestApplyEffectKeepsDisabledAndBanned(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	ks := e.addKeys(map[string]any{"secret": "kdis0001"}, map[string]any{"secret": "kban0001"}, map[string]any{"secret": "kact0001"})
@@ -110,6 +112,7 @@ func TestReportRotateObeysAppLimits(t *testing.T) {
 // deletes it gets the key back at once: the app's leases end then, with any
 // exclusive hold, rather than when they expire up to a day later.
 func TestAppChangeEndsLeases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	changes := map[string]func(e *env, appID int64){
 		"mode":     func(e *env, id int64) { e.patchApp(id, map[string]any{"mode": "proxy"}) },
@@ -158,6 +161,7 @@ func (e *env) patchApp(id int64, patch map[string]any) {
 // Renewing a lease checks access again: an app that lost lease mode or the
 // service, or its grant to hidden keys, cannot keep the key by renewing.
 func TestRenewRechecksAccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	revoke := map[string]map[string]any{
 		"mode":     {"mode": "proxy"},
@@ -213,6 +217,7 @@ func TestRenewRechecksAccess(t *testing.T) {
 // alone cannot retire a key every app shares. A lasting verdict lands once a
 // second app reports the same, through the API or MCP.
 func TestReportNeedsCorroboration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, outcome := range []string{"quota_exhausted", "invalid", "banned"} {
 		t.Run(outcome, func(t *testing.T) {
@@ -249,6 +254,7 @@ func TestReportNeedsCorroboration(t *testing.T) {
 // (an MCP app's exclusive default does not apply there), and a lease runs
 // at most pool.SequentialLeaseMax at a time, new or renewed.
 func TestSequentialLeasesCannotHoldTheService(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "seqkey01"}, map[string]any{"secret": "seqkey02"})
 	e.do(e.super, "PATCH", "/api/admin/services/1", map[string]any{"strategy": "sequential"}, 200, nil)

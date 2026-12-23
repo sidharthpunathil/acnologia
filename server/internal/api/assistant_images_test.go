@@ -24,6 +24,7 @@ func tinyPNG(t *testing.T) string {
 // A message can carry images: Claude gets them as image blocks, the
 // transcript names them, and the dashboard can load them back.
 func TestAssistantTakesImages(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{}
 	e.api.chatModel = f.converse
@@ -66,6 +67,7 @@ func TestAssistantTakesImages(t *testing.T) {
 }
 
 func TestOnlyRecentImagesGoToTheModel(t *testing.T) {
+	t.Parallel()
 	msgs := []chatMsg{}
 	for i := 0; i < 8; i++ {
 		msgs = append(msgs, chatMsg{Role: "user", Blocks: []chatBlock{{Type: "image", ImageID: "img" + itoa(i), MediaType: "image/png", Data: "AAAA"}}})

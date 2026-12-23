@@ -440,6 +440,7 @@ func TestOAuthCallbackRefusals(t *testing.T) {
 
 // The control MCP tools are listed, and oauth_connect_url returns the link.
 func TestOAuthControlTools(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"oauth_settings", "set_oauth_client", "oauth_connect_url", "oauth_connection_status", "oauth_reconnect"} {
 		if ctlToolByName(name) == nil {
 			t.Errorf("no control tool %s", name)

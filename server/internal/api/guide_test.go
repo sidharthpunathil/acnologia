@@ -93,6 +93,7 @@ func TestGuideRoundTrip(t *testing.T) {
 }
 
 func TestConsumerGuide(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var other store.Service
 	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "elevenlabs", "slug": "voice", "base_url": "https://example.com"}, 201, &other)
@@ -152,6 +153,7 @@ func TestGenerateGuideRoute(t *testing.T) {
 }
 
 func TestMCPServiceGuide(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "elevenlabs", "slug": "voice", "base_url": "https://example.com"}, 201, nil)
 	_, tok := e.app(map[string]any{"name": "agent", "allowed_services": []string{"serpapi"}})

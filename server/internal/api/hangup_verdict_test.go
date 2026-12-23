@@ -33,6 +33,7 @@ func checkCooldown(t *testing.T, st *store.Store, keyID int64, retry time.Durati
 // A client that hangs up while the proxy is still reading it must not cost
 // the key its cooldown, or the pool keeps sending traffic into a limit.
 func TestProxyVerdictSurvivesClientHangup(t *testing.T) {
+	t.Parallel()
 	for _, hang := range []bool{false, true} {
 		name := "client_waits"
 		if hang {
@@ -96,6 +97,7 @@ func TestProxyVerdictSurvivesClientHangup(t *testing.T) {
 // verdict must still land. The test holds the single writer connection to
 // stop report right after its claim, then cancels the caller's context.
 func TestLeaseReportVerdictSurvivesHangup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "aaaa1111"})
 	appID, tok := e.app(map[string]any{"name": "site", "mode": "lease"})

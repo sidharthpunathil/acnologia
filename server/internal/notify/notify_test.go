@@ -63,6 +63,7 @@ func addHook(t *testing.T, st *store.Store, box *crypto.Box, url, format string,
 }
 
 func TestSignedJSONDelivery(t *testing.T) {
+	t.Parallel()
 	n, st, box := setup(t)
 	s := &sink{}
 	srv := httptest.NewServer(http.HandlerFunc(s.handler))
@@ -91,6 +92,7 @@ func TestSignedJSONDelivery(t *testing.T) {
 }
 
 func TestChatFormats(t *testing.T) {
+	t.Parallel()
 	e := Event{Type: PoolEmpty, Message: "SerpAPI has no usable key"}
 	for format, field := range map[string]string{"slack": "text", "discord": "content", "telegram": "text"} {
 		b, err := Payload(format, e)
@@ -111,6 +113,7 @@ func TestChatFormats(t *testing.T) {
 // TestChatFormatsEscapeMarkup: text a peer or an app chose cannot ping a
 // channel or show a link under a label it picked.
 func TestChatFormatsEscapeMarkup(t *testing.T) {
+	t.Parallel()
 	e := Event{Type: ShareRedeemed, Message: "redeemed by <!channel> R&D <https://evil.example|https://good.example> [open](https://evil.example) **now**"}
 	text := func(format, field string) string {
 		b, err := Payload(format, e)
@@ -135,6 +138,7 @@ func TestChatFormatsEscapeMarkup(t *testing.T) {
 }
 
 func TestQuietWindowAndRecoveryClears(t *testing.T) {
+	t.Parallel()
 	n, _, _ := setup(t)
 	now := time.Unix(1000, 0)
 	n.now = func() time.Time { return now }
@@ -157,6 +161,7 @@ func TestQuietWindowAndRecoveryClears(t *testing.T) {
 }
 
 func TestRunFiltersSubscriptionsAndRecords(t *testing.T) {
+	t.Parallel()
 	n, st, box := setup(t)
 	all, onlyDown := &sink{}, &sink{}
 	s1 := httptest.NewServer(http.HandlerFunc(all.handler))
@@ -196,6 +201,7 @@ func TestRunFiltersSubscriptionsAndRecords(t *testing.T) {
 }
 
 func TestRetriesServerErrorsButNotRejections(t *testing.T) {
+	t.Parallel()
 	n, st, box := setup(t)
 	s := &sink{status: 500}
 	srv := httptest.NewServer(http.HandlerFunc(s.handler))

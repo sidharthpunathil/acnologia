@@ -170,6 +170,7 @@ func TestRotationSameProviderPlainPaths(t *testing.T) {
 }
 
 func TestShapeAnswerPagesAndSelects(t *testing.T) {
+	t.Parallel()
 	doc := []any{
 		map[string]any{"name": "a", "kind": "scraper", "spec": map[string]any{"title": "A", "endpoints": []any{"/x"}}},
 		map[string]any{"name": "b", "kind": "other"},

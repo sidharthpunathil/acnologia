@@ -13,6 +13,7 @@ import (
 // waits rather than spilling onto another key when it is busy or briefly
 // cooling, and moves on only once the key is spent.
 func TestSequentialUsesOneKeyUntilSpent(t *testing.T) {
+	t.Parallel()
 	p, st, sv, ids := leastUsedPool(t)
 	ctx := context.Background()
 	sv.Strategy = Sequential

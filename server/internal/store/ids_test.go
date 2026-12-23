@@ -11,6 +11,7 @@ import (
 // A new app never takes a deleted app's id, so it never shows the deleted
 // app's events as its own.
 func TestAppIDsAreNotReused(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a1, err := s.CreateApp(ctx, &App{Name: "alice", Active: true, TokenPrefix: "acn_a"}, "h1")
@@ -55,6 +56,7 @@ func TestAppIDsAreNotReused(t *testing.T) {
 // A new service never takes a deleted service's id, so its request counts
 // and event list start empty.
 func TestServiceIDsAreNotReused(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	mk := func(slug string) *Service {
@@ -93,6 +95,7 @@ func TestServiceIDsAreNotReused(t *testing.T) {
 
 // The high water reads use the events indexes, not a scan of every event.
 func TestIDHighWaterPlans(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	for _, c := range []struct{ q, want string }{{appsHighWater, "events_app"}, {servicesHighWater, "events_service"}} {
 		if plan := explain(t, s.DB, c.q); !strings.Contains(plan, c.want) {
@@ -105,6 +108,7 @@ func TestIDHighWaterPlans(t *testing.T) {
 // the deleted user started (a superadmin's key checks list hidden keys)
 // or replay the deleted user's kept admin write answers.
 func TestUserIDsAreNotReused(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	mk := func(email string, role Role) *User {

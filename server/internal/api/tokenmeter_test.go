@@ -15,6 +15,7 @@ import (
 // share show up in the analytics with requests, cost, tokens, the service,
 // the claimant and how long access has been live.
 func TestShareAnalyticsMeasuresProxyShare(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

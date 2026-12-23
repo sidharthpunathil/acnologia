@@ -78,6 +78,7 @@ func signedIn(e *env, email string, role store.Role) (*http.Client, int64) {
 }
 
 func TestControlOAuthDiscovery(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var prm map[string]any
 	e.do(http.DefaultClient, "GET", "/.well-known/oauth-protected-resource/mcp/control", nil, 200, &prm)
@@ -114,6 +115,7 @@ func TestControlOAuthDiscovery(t *testing.T) {
 }
 
 func TestControlOAuthFullFlow(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := registerClient(t, e)
 	tok := f.controlConnect(t, e.super, "write")
@@ -194,6 +196,7 @@ func TestControlOAuthFullFlow(t *testing.T) {
 }
 
 func TestControlOAuthCrossResource(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, _ := e.app(map[string]any{"name": "claude"})
 	f := registerClient(t, e)
@@ -220,6 +223,7 @@ func TestControlOAuthCrossResource(t *testing.T) {
 }
 
 func TestControlOAuthScopeCap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	member, _ := signedIn(e, "m@x.io", store.RoleMember)
 	admin, _ := signedIn(e, "a@x.io", store.RoleAdmin)
@@ -287,6 +291,7 @@ func TestControlOAuthScopeCap(t *testing.T) {
 }
 
 func TestControlOAuthDemotion(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin, uid := signedIn(e, "a@x.io", store.RoleAdmin)
 	f := registerClient(t, e)
@@ -326,6 +331,7 @@ func TestControlOAuthDemotion(t *testing.T) {
 // sending an admin connection's key must not get that answer (a new app
 // token here) and must meet the role check instead.
 func TestControlOAuthIdempotencyPerConnection(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := registerClient(t, e)
 	admin := &ctlClient{e: e, tok: f.controlConnect(t, e.super, "admin")["access_token"].(string), path: controlPath + "?groups=all"}
@@ -342,6 +348,7 @@ func TestControlOAuthIdempotencyPerConnection(t *testing.T) {
 }
 
 func TestControlOAuthBehindGate(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	// Locked, the answer still says where to sign in.
 	st, h := controlStatus(t, e, "")
@@ -382,6 +389,7 @@ func (f *oauthFlow) requestIDFor(t *testing.T, resource string) string {
 }
 
 func TestControlMCPListsAndRevokesControlConnections(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := &ctlClient{e: e, tok: adminToken(e, "admin"), path: "/mcp/control?groups=all"}
 	sc, text, isErr := c.tool("list_control_connections", map[string]any{})
@@ -404,6 +412,7 @@ func TestControlMCPListsAndRevokesControlConnections(t *testing.T) {
 // Every destructive control tool needs Describe: the confirm step calls it,
 // and a nil one panics the request.
 func TestEveryDestructiveControlToolDescribes(t *testing.T) {
+	t.Parallel()
 	for _, tool := range ctlTools {
 		if tool.Kind == ctlDestructive && tool.Describe == nil && tool.Name != "api_request" {
 			t.Errorf("%s is destructive but has no Describe", tool.Name)

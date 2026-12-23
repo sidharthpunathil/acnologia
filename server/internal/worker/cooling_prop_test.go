@@ -16,6 +16,7 @@ import (
 // it: key.cooling goes out when a key is resting and no rest reported
 // before runs past now, and never twice for one key and end time.
 func TestPropKeyCoolingOncePerRestAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

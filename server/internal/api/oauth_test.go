@@ -174,6 +174,7 @@ func mcpStatus(t *testing.T, e *env, tok string) (int, string) {
 }
 
 func TestOAuthDiscovery(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, p := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
 		var prm map[string]any
@@ -206,6 +207,7 @@ func TestOAuthDiscovery(t *testing.T) {
 }
 
 func TestOAuthFullFlow(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, _ := e.app(map[string]any{"name": "claude"})
 	f := registerClient(t, e)
@@ -283,6 +285,7 @@ func TestOAuthFullFlow(t *testing.T) {
 }
 
 func TestOAuthRevoke(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, _ := e.app(map[string]any{"name": "claude"})
 	f := registerClient(t, e)
@@ -310,6 +313,7 @@ func TestOAuthRevoke(t *testing.T) {
 }
 
 func TestOAuthNewAppAndReadOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := registerClient(t, e)
 	tok := f.connect(t, map[string]any{"new_app": "ChatGPT", "read_only": true})
@@ -336,6 +340,7 @@ func TestOAuthNewAppAndReadOnly(t *testing.T) {
 }
 
 func TestOAuthRefusals(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, _ := e.app(map[string]any{"name": "claude"})
 	f := registerClient(t, e)
@@ -435,6 +440,7 @@ func TestOAuthRefusals(t *testing.T) {
 }
 
 func TestOAuthClientMetadataDocument(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, _ := e.app(map[string]any{"name": "claude"})
 	var docURL string
@@ -484,6 +490,7 @@ func (f *oauthFlow) authorizeFrom(t *testing.T, addr string, extra url.Values) *
 // at the cost of the busiest address's oldest request. One address meets
 // its own creation limit while others still pass.
 func TestOAuthPendingFloodCannotBlockSignIns(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := registerClient(t, e)
 	o := e.api.oauthSt()
@@ -534,6 +541,7 @@ func TestOAuthPendingFloodCannotBlockSignIns(t *testing.T) {
 // limit without a fetch or a stored client, a fresh cached client still
 // works, and an overlong client_id is never fetched.
 func TestOAuthMetadataFetchLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var hits atomic.Int32
 	doc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -582,6 +590,7 @@ func TestOAuthMetadataFetchLimit(t *testing.T) {
 // their own limits can spend the global minute, but not lock registration
 // for the rest of the day.
 func TestOAuthRegisterHasNoGlobalDailyCap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	reg := e.api.oauthSt().register
 	now := time.Unix(1_800_000_000, 0)

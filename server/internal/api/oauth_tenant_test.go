@@ -90,6 +90,7 @@ func TestOAuthTenantAndTokenPath(t *testing.T) {
 }
 
 func TestParseTokenAnswer(t *testing.T) {
+	t.Parallel()
 	slack := []byte(`{"ok":true,"access_token":"xoxb-1","token_type":"bot","expires_in":43200,"refresh_token":"xoxe-1","authed_user":{"access_token":"xoxp-1"}}`)
 	bot := parseTokenAnswer(&providers.OAuthConfig{}, slack)
 	if bot.AccessToken != "xoxb-1" || bot.RefreshToken != "xoxe-1" || bot.ExpiresIn != "43200" {

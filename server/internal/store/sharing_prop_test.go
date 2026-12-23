@@ -37,6 +37,7 @@ func propShareKey(t *rapid.T, s *Store, serviceID int64, secret string, h *KeyHa
 // resumes and handover renewals, until a person changes it. A resume still
 // turns on every other key, so a sync's own pause is undone.
 func TestPropPeerResumeKeepsPersonStatus(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	n := 0
@@ -129,6 +130,7 @@ func TestPropPeerResumeKeepsPersonStatus(t *testing.T) {
 // never goes back to pending, its mode stops changing once it leaves
 // pending, and a claimed reveal share's app stays off.
 func TestPropRevokedShareIsTerminal(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	n := 0
@@ -243,6 +245,7 @@ func TestPropRevokedShareIsTerminal(t *testing.T) {
 // the receiver holds, so the owner never says "lease ended" while the
 // receiver may still use the key.
 func TestPropHandoverRecordCoversReceiver(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	n := 0
@@ -325,6 +328,7 @@ func TestPropHandoverRecordCoversReceiver(t *testing.T) {
 // share was ever handed that still exist (live or in the trash) are never
 // more than N, whatever the owner trashes, restores, deletes or adds.
 func TestPropHandoverCountScopeBound(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		count := rapid.IntRange(1, 3).Draw(t, "count")
 		sc := &KeyScope{Mode: ScopeCount, Count: count}
@@ -395,6 +399,7 @@ func TestPropHandoverCountScopeBound(t *testing.T) {
 // still resumes, leaves keys a person disabled alone, and is safe to run on
 // a database that already has the column.
 func TestMigratePeerPausedKeys(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	sv, err := s.CreateService(ctx, &Service{Slug: "own-w", Name: "W", Provider: "acnologia-peer", BaseURL: "https://o.example/proxy/w",

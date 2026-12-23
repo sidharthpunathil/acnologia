@@ -28,6 +28,7 @@ INSERT INTO apps(id,name,token_hash,token_prefix,created_at) VALUES(2,'bot','has
 `
 
 func TestMigrationMovesOldTokensToAppTokens(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dir, DBFile))
 	if err != nil {
@@ -78,6 +79,7 @@ func TestMigrationMovesOldTokensToAppTokens(t *testing.T) {
 }
 
 func TestAppTokensLifecycle(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	a, err := s.CreateApp(ctx, &App{Name: "web", Mode: "both", Active: true, TokenPrefix: "acn_aaaa"}, "h1")

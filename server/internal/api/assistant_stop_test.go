@@ -13,6 +13,7 @@ import (
 // Stop ends a running turn: the model call is cancelled, the transcript says
 // so, and the next turn's history tells the model the work was cut short.
 func TestAssistantStopEndsTheTurn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{}
 	var calls atomic.Int32

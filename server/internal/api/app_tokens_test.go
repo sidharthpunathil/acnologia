@@ -43,6 +43,7 @@ func (e *env) appCalls(tok string, want int) {
 }
 
 func TestAppHasSeveralRevocableTokens(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"})
 	id, first := e.app(map[string]any{"name": "site"})
@@ -114,6 +115,7 @@ func TestAppHasSeveralRevocableTokens(t *testing.T) {
 }
 
 func TestExpiredAppTokenRefused(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"})
 	id, _ := e.app(map[string]any{"name": "site"})
@@ -162,6 +164,7 @@ func TestAppTokenLastUsedIsThrottled(t *testing.T) {
 }
 
 func TestRotateCreatesTokenAndRevokesOthers(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"})
 	id, first := e.app(map[string]any{"name": "site"})

@@ -7,6 +7,7 @@ import (
 )
 
 func TestDecodePath(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"/v1/files":          "/v1/files",
 		"v1/files":           "/v1/files",
@@ -32,6 +33,7 @@ func TestDecodePath(t *testing.T) {
 }
 
 func TestMatchDeny(t *testing.T) {
+	t.Parallel()
 	rules := []DenyRule{
 		{ID: 1, Method: "POST", Service: "openai", PathPrefix: "/v1/files"},
 		{ID: 2, Method: "*", Host: "api.example.com", PathPrefix: "/admin"},
@@ -71,6 +73,7 @@ func TestMatchDeny(t *testing.T) {
 }
 
 func TestDenyRuleNormalize(t *testing.T) {
+	t.Parallel()
 	r := DenyRule{Method: "post", Host: "API.Example.com.", PathPrefix: "/v1//Files/"}
 	if err := r.Normalize(); err != nil || r.Method != "POST" || r.Host != "api.example.com" || r.PathPrefix != "/v1/files" {
 		t.Fatalf("%+v %v", r, err)
@@ -87,6 +90,7 @@ func TestDenyRuleNormalize(t *testing.T) {
 }
 
 func TestParseMeta(t *testing.T) {
+	t.Parallel()
 	got, err := ParseMeta(" customer=cust_A , Workspace=w1 ")
 	if err != nil || got["customer"] != "cust_A" || got["workspace"] != "w1" || len(got) != 2 {
 		t.Fatalf("%v %v", got, err)
@@ -101,6 +105,7 @@ func TestParseMeta(t *testing.T) {
 // Token and tag usage are recorded with the app's, in one commit, and the
 // server's day spend sums every app.
 func TestScopedUsage(t *testing.T) {
+	t.Parallel()
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

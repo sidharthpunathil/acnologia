@@ -61,6 +61,7 @@ func mustGetKey(t *rapid.T, st *Store, id int64) *Key {
 // reading of zero, takes it out as exhausted with a reset time, so the
 // reactivation sweep brings it back. An exhausted key always has a reset.
 func TestPropQuotaNeverDeadEnds(t *testing.T) {
+	t.Parallel()
 	st, sv := propStore(t)
 	ctx := context.Background()
 	rapid.Check(t, func(t *rapid.T) {
@@ -122,6 +123,7 @@ func TestPropQuotaNeverDeadEnds(t *testing.T) {
 // Quota numbers are stored as counts: never negative, whatever a provider
 // reported.
 func TestPropQuotaStoredNonNegative(t *testing.T) {
+	t.Parallel()
 	st, sv := propStore(t)
 	ctx := context.Background()
 	num := rapid.OneOf(rapid.Int64(), rapid.SampledFrom([]int64{math.MinInt64, -1, 0, 1, math.MaxInt64}))
@@ -191,6 +193,7 @@ func drawEffect(t *rapid.T, i int) KeyEffect {
 // egress result cannot bring a rate limited key back early. Only a person,
 // a good health check or a new secret clears one (ClearCooldown).
 func TestPropCooldownNeverShortened(t *testing.T) {
+	t.Parallel()
 	st, sv := propStore(t)
 	ctx := context.Background()
 	rapid.Check(t, func(t *rapid.T) {
@@ -224,6 +227,7 @@ func keyState(t *rapid.T, db *sql.DB, id int64) string {
 // A trashed key is frozen: late outcomes, usage marks and sweeps do not
 // write to it, so a restore brings back the key as it was trashed.
 func TestPropTrashedKeyFrozen(t *testing.T) {
+	t.Parallel()
 	st, sv := propStore(t)
 	ctx := context.Background()
 	rapid.Check(t, func(t *rapid.T) {
@@ -270,6 +274,7 @@ func TestPropTrashedKeyFrozen(t *testing.T) {
 // trashed or not, in a state the rules allow, keeps keys that already were,
 // and changes nothing when run again.
 func TestPropQuotaRepairMigration(t *testing.T) {
+	t.Parallel()
 	st, sv := propStore(t)
 	ctx := context.Background()
 	rapid.Check(t, func(t *rapid.T) {

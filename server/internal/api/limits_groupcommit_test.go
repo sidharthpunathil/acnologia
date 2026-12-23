@@ -10,6 +10,7 @@ import (
 // requests (many commits sharing a batch) never serves more than 10, and
 // serves exactly 10 in all.
 func TestDailyLimitExactUnderGroupCommit(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("fast", nil, "key-a")
 	up.answer = func(string, *http.Request) (int, map[string]string, string) {

@@ -64,6 +64,7 @@ func TestExplainSpendGroupsByAppServiceAndEndpoint(t *testing.T) {
 }
 
 func TestFoldPathIDs(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM": "/v1/text-to-speech/{id}",
 		"/v1/items/123": "/v1/items/{id}",

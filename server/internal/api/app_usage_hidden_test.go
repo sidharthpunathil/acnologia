@@ -11,6 +11,7 @@ import (
 // the usage report does, so nobody works hidden key spend out of the
 // difference. The limits still count everything.
 func TestAppUsageExcludesHiddenForNonSuper(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var keys struct{ Keys []store.Key }
 	e.do(e.super, "GET", "/api/admin/services/1/keys", nil, 200, &keys)

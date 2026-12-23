@@ -109,6 +109,7 @@ func TestTransportErrorsResendOnlyBeforeTheWire(t *testing.T) {
 }
 
 func TestCapabilityFallbackFollowsTheResendRule(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	a, _ := e.upstream("sms-a", nil, "a1")
 	b, _ := e.upstream("sms-b", nil, "b1")
@@ -136,6 +137,7 @@ func TestCapabilityFallbackFollowsTheResendRule(t *testing.T) {
 }
 
 func TestCheapestPutsUnpricedLast(t *testing.T) {
+	t.Parallel()
 	cands := []routeCand{{idx: 0, unpriced: true}, {idx: 1, cost: 0.02}, {idx: 2, unpriced: true}, {idx: 3, cost: 0.005}, {idx: 4, cost: 0}}
 	o := orderRoutes("t", StrategyCheapest, cands)
 	got := []int{}
@@ -158,6 +160,7 @@ func TestCheapestPutsUnpricedLast(t *testing.T) {
 }
 
 func TestIdempotencyRules(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("pay", nil, "k1")
 	var status atomic.Int32
@@ -192,6 +195,7 @@ func TestIdempotencyRules(t *testing.T) {
 }
 
 func TestIdempotencyInFlightGets409(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("slow", nil, "k1", "k2")
 	block := make(chan struct{})
@@ -222,6 +226,7 @@ func TestIdempotencyInFlightGets409(t *testing.T) {
 }
 
 func TestIdempotentReplayBeforeLimits(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("api", map[string]any{"cost_per_request": 0.01}, "k1")
 	appID, tok := e.app(map[string]any{"name": "x", "limits": map[string]any{"daily_requests": 1}})
@@ -241,6 +246,7 @@ func TestIdempotentReplayBeforeLimits(t *testing.T) {
 
 // Retries with one Idempotency-Key reach the same key (vendor account).
 func TestIdempotencyKeyPinsTheKey(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("vend", nil, "k1", "k2", "k3")
 	// A 500 is not stored, so every retry goes upstream.
@@ -301,6 +307,7 @@ func TestTokenSpendCountsTowardBudgets(t *testing.T) {
 }
 
 func TestAdmissionCountsTheRequestAndFailsClosed(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	up, _ := e.upstream("api", map[string]any{"cost_per_request": 0.02}, "k1")
 	appID, tok := e.app(map[string]any{"name": "x", "limits": map[string]any{"daily_budget": 0.05}})
@@ -333,6 +340,7 @@ func TestAdmissionCountsTheRequestAndFailsClosed(t *testing.T) {
 // A key whose own egress proxy cannot connect steps aside; the next key
 // serves and the service's breaker hears nothing.
 func TestKeyEgressFailureMovesToNextKey(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	up, _ := e.upstream("api", map[string]any{"strategy": "fill_first"}, "via-proxy", "direct")
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -395,6 +403,7 @@ func TestBufferedAnswerHasAnIdleTimeout(t *testing.T) {
 }
 
 func TestEventStreamIsNeverBuffered(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("sse", nil, "k")
 	up.answer = func(string, *http.Request) (int, map[string]string, string) {

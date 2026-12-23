@@ -11,6 +11,7 @@ import (
 // A group write job is all or nothing, alone or in a batch: a job reported
 // failed left none of its rows, and a job reported done left all of them.
 func TestPropGroupWriteJobAtomic(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	if _, err := s.DB.Exec(`CREATE TABLE gw(job INTEGER NOT NULL, n INTEGER NOT NULL, v TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)

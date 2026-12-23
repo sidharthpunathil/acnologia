@@ -191,6 +191,7 @@ func newMockMCPServer(t *testing.T, goodTok, limitedTok, badTok string, useSSE *
 }
 
 func TestUpstreamMCPServiceEndToEndAndReadOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "serp-key-001"})
 
@@ -459,6 +460,7 @@ func TestUpstreamMCPServiceEndToEndAndReadOnly(t *testing.T) {
 // A service with no keys still syncs against its upstream (open MCP servers
 // need none). It used to crash the request on the missing key.
 func TestUpstreamMCPSyncWithoutKeys(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var useSSE atomic.Bool
 	upstream := newMockMCPServer(t, "good-token-for-sync-0000000000", "limited", "bad", &useSSE)
@@ -532,6 +534,7 @@ func errMCPServer(t *testing.T) *httptest.Server {
 // key reaches the caller with no piece of it, wherever the error text is
 // cut and however the key is escaped.
 func TestUpstreamMCPErrorNeverLeaksKey(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	const secret = "mcp/key+0123456789abcdef"
 	up := errMCPServer(t)
@@ -571,6 +574,7 @@ func TestUpstreamMCPErrorNeverLeaksKey(t *testing.T) {
 // result then went out unscrubbed. Every part of the key is replaced and
 // the rest of the result keeps its shape.
 func TestScrubMCPValueFailsClosed(t *testing.T) {
+	t.Parallel()
 	const secret = `{"account_id":"12345678","api_key":"sk-secret-123"}`
 	var v any
 	if err := json.Unmarshal([]byte(`[{"n":12345678,"k":"sk-secret-123","path":"a\/sk-secret-123","ok":true,"sk-secret-123":1,"other":42}]`), &v); err != nil {
@@ -634,6 +638,7 @@ func sessMCPServer(t *testing.T) *httptest.Server {
 // an upstream keeps per session (tabs, files, memory) is never shared. A
 // caller's next call reuses its own session.
 func TestUpstreamMCPSessionPerPrincipal(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	up := sessMCPServer(t)
 	var svc map[string]any

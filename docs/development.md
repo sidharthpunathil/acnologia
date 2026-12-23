@@ -88,6 +88,28 @@ The API tests start the real router on `httptest` with a temporary SQLite
 database, so they exercise middleware, auth and the proxy the way production
 does.
 
+### Keeping the server tests fast
+
+The server tests run in parallel and share their setup, so `go test ./...`
+stays short on a busy machine:
+
+- A test calls `t.Parallel()` first unless it changes state the whole
+  process shares: a package variable such as a timeout knob, the default
+  logger, the environment, a provider spec in the registry (`providers.Set`,
+  or publishing a provider through the API or a peer sync), or the round
+  robin counters of groups and rotation. Such a test stays sequential; Go
+  runs the sequential tests of a package before its parallel ones.
+- `internal/storetest` writes every schema step and the built-in providers
+  into one database per test binary, and each test opens a copy of it with
+  the catalog loaded. The api and agent tests use it, and `openTest` in
+  `internal/store` does the same for the store's own tests. A test of the
+  upgrade itself opens its own directory with `store.Open`.
+- The api tests hash passwords at `bcrypt.MinCost`: `TestMain` lowers
+  `passwordCost`. The server always uses `bcrypt.DefaultCost`.
+- A test that has to wait out a timeout shortens it through the package
+  variable that holds it (`bodyReadTimeout`, `proxyIdleTimeout`,
+  `followRetry` in `internal/ctl`) instead of sleeping for the real one.
+
 A Vitest file runs in Node unless it starts with `// @vitest-environment
 jsdom`, which component tests need. Keep tests to pure logic in `web/src/lib`
 and small components; the screenshot suite covers whole pages.

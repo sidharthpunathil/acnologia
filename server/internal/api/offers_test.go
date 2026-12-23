@@ -136,6 +136,7 @@ func TestAssistantProviderOffersTool(t *testing.T) {
 }
 
 func TestMCPToolDescriptionsMentionOffers(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "tinyfish-search", "slug": "tfs"}, 201, nil)
 	found := false

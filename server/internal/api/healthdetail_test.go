@@ -10,6 +10,7 @@ import (
 
 // A health check logs what it found, so an invalid key never shows up as "ok".
 func TestHealthEventRecordsResult(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.up.bad["badkey99"] = "Invalid API key. Your API key should be here"
 	ks := e.addKeys(map[string]any{"secret": "goodkey1", "label": "good"}, map[string]any{"secret": "badkey99", "label": "bad"})
@@ -46,6 +47,7 @@ func TestHealthEventRecordsResult(t *testing.T) {
 }
 
 func TestCheckMessagePlural(t *testing.T) {
+	t.Parallel()
 	if m := checkMessage(checkSummary{Checked: 1, Valid: 1}); !strings.HasPrefix(m, "Checked 1 key:") {
 		t.Fatalf("one key: %q", m)
 	}

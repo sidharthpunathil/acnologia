@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Faster
+
+**go-tests**
+
+- The server tests take about a quarter of the time: 55 seconds for every
+  package run one after another, down from 237 (medians of three runs on a
+  busy machine). The api tests went from 180 seconds to 20, the store tests
+  from 22 to 11.
+- Tests that share no process wide state run in parallel, each test store
+  starts from a copy of one migrated and seeded database, and the api tests
+  hash passwords at the lowest bcrypt cost. The server behaves the same.
+
 ### Where the money went
 
 - The Usage page explains spend: each line is one app calling one endpoint

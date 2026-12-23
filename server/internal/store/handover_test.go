@@ -7,6 +7,7 @@ import (
 )
 
 func TestHandoverKeysWipeAndNonces(t *testing.T) {
+	t.Parallel()
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +61,7 @@ func TestHandoverKeysWipeAndNonces(t *testing.T) {
 // Shares made in the same second list newest first, the same way every
 // time: share ids are random, so they cannot break the tie.
 func TestListSharesStableWithinASecond(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	ids := []string{"shr_zzz", "shr_aaa", "shr_mmm"}

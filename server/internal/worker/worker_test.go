@@ -39,6 +39,7 @@ func (f tickFunc) Tick(ctx context.Context) { f(ctx) }
 // TestRunWaitsForItsLoops: Run returns only after its child loops have, so
 // the caller can close the store without cutting their writes.
 func TestRunWaitsForItsLoops(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

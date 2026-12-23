@@ -55,13 +55,14 @@ func namingReply(title, desc string) string {
 
 func waitRun(t *testing.T, a *Agent, id int64, ok func(*store.AgentRun) bool) *store.AgentRun {
 	t.Helper()
+	// The deadline is generous: a run is a few steps against fakes, but
+	// under -race on a busy machine they take seconds.
 	var r *store.AgentRun
-	for i := 0; i < 300; i++ {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		r, _ = a.Store.GetRun(context.Background(), id)
 		if r != nil && ok(r) {
 			return r
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("run never got there: %+v", r)
 	return nil

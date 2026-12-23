@@ -11,6 +11,7 @@ import (
 // groups (mcpbridge stays free of server imports). This keeps the two
 // lists the same, so a new group is never refused by the CLI.
 func TestBridgeGroupsMatchServer(t *testing.T) {
+	t.Parallel()
 	server := []string{}
 	for _, g := range ctlGroups {
 		server = append(server, g.ID)

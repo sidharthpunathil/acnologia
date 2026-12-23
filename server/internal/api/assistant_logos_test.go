@@ -104,6 +104,7 @@ func TestAssistantFindsAsksAndSetsALogo(t *testing.T) {
 
 // A logo the user sends as an image is set from the chat.
 func TestAssistantSetsALogoFromASentImage(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	logo := sizedPNG(t, 64, color.RGBA{5, 5, 5, 255})
 	f := &fakeClaude{replies: []string{
@@ -126,6 +127,7 @@ func TestAssistantSetsALogoFromASentImage(t *testing.T) {
 }
 
 func TestIcoPNGAndQuality(t *testing.T) {
+	t.Parallel()
 	p := sizedPNG(t, 48, color.RGBA{1, 1, 1, 255})
 	ico := make([]byte, 22)
 	binary.LittleEndian.PutUint16(ico[2:], 1)

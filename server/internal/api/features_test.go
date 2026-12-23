@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/agent"
-	"github.com/sidharthpunathil/acnologia/server/internal/catalog"
 	"github.com/sidharthpunathil/acnologia/server/internal/config"
 	"github.com/sidharthpunathil/acnologia/server/internal/crypto"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
@@ -60,16 +59,9 @@ func (s *scripted) hitsFor(k string) int {
 // newFeatureEnv is newEnv with the response cache on and no default service.
 func newFeatureEnv(t *testing.T) (*env, *Server) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openTestStore(t)
 	box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
-	cat := &catalog.Catalog{Store: st}
-	if err := cat.Boot(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	cat := testCatalog(t, st)
 	ag := agent.New(agent.Config{}, st, cat, box)
 	s := New(config.Config{Version: "test", MaxBodyBytes: 1 << 20, CacheBytes: 8 << 20}, st, testPool(st, box), cat, ag,
 		fstest.MapFS{"index.html": {Data: []byte("ui")}}, []byte("# Acnologia"))
@@ -119,6 +111,7 @@ func call(t *testing.T, e *env, method, path, tok string, hdr ...string) (*http.
 }
 
 func TestBreakerOpensAndFailsFast(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	// Ten calls in a row land inside one second; count each as a strike.
 	s.Breakers.Spacing = 0
@@ -162,6 +155,7 @@ func TestBreakerOpensAndFailsFast(t *testing.T) {
 // breaker for itself only: another app's requests still go through, and a
 // failure from that app too opens it for everyone.
 func TestOneAppCannotOpenTheBreakerForOthers(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	s.Breakers.Spacing = 0
 	up, _ := e.upstream("flaky", nil, "a", "b")
@@ -189,6 +183,7 @@ func TestOneAppCannotOpenTheBreakerForOthers(t *testing.T) {
 }
 
 func TestCacheServesRepeatsWithoutUpstream(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("search", map[string]any{"cache_ttl_sec": 60, "cost_per_request": 0.01}, "key-a")
 	up.answer = func(string, *http.Request) (int, map[string]string, string) { return 200, nil, `{"results":[1,2,3]}` }
@@ -224,6 +219,7 @@ func TestCacheServesRepeatsWithoutUpstream(t *testing.T) {
 }
 
 func TestCacheSkipsResponsesThatEchoTheKey(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("echo", map[string]any{"cache_ttl_sec": 60}, "secret-key-123")
 	_, tok := e.app(map[string]any{"name": "x"})
@@ -235,6 +231,7 @@ func TestCacheSkipsResponsesThatEchoTheKey(t *testing.T) {
 }
 
 func TestIdempotencyKeyReplays(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("tts", nil, "a")
 	_, tok := e.app(map[string]any{"name": "x"})
@@ -285,6 +282,7 @@ func TestGroupFallsThroughToNextService(t *testing.T) {
 }
 
 func TestAppLimits(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	e.upstream("api", nil, "a")
 	_, tok := e.app(map[string]any{"name": "x", "limits": map[string]any{"daily_requests": 2}})
@@ -302,6 +300,7 @@ func TestAppLimits(t *testing.T) {
 }
 
 func TestBusyAndBannedOutcomes(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up := &scripted{hits: map[string]int{}}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -416,6 +415,7 @@ func TestQuotaFromResponseHeaders(t *testing.T) {
 }
 
 func TestAdminTokens(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	var out struct {
 		Token string `json:"token"`
@@ -448,6 +448,7 @@ func TestAdminTokens(t *testing.T) {
 }
 
 func TestWebhooksAPI(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	var created struct {
 		Webhook store.Webhook `json:"webhook"`
@@ -505,6 +506,7 @@ func (p *forwardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestEgressProxyCarriesTraffic(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	fp := &forwardProxy{}
 	ps := httptest.NewServer(fp)
@@ -541,6 +543,7 @@ func TestEgressProxyCarriesTraffic(t *testing.T) {
 // when it or its key has an egress proxy: the proxy would resolve the peer
 // owner's host itself, where the dial check cannot see it.
 func TestEgressDoesNotBypassPublicOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	var p store.EgressProxy
@@ -563,6 +566,7 @@ func TestEgressDoesNotBypassPublicOnly(t *testing.T) {
 // The egress list counts hidden keys only for a superadmin, so it does not
 // tell anyone else that hidden keys exist or how many use a proxy.
 func TestEgressListHidesHiddenKeyCount(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var p store.EgressProxy
 	e.do(e.super, "POST", "/api/admin/egress", map[string]any{"name": "eu-1", "url": "http://127.0.0.1:1"}, 201, &p)

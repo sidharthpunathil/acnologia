@@ -8,6 +8,7 @@ import (
 )
 
 func TestOpenCreatesAcnologiaDB(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := Open(dir)
 	if err != nil {
@@ -23,6 +24,7 @@ func TestOpenCreatesAcnologiaDB(t *testing.T) {
 }
 
 func TestOpenKeepsLegacyCogitoDB(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Create a database under the old name, as a pre-rename install would have.
 	old, err := Open(dir)
@@ -57,6 +59,7 @@ func TestOpenKeepsLegacyCogitoDB(t *testing.T) {
 }
 
 func TestOpenPrefersAcnologiaDBWhenBothExist(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, f := range []string{"acnologia.db", "cogito.db"} {
 		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
@@ -69,6 +72,7 @@ func TestOpenPrefersAcnologiaDBWhenBothExist(t *testing.T) {
 }
 
 func TestTokenPrefixes(t *testing.T) {
+	t.Parallel()
 	for tok, app := range map[string]bool{"acn_x": true, "cog_x": true, "acnadm_x": false, "cogadm_x": false, "sk_x": false} {
 		if IsAppToken(tok) != app {
 			t.Errorf("IsAppToken(%q) = %v", tok, !app)

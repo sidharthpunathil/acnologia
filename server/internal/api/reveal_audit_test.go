@@ -9,6 +9,7 @@ import (
 // A key reveal is audited without exception: when the audit row cannot be
 // written, the secret is withheld.
 func TestRevealWithholdsSecretWhenAuditFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	keys := e.addKeys(map[string]any{"secret": "sk-reveal-me-123"})
 	path := "/api/admin/keys/" + itoa(int(keys[0].ID)) + "/reveal"
@@ -48,6 +49,7 @@ func TestRevealWithholdsSecretWhenAuditFails(t *testing.T) {
 
 // AddAuditErr reports a failed write; AddAudit keeps ignoring it.
 func TestAddAuditErrReportsFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

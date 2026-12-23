@@ -25,6 +25,7 @@ func keyStatuses(t *testing.T, e *env, serviceID string) []string {
 // take working keys every app shares out of rotation. The same verdict from
 // a second app confirms it.
 func TestCallerShapedRejectionNeedsCorroboration(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, sv := e.upstream("gen", nil, "k1", "k2")
 	up.answer = func(k string, r *http.Request) (int, map[string]string, string) {

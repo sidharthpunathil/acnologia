@@ -64,6 +64,7 @@ var secretPlaces = map[string]func(s *Store, svc *Service, n int, blob []byte) e
 // fails for a key that cannot open a secret in any place that holds them,
 // trashed keys and OAuth secrets included, and passes for the right key.
 func TestPropVerifySecretsRefusesWrongKey(t *testing.T) {
+	t.Parallel()
 	names := make([]string, 0, len(secretPlaces))
 	for n := range secretPlaces {
 		names = append(names, n)

@@ -12,6 +12,7 @@ import (
 // its events, the newest rows, a prune), a new event never takes an id
 // already handed out, so a reader polling with AfterID sees it.
 func TestPropEventIDsNeverReused(t *testing.T) {
+	t.Parallel()
 	tmpl := templateDir(t)
 	rapid.Check(t, func(rt *rapid.T) {
 		s, err := Open(freshCopy(t, rt, tmpl))
@@ -81,6 +82,7 @@ func TestPropEventIDsNeverReused(t *testing.T) {
 // The counterexample: a hidden key's events were the newest, it went, and
 // the next event took one of their ids, so a cursor at it read nothing.
 func TestEventCursorAfterHiddenKeyDelete(t *testing.T) {
+	t.Parallel()
 	s := openTest(t)
 	ctx := context.Background()
 	sv, err := s.CreateService(ctx, &Service{Slug: "svc", Name: "Svc", Provider: "generic", BaseURL: "https://x.example",
@@ -115,6 +117,7 @@ func TestEventCursorAfterHiddenKeyDelete(t *testing.T) {
 // The rebuild keeps every event as it was, and ids carry on above the
 // largest one it copied.
 func TestEventIDsRebuildKeepsEvents(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	old, err := open(dir, Options{}, migrations[:6])
 	if err != nil {

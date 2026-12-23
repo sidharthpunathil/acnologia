@@ -92,6 +92,7 @@ func TestControlMCPParityTools(t *testing.T) {
 // Route errors keep their code: structuredContent carries the error's
 // fields and the status, so an agent can branch on them.
 func TestControlMCPErrorCodes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := &ctlClient{e: e, tok: adminToken(e, "admin")}
 	sc, text, isErr := c.tool("get_service", map[string]any{"service": "999"})
@@ -127,6 +128,7 @@ func TestControlMCPErrorCodes(t *testing.T) {
 // List tools take summary: counts over every match and the first rows,
 // and a page over the cap is cut to whole items with a note.
 func TestControlMCPSummaryAndCap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	keys := []map[string]any{}
 	for i := 0; i < 12; i++ {
@@ -156,6 +158,7 @@ func TestControlMCPSummaryAndCap(t *testing.T) {
 // assistant_send drives the dashboard Assistant over an admin token: the
 // Assistant's own tool calls carry that token, so they work.
 func TestControlMCPAssistant(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{replies: []string{toolUse("tu_1", "list_services", `{}`), text("You have serpapi.")}}
 	e.api.chatModel = f.converse
@@ -191,6 +194,7 @@ func TestControlMCPAssistant(t *testing.T) {
 // The checklist follows the dashboard's Getting started rules, and
 // quickstart does the first two steps in one confirmed call.
 func TestChecklistAndQuickstart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tok := adminToken(e, "admin")
 	var cl struct {

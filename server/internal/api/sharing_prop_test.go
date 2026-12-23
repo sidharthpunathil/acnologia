@@ -17,6 +17,7 @@ import (
 // stays hidden and keeps its secret and egress: hidden is what keeps it
 // from admins, and the owner alone may change the secret.
 func TestPropProxyOnlyKeysStayLocked(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1-proxyonly"})
 	proxy := a.newShare(map[string]any{"name": "Proxy", "services": []string{"serpapi"}})

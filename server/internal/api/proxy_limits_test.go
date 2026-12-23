@@ -10,6 +10,7 @@ import (
 // concurrent requests reaches the upstream once; the rest get a 429 while
 // the first is still in flight, and the limit still holds after it ends.
 func TestAppLimitHoldsUnderConcurrency(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("slow", nil, "key-a")
 	block := make(chan struct{})

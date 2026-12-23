@@ -18,6 +18,7 @@ import (
 // looked up than its budget, and a right guess never spends it: reserve
 // checks and counts in one step, refund gives a right guess back.
 func TestPropGuessLimitsAtomic(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		budget := rapid.IntRange(1, 40).Draw(rt, "budget")
 		global := rapid.IntRange(0, 60).Draw(rt, "global")
@@ -64,6 +65,7 @@ func TestPropGuessLimitsAtomic(t *testing.T) {
 // from one address gets at most the per client budget (30 a minute) of
 // lookups (400 invalid_grant); the rest are refused unseen with 429.
 func TestPropOAuthTokenBurstBounded(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	fewChecks(t, 25)
 	rapid.Check(t, func(rt *rapid.T) {

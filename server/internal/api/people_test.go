@@ -102,6 +102,7 @@ func mcpTools(t *testing.T, e *env, tok string) map[string]bool {
 // token on /proxy, /api/v1 and /mcp, only for the shared service and the
 // scoped key, under the limits; pause and revoke refuse the next call.
 func TestPersonShareProxy(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	keys := e.addKeys(map[string]any{"secret": "personkey1"}, map[string]any{"secret": "personkey2"})
 	e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "serpapi", "slug": "other", "base_url": e.upURL}, 201, nil)
@@ -275,6 +276,7 @@ func TestPersonShareProxy(t *testing.T) {
 }
 
 func TestPersonShareTimerAndMe(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "timerkey1"})
 	sh, code := e.newPersonShare(map[string]any{"name": "Short", "services": []string{"serpapi"}, "ends_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
@@ -317,6 +319,7 @@ func TestPersonShareTimerAndMe(t *testing.T) {
 }
 
 func TestPersonShareClaimErrors(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "errkey1"})
 	if st, out, _ := e.claim("preview", store.ClaimPrefix+"doesnotexist0000000000000000"); st != 404 || errCode(out) != "claim_invalid" {
@@ -396,6 +399,7 @@ func TestPersonShareClaimErrors(t *testing.T) {
 // TestClaimLimitSpareRealLinks: junk from other addresses spending the
 // whole global budget, for the minute and the day, does not stop a real link.
 func TestClaimLimitSpareRealLinks(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "limkey1"})
 	_, code := e.newPersonShare(map[string]any{"name": "Real", "services": []string{"serpapi"}})
@@ -412,6 +416,7 @@ func TestClaimLimitSpareRealLinks(t *testing.T) {
 }
 
 func TestPersonShareValidation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "valkey1", "hidden": true})
 	bad := []map[string]any{
@@ -452,6 +457,7 @@ func TestPersonShareValidation(t *testing.T) {
 // TestRevealShare: the claim shows the scoped, non hidden keys once,
 // records each reveal, and an ended share lists them to rotate.
 func TestRevealShare(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	got := make(chan string, 64)
 	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -571,6 +577,7 @@ func TestRevealShare(t *testing.T) {
 // TestRevealShareTimerChecklist: a reveal share that expires on its timer
 // shows the rotate checklist too.
 func TestRevealShareTimerChecklist(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "timedreveal1"})
 	sh, code := e.newPersonShare(map[string]any{"name": "Timed", "services": []string{"serpapi"}, "mode": "reveal",
@@ -590,6 +597,7 @@ func TestRevealShareTimerChecklist(t *testing.T) {
 
 // TestClaimRedeemOnceConcurrently: many parallel redeems, one token.
 func TestClaimRedeemOnceConcurrently(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "racekey1"})
 	rsh, code := e.newPersonShare(map[string]any{"name": "Race", "services": []string{"serpapi"}})
@@ -626,6 +634,7 @@ func TestClaimRedeemOnceConcurrently(t *testing.T) {
 // page, /me, the claim routes and the person's own calls work, and nothing
 // else opens.
 func TestGatePersonRoutes(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	e.unlock(e.super)
 	e.addKeys(map[string]any{"secret": "gatekey1"})
@@ -698,6 +707,7 @@ func TestClaimCodeRedacted(t *testing.T) {
 // preview and My access inline the provider logo as a data: URI; an
 // oversized logo falls back to initials (null).
 func TestClaimAndMeShowLogos(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "logokey1"})
 	ctx := context.Background()
@@ -766,6 +776,7 @@ func TestClaimAndMeShowLogos(t *testing.T) {
 // TestClaimRedeemCarriesGuide: a proxy claim returns each service's usage
 // guide as Markdown, pointed at this server's proxy and with no admin steps.
 func TestClaimRedeemCarriesGuide(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "guidekey1"})
 	_, code := e.newPersonShare(map[string]any{"name": "Guide", "services": []string{"serpapi"}})

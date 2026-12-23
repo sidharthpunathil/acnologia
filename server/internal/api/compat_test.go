@@ -23,6 +23,7 @@ func (e *env) legacyAppToken(appID int64) string {
 }
 
 func TestNewAppTokensUseAcnPrefix(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	_, tok := e.app(map[string]any{"name": "site"})
 	if !strings.HasPrefix(tok, "acn_") {
@@ -31,6 +32,7 @@ func TestNewAppTokensUseAcnPrefix(t *testing.T) {
 }
 
 func TestLegacyAppTokenStillAuthenticates(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"})
 	id, _ := e.app(map[string]any{"name": "old-site"})
@@ -45,6 +47,7 @@ func TestLegacyAppTokenStillAuthenticates(t *testing.T) {
 }
 
 func TestNewTokenNamesAccepted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"})
 	_, tok := e.app(map[string]any{"name": "site"})
@@ -53,6 +56,7 @@ func TestNewTokenNamesAccepted(t *testing.T) {
 }
 
 func TestResponsesCarryBothHeaderNames(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"})
 	_, tok := e.app(map[string]any{"name": "site"})
@@ -66,6 +70,7 @@ func TestResponsesCarryBothHeaderNames(t *testing.T) {
 }
 
 func TestLegacyAdminTokenStillAuthenticates(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	u, err := e.st.GetUserByEmail(context.Background(), "root@x.io")
 	if err != nil {
@@ -80,6 +85,7 @@ func TestLegacyAdminTokenStillAuthenticates(t *testing.T) {
 }
 
 func TestLegacySessionCookieKeepsUserSignedIn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	base, _ := url.Parse(e.srv.URL)
 	var sess string

@@ -65,6 +65,7 @@ func admissionsHeld(s *Server, appID int64) string {
 // A token's own cap holds next to the app's: the capped token stops, the
 // app's other token goes on.
 func TestTokenLimitsApartFromApp(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	e.upstream("svc", nil, "k1")
 	appID, other := e.app(map[string]any{"name": "a", "limits": map[string]any{"daily_requests": 10}})
@@ -105,6 +106,7 @@ func TestTokenLimitsApartFromApp(t *testing.T) {
 // The app's per-token default gives every token, such as each claimant of
 // a share link, a cap of its own; a token's own field wins over it.
 func TestTokenDefaultLimits(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	e.upstream("svc", nil, "k1")
 	appID, first := e.app(map[string]any{"name": "a"})
@@ -137,6 +139,7 @@ func TestTokenDefaultLimits(t *testing.T) {
 // N concurrent requests on a token capped at M: exactly M reach the
 // upstream, and every reservation is released afterwards.
 func TestTokenLimitConcurrency(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	up, _ := e.upstream("slow", nil, "k1")
 	block := make(chan struct{})
@@ -184,6 +187,7 @@ func TestTokenLimitConcurrency(t *testing.T) {
 // The same with a tag budget and a spend ceiling in play: the tag value's
 // cap decides, and nothing stays reserved.
 func TestTagBudgetConcurrency(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	up, _ := e.upstream("slow", map[string]any{"cost_per_request": 0.01}, "k1")
 	block := make(chan struct{})
@@ -230,6 +234,7 @@ func TestTagBudgetConcurrency(t *testing.T) {
 // Tag budgets hold per tag value; usage is readable per tag; the header is
 // validated and never reaches the provider.
 func TestCallerTags(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("svc", map[string]any{"cost_per_request": 0.5}, "k1")
 	sawMeta := false
@@ -304,6 +309,7 @@ func TestCallerTags(t *testing.T) {
 
 // A token pinned to tag values always carries them and cannot retag.
 func TestPinnedTags(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	e.upstream("svc", nil, "k1")
 	appID, _ := e.app(map[string]any{"name": "a"})
@@ -332,6 +338,7 @@ func TestPinnedTags(t *testing.T) {
 
 // Deny rules hold against every spelling of a path.
 func TestDenyRulesBypassAttempts(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	up, _ := e.upstream("svc", nil, "k1")
 	appID, tok := e.app(map[string]any{"name": "a"})
@@ -410,6 +417,7 @@ func TestDenyRulesBypassAttempts(t *testing.T) {
 
 // A host rule covers the forward proxy: plain HTTP and CONNECT.
 func TestDenyRuleForwardProxy(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "poolkey1"})
 	appID, tok := e.app(map[string]any{"name": "fwd", "mode": "proxy"})
@@ -455,6 +463,7 @@ func TestDenyRuleForwardProxy(t *testing.T) {
 
 // The server-wide ceiling refuses every app once the day's spend reaches it.
 func TestServerSpendCeiling(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	e.upstream("svc", map[string]any{"cost_per_request": 0.4}, "k1")
 	_, a := e.app(map[string]any{"name": "a"})
@@ -494,6 +503,7 @@ func TestServerSpendCeiling(t *testing.T) {
 // capability fall to the next route, and a rule on the capability itself
 // refuses it.
 func TestDenyRuleCapabilities(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	omkar, _ := e.upstream("omkar", nil, "o1")
 	serp, _ := e.upstream("serp", nil, "s1")

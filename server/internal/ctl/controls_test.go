@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // routeFake is a fake server that answers each "METHOD path" with a canned
@@ -213,6 +214,9 @@ func TestObserveCommands(t *testing.T) {
 	if !strings.Contains(errs, "acn events --after 40") {
 		t.Fatalf("events cursor hint: %s", errs)
 	}
+	prevRetry := followRetry
+	followRetry = 10 * time.Millisecond
+	t.Cleanup(func() { followRetry = prevRetry })
 	code, out, errs := run("events", "--follow", "--json", "--after", "40")
 	if code != 3 || !strings.Contains(out, `"id":41`) {
 		t.Fatalf("follow: %d %s %s", code, out, errs)

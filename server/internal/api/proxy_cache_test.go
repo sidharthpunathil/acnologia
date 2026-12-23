@@ -29,6 +29,7 @@ func getWithBody(t *testing.T, e *env, path, tok, body string) (*http.Response, 
 // one app sent is not served to an app that did not send them, and a
 // partial answer is never stored.
 func TestCacheVariesByForwardedRequest(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("search", map[string]any{"cache_ttl_sec": 60}, "key-a")
 	up.answer = func(_ string, r *http.Request) (int, map[string]string, string) {
@@ -70,6 +71,7 @@ func TestCacheVariesByForwardedRequest(t *testing.T) {
 // TestCacheSeparatesShares: a share never reads what another app cached,
 // and another app never reads what the share cached.
 func TestCacheSeparatesShares(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("search", map[string]any{"cache_ttl_sec": 60}, "key-a")
 	up.answer = func(string, *http.Request) (int, map[string]string, string) { return 200, nil, `{"results":[]}` }
@@ -93,6 +95,7 @@ func TestCacheSeparatesShares(t *testing.T) {
 // deleted service's cached answers and a deleted app's idempotent replays
 // must not reach the service or app that gets the id next.
 func TestDeletePurgesCachesOfReusedIDs(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	upA, a := e.upstream("svc", map[string]any{"cache_ttl_sec": 60}, "key-a")
 	upA.answer = func(string, *http.Request) (int, map[string]string, string) { return 200, nil, `{"from":"old"}` }

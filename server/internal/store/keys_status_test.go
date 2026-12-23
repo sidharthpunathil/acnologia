@@ -9,6 +9,7 @@ import (
 // operator disabled it must not write a new status over the disable, while
 // its other bookkeeping still lands.
 func TestApplyEffectKeepsOperatorStatus(t *testing.T) {
+	t.Parallel()
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

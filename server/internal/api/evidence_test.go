@@ -129,6 +129,7 @@ func TestSearchToolsEvidence(t *testing.T) {
 }
 
 func TestReliableOrder(t *testing.T) {
+	t.Parallel()
 	ev := func(rate float64, p50 int64, known bool) func() (float64, int64, bool) {
 		return func() (float64, int64, bool) { return rate, p50, known }
 	}

@@ -10,6 +10,7 @@ import (
 // The app MCP's add_keys checks the new keys as a job and names it, like
 // the admin add keys route.
 func TestAppMCPAddKeysStartsCheckJob(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, tok := e.app(map[string]any{"name": "agent"})
 	e.do(e.super, "PUT", "/api/admin/apps/"+itoa(int(appID))+"/mcp", map[string]any{"core": true, "manage": true}, 200, nil)

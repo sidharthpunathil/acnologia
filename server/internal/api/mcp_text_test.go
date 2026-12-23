@@ -10,6 +10,7 @@ import (
 // The tools/call text block is compact JSON carrying the same data as
 // structuredContent.
 func TestMCPToolTextIsCompactJSON(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "mcptext01"})
 	_, tok := e.app(map[string]any{"name": "agent"})

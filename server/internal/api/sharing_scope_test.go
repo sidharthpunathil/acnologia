@@ -68,6 +68,7 @@ func manifestAvailable(t *testing.T, a *env, tok string) int {
 }
 
 func TestShareKeyScopeCount(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	keys := a.addKeys(map[string]any{"secret": "k1", "priority": 1}, map[string]any{"secret": "k2", "priority": 2},
 		map[string]any{"secret": "k3", "priority": 3}, map[string]any{"secret": "k4", "priority": 4})
@@ -109,6 +110,7 @@ func TestShareKeyScopeCount(t *testing.T) {
 }
 
 func TestShareKeyScopePick(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	keys := a.addKeys(map[string]any{"secret": "k1"}, map[string]any{"secret": "k2"}, map[string]any{"secret": "k3"},
 		map[string]any{"secret": "k4"}, map[string]any{"secret": "khidden", "hidden": true})
@@ -160,6 +162,7 @@ func TestShareKeyScopePick(t *testing.T) {
 }
 
 func TestShareKeyScopeValidation(t *testing.T) {
+	t.Parallel()
 	a := newEnv(t)
 	keys := a.addKeys(map[string]any{"secret": "k1"}, map[string]any{"secret": "khidden", "hidden": true})
 	var other store.Service
@@ -202,6 +205,7 @@ func TestShareKeyScopeValidation(t *testing.T) {
 }
 
 func TestAppKeyScopeCache(t *testing.T) {
+	t.Parallel()
 	a := newEnv(t)
 	ctx := context.Background()
 	appID, _ := a.app(map[string]any{"name": "plain"})
@@ -223,6 +227,7 @@ func TestAppKeyScopeCache(t *testing.T) {
 // knock the owner's keys out for every app and walk a count scope onto keys
 // outside its N.
 func TestShareInvalidAnswerKeepsKey(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	keys := a.addKeys(map[string]any{"secret": "k1", "priority": 1}, map[string]any{"secret": "k2", "priority": 2})
 	sh := a.newShare(map[string]any{"name": "x", "services": []string{"serpapi"},

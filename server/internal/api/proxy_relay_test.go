@@ -38,6 +38,7 @@ func echoUpstream(k string, r *http.Request) (int, map[string]string, string) {
 // error), nor which key served, nor Acnologia headers the upstream made up.
 // A normal app that may lease the key still gets the body as is.
 func TestProxyHidesKeyFromSharePrincipals(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("echo", nil, echoSecret)
 	up.answer = echoUpstream
@@ -103,6 +104,7 @@ func TestProxyHidesKeyFromSharePrincipals(t *testing.T) {
 // streamed, on a cached service, in an error and through a generated MCP
 // service tool. The app's full token gets the body as is.
 func TestReadOnlyTokenNeverSeesEchoedKey(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	for slug, extra := range map[string]map[string]any{
 		"echo":    nil,
@@ -147,6 +149,7 @@ func TestReadOnlyTokenNeverSeesEchoedKey(t *testing.T) {
 // TestProxyCacheHitHidesKeyID: a cached answer replayed to a share carries
 // no key id, while the app that cached it still sees one.
 func TestProxyCacheHitHidesKeyID(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("search", map[string]any{"cache_ttl_sec": 60}, "key-a")
 	up.answer = func(string, *http.Request) (int, map[string]string, string) { return 200, nil, `{"results":[]}` }
@@ -167,6 +170,7 @@ func TestProxyCacheHitHidesKeyID(t *testing.T) {
 // answers 403 with X-Acnologia-Share: revoked does not reach the receiving
 // server, whose link stays active with its token.
 func TestUpstreamShareHeaderNotRelayed(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1"})
 	sh := a.newShare(map[string]any{"name": "For B", "services": []string{"serpapi"}})
