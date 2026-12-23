@@ -82,6 +82,10 @@ type Server struct {
 	// userMu serializes check-then-write user changes (first setup, keeping
 	// one superadmin) so concurrent requests cannot both pass the check.
 	userMu sync.Mutex
+	// openAPIOnce encodes GET /api/openapi.json once (openapi.go): the
+	// routes and their docs never change while the server runs.
+	openAPIOnce sync.Once
+	openAPIDoc  []byte
 	// routerOnce builds the router used by the assistant's in-process calls.
 	routerOnce sync.Once
 	routerH    http.Handler
@@ -641,9 +645,9 @@ func (s *Server) serveLLMs(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) writeLLMs(w http.ResponseWriter, r *http.Request, text []byte) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	body := string(text)
-	body = strings.ReplaceAll(body, "{{BASE_URL}}", s.baseURL(r))
-	_, _ = w.Write([]byte(body))
+	// One copy of the document (llms-full.txt is hundreds of kilobytes),
+	// not three.
+	_, _ = w.Write(bytes.ReplaceAll(text, []byte("{{BASE_URL}}"), []byte(s.baseURL(r))))
 }
 
 func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {

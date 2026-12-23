@@ -143,6 +143,43 @@ func (s *Store) ListKeys(ctx context.Context, serviceID int64, includeHidden boo
 	return s.queryKeysPrep(ctx, where, keyAppsByService, serviceID)
 }
 
+// keyColsNoSecret is keyCols with the encrypted secret left out (scanned
+// as nil), for lists that never decrypt one.
+var keyColsNoSecret = strings.Replace(keyCols, "secret_enc", "NULL", 1)
+
+// ListKeysByService returns every live key by service id, each service's
+// keys in ListKeys order, in two queries however many services there are.
+// The keys carry no SecretEnc: this is for listing them.
+func (s *Store) ListKeysByService(ctx context.Context, includeHidden bool) (map[int64][]*Key, error) {
+	where := `ORDER BY service_id, tier DESC, priority, id`
+	if !includeHidden {
+		where = `WHERE hidden=0 ` + where
+	}
+	rows, err := s.r.QueryContext(ctx, `SELECT `+keyColsNoSecret+` FROM `+liveKeys+` keys `+where)
+	if err != nil {
+		return nil, err
+	}
+	all, err := scanKeys(rows)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64][]*Key{}
+	if len(all) == 0 {
+		return out, nil
+	}
+	rows, err = s.r.QueryContext(ctx, `SELECT ka.key_id, ka.app_id FROM key_apps ka JOIN keys k ON k.id=ka.key_id WHERE k.deleted_at IS NULL ORDER BY ka.key_id, ka.app_id`)
+	if err != nil {
+		return nil, err
+	}
+	if err := addKeyApps(rows, all); err != nil {
+		return nil, err
+	}
+	for _, k := range all {
+		out[k.ServiceID] = append(out[k.ServiceID], k)
+	}
+	return out, nil
+}
+
 func (s *Store) ListAllKeys(ctx context.Context, where string, args ...any) ([]*Key, error) {
 	return s.queryKeys(ctx, where, args...)
 }

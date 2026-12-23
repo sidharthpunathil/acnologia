@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// currencyRe is a price currency: a 3 letter code such as USD.
+var currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
+
 // Offer is one priced product or endpoint of a provider: what it costs, what
 // is free, and the limits the provider publishes for it. The pool paces keys
 // to stay under the limits, cost tracking uses the price, and the AI tools,
@@ -131,7 +134,7 @@ func (s *Spec) validateOffers(add func(string, ...any)) {
 			if p.Amount < 0 || p.Amount > 1000 || math.IsNaN(p.Amount) {
 				add("%s: price.amount must be 0 to 1000", label)
 			}
-			if p.Currency != "" && !regexp.MustCompile(`^[A-Z]{3}$`).MatchString(p.Currency) {
+			if p.Currency != "" && !currencyRe.MatchString(p.Currency) {
 				add("%s: price.currency must be a 3 letter code such as USD", label)
 			}
 			if !units[p.Unit] {

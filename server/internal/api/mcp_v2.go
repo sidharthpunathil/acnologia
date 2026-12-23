@@ -743,20 +743,29 @@ func (s *Server) appKeys(ctx context.Context, a *store.App, service string) ([]*
 	if err != nil {
 		return nil, nil, err
 	}
+	// Every service's keys in one read, rather than a read per service.
+	var all map[int64][]*store.Key
+	if service == "" {
+		if all, err = s.Store.ListKeysByService(ctx, a.LeaseHidden); err != nil {
+			return nil, nil, err
+		}
+	}
 	bySvc := map[int64]*store.Service{}
 	var out []*store.Key
 	for _, sv := range svcs {
 		if !a.CanUse(sv.Slug) || (service != "" && sv.Slug != service) {
 			continue
 		}
-		keys, err := s.Store.ListKeys(ctx, sv.ID, a.LeaseHidden)
-		if err != nil {
-			return nil, nil, err
+		keys := all[sv.ID]
+		if service != "" {
+			if keys, err = s.Store.ListKeys(ctx, sv.ID, a.LeaseHidden); err != nil {
+				return nil, nil, err
+			}
 		}
 		bySvc[sv.ID] = sv
 		out = append(out, appSeenKeys(a, sv, keys)...)
 	}
-	s.fillInFlight(out...)
+	s.fillInFlightWith(bySvc, out...)
 	return out, bySvc, nil
 }
 

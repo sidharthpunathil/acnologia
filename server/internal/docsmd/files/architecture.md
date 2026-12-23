@@ -467,6 +467,22 @@ obvious:
 - **Housekeeping writes in batches.** The prune deletes old events and leases
   1000 rows at a time, so requests get the writer between batches, then runs
   `PRAGMA optimize` to keep planner statistics current.
+- **List pages read in bulk.** A dashboard or agent list makes the same few
+  queries however many services and keys there are. The Keys page reads
+  every key in one query (without the encrypted secrets) and fills in-flight
+  counts, handovers and reveals (1000 keys a query) and twins for all of
+  them at once. `secret_fp` has no index of its own, so twins come from one
+  read of the keys whose secret more than one key holds, matched in memory.
+  Key counts (`FillStats`) count each key as it is read; for up to 50
+  services (one service's page, an app's `pool_status`) they read only those
+  services' keys, their key sources' keys and their events. The service list
+  counts every family's distinct keys in one query, the shared keys report
+  picks each keyless service's source from the list it already read, the
+  overview's day totals are one pass over the day's events, and the provider
+  list counts services and keys in one pass instead of two subqueries per
+  provider. `GET /api/v1/services` and the MCP `list_services`,
+  `pool_status` and `whoami` fill stats only for the services the app may
+  use.
 
 ## In memory state
 
@@ -479,6 +495,12 @@ response cache (`internal/respcache`) and the circuit breakers also live in
 memory and start empty, and so do the Assistant's running turns, the one time
 app tokens waiting for their owner and the per thread request locks, which
 are fields of the `Server` (`assistant.go`). Idempotency records and key affinities are in the
+
+memory and start empty. Two caches hold no secret and no access decision:
+`GET /api/openapi.json` is encoded once per process (the routes and their
+docs never change while it runs) and each request swaps in its base URL, and
+the provider list keeps what it shows of each spec (base URL, auth, defaults)
+by a hash of the spec, so a spec is decoded again only when it changed. Idempotency records and key affinities are in the
 database, so they survive a restart and do not depend on the cache.
 
 ## Waiting for a key

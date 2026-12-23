@@ -133,11 +133,9 @@ func (s *Server) keySourceSuggestions(ctx context.Context) ([]keySourceSuggestio
 		if sv.KeySourceID != nil || sv.KeyCounts.Total > 0 {
 			continue
 		}
-		src, err := catalog.KeySourceFor(ctx, s.Store, sv)
-		if err != nil {
-			return nil, err
-		}
-		if src != nil {
+		// The list was filled as KeySourceFor fills it: no need to read it
+		// again for every service.
+		if src := catalog.KeySourceAmong(sv, svcs); src != nil {
 			out = append(out, keySourceSuggestion{Service: sv.Slug, ServiceName: sv.Name, Source: src.Slug, SourceName: src.Name,
 				SourceKeys: src.KeyCounts.Total - src.KeyCounts.Shared})
 		}
@@ -236,6 +234,7 @@ func (s *Server) serviceFamilies(ctx context.Context, svcs []*store.Service, inc
 		groups[k] = append(groups[k], sv)
 	}
 	out := []serviceFamily{}
+	var ids [][]int64
 	for _, k := range order {
 		members := groups[k]
 		if len(members) < 2 {
@@ -243,16 +242,20 @@ func (s *Server) serviceFamilies(ctx context.Context, svcs []*store.Service, inc
 		}
 		main := familyMain(members)
 		f := serviceFamily{Key: k, Name: familyName(members, k), MainID: main.ID}
-		ids := []int64{}
 		for _, m := range members {
 			f.ServiceIDs = append(f.ServiceIDs, m.ID)
-			ids = append(ids, m.ID)
 			if m.ID != main.ID && m.KeySourceID == nil && catalog.KeySourceProblem(m, main) == "" && main.KeyCounts.Total-main.KeyCounts.Shared > 0 {
 				f.Unlinked++
 			}
 		}
-		f.Keys, f.Available, _ = s.Store.DistinctKeyStats(ctx, ids, includeHidden)
+		ids = append(ids, f.ServiceIDs)
 		out = append(out, f)
+	}
+	// Every family's distinct key counts in one query.
+	if totals, avail, err := s.Store.DistinctKeyStatsGroups(ctx, ids, includeHidden); err == nil {
+		for i := range out {
+			out[i].Keys, out[i].Available = totals[i], avail[i]
+		}
 	}
 	return out
 }

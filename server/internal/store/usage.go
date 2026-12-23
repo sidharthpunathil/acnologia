@@ -288,3 +288,26 @@ func (s *Store) SpendSince(ctx context.Context, since time.Time, includeHidden b
 	err := s.r.QueryRowContext(ctx, q, since.Unix()).Scan(&v)
 	return v, err
 }
+
+// EventTotals are the overview's counts of the events since a time.
+type EventTotals struct {
+	Requests   int     // proxy and lease
+	RateLimits int     // rate_limited, busy and quota_exhausted
+	CacheHits  int     // cache_hit
+	Spend      float64 // the sum of cost over every event
+}
+
+// EventTotalsSince is what CountEvents for each group of kinds and
+// SpendSince return, in one pass over the range instead of four.
+func (s *Store) EventTotalsSince(ctx context.Context, since time.Time, includeHidden bool) (EventTotals, error) {
+	q := `SELECT COALESCE(SUM(e.kind IN ('lease','proxy')),0), COALESCE(SUM(e.kind IN ('rate_limited','busy','quota_exhausted')),0),
+		COALESCE(SUM(e.kind='cache_hit'),0), COALESCE(SUM(e.cost),0) FROM events e WHERE e.ts>=?`
+	if !includeHidden {
+		q += notHidden
+	}
+	var t EventTotals
+	if err := s.r.QueryRowContext(ctx, q, since.Unix()).Scan(&t.Requests, &t.RateLimits, &t.CacheHits, &t.Spend); err != nil {
+		return EventTotals{}, err
+	}
+	return t, nil
+}

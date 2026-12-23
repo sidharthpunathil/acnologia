@@ -66,10 +66,23 @@ func (s *Server) fillAppStats(ctx context.Context, a *store.App, svcs []*store.S
 	return nil
 }
 
+// usableServices keeps the services a may use, in order, and only the one
+// named slug when slug is set: stats are filled for those alone.
+func usableServices(a *store.App, svcs []*store.Service, slug string) []*store.Service {
+	out := svcs[:0:0]
+	for _, sv := range svcs {
+		if a.CanUse(sv.Slug) && (slug == "" || sv.Slug == slug) {
+			out = append(out, sv)
+		}
+	}
+	return out
+}
+
 func (s *Server) v1Services(w http.ResponseWriter, r *http.Request) {
 	a := appFrom(r)
 	svcs, err := s.Store.ListServices(r.Context())
 	if err == nil {
+		svcs = usableServices(a, svcs, "")
 		err = s.fillAppStats(r.Context(), a, svcs)
 	}
 	if err != nil {

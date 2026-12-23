@@ -51,10 +51,9 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		inflight += sv.InFlight
 	}
 	since := time.Now().Add(-24 * time.Hour)
-	reqs, _ := s.Store.CountEvents(ctx, since, isSuper(r), "lease", "proxy")
-	rls, _ := s.Store.CountEvents(ctx, since, isSuper(r), "rate_limited", "busy", "quota_exhausted")
-	hits, _ := s.Store.CountEvents(ctx, since, isSuper(r), "cache_hit")
-	spend, _ := s.Store.SpendSince(ctx, since, isSuper(r))
+	// One pass over the day's events for every count; zeros if it fails.
+	day, _ := s.Store.EventTotalsSince(ctx, since, isSuper(r))
+	reqs, rls, hits, spend := day.Requests, day.RateLimits, day.CacheHits, day.Spend
 	evs, _ := s.Store.ListEvents(ctx, store.EventFilter{Limit: 15})
 	writeJSON(w, 200, map[string]any{
 		"services": len(svcs), "keys": map[string]int{
@@ -473,7 +472,7 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	s.fillInFlight(keys...)
+	s.fillInFlightWith(map[int64]*store.Service{sv.ID: sv}, keys...)
 	s.fillSharing(r, keys...)
 	_ = s.Store.FillTwins(r.Context(), keys, isSuper(r))
 	maskAccounts(r, keys...)
@@ -485,13 +484,23 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fillInFlight(keys ...*store.Key) {
+	s.fillInFlightWith(nil, keys...)
+}
+
+// fillInFlightWith is fillInFlight with services already read, by id: a
+// key of a service not in svcs reads its service from the store.
+func (s *Server) fillInFlightWith(svcs map[int64]*store.Service, keys ...*store.Key) {
 	inf := s.Pool.InFlight()
 	units := map[int64]string{}
 	for _, k := range keys {
 		k.InFlight = inf[k.ID]
 		u, ok := units[k.ServiceID]
 		if !ok {
-			if sv, err := s.Store.GetService(context.Background(), k.ServiceID); err == nil {
+			sv := svcs[k.ServiceID]
+			if sv == nil {
+				sv, _ = s.Store.GetService(context.Background(), k.ServiceID)
+			}
+			if sv != nil {
 				u = providers.Get(sv.Provider).Quota.Unit
 			}
 			units[k.ServiceID] = u

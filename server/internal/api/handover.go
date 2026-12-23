@@ -211,23 +211,32 @@ func (s *Server) fillHandovers(ctx context.Context, keys ...*store.Key) {
 	if len(keys) == 0 {
 		return
 	}
-	ids := make([]int64, 0, len(keys))
-	for _, k := range keys {
-		ids = append(ids, k.ID)
-	}
-	m, err := s.Store.KeyHandovers(ctx, ids)
-	if err != nil {
-		return
-	}
-	rv, err := s.Store.KeyReveals(ctx, ids)
-	if err != nil {
-		return
-	}
-	for _, k := range keys {
-		k.Handovers = m[k.ID]
-		k.RevealedTo = rv[k.ID]
+	// In chunks, so the Keys page's thousands of keys stay well within
+	// SQLite's limit on bound parameters.
+	for len(keys) > 0 {
+		chunk := keys[:min(len(keys), handoverChunk)]
+		keys = keys[len(chunk):]
+		ids := make([]int64, 0, len(chunk))
+		for _, k := range chunk {
+			ids = append(ids, k.ID)
+		}
+		m, err := s.Store.KeyHandovers(ctx, ids)
+		if err != nil {
+			return
+		}
+		rv, err := s.Store.KeyReveals(ctx, ids)
+		if err != nil {
+			return
+		}
+		for _, k := range chunk {
+			k.Handovers = m[k.ID]
+			k.RevealedTo = rv[k.ID]
+		}
 	}
 }
+
+// handoverChunk is how many keys one fillHandovers query asks about.
+const handoverChunk = 1000
 
 // ---- owner: delivery and reports ----
 
