@@ -28,3 +28,6 @@ agent/skills/
 
 # macOS folder metadata.
 .DS_Store
+
+# rapid writes failing cases here to replay them
+server/**/testdata/rapid/
