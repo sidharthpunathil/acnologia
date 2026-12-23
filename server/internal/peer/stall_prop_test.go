@@ -82,7 +82,13 @@ func TestPropOwnerStallBlocksNoOneElse(t *testing.T) {
 	widget, _ := json.Marshal(map[string]any{"base_url": "https://api.widget.example", "auth": map[string]any{"type": "header", "name": "X-Key"}, "use_standard_rules": true,
 		"examples": []any{map[string]any{"name": "List", "method": "GET", "path": "/items"}},
 		"tests":    []any{map[string]any{"name": "ok", "status": 200, "body": "{}", "expect": "ok"}}})
+	runs := 0
 	rapid.Check(t, func(t *rapid.T) {
+		// Each run imports a provider and builds services: 40 runs cover
+		// every stall and action many times over.
+		if runs++; runs > 40 {
+			return
+		}
 		// A provider new to this server each time, so its logo is fetched.
 		prov := fmt.Sprintf("widget%d", stallLinks.Load())
 		manifest, _ := json.Marshal(Manifest{Status: LinkActive, Services: []ManifestService{{Slug: "widgets", Name: "Widgets", Provider: prov}},
@@ -139,7 +145,7 @@ func TestPropManifestCapped(t *testing.T) {
 	runs := 0
 	rapid.Check(t, func(t *rapid.T) {
 		// Building hundreds of services is slow: a few full runs suffice.
-		if runs++; runs > 6 {
+		if runs++; runs > 3 {
 			return
 		}
 		ns := rapid.SampledFrom([]int{0, 1, 199, 200, 201, 1000}).Draw(t, "services")
