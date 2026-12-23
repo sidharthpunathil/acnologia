@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -163,6 +164,14 @@ type RunPatch struct {
 }
 
 func (s *Store) UpdateRun(ctx context.Context, id int64, p RunPatch) error {
+	_, err := s.UpdateRunFrom(ctx, id, nil, p)
+	return err
+}
+
+// UpdateRunFrom applies p only while the run's status is one of from (any
+// status when from is empty) and reports whether it did, so a status change
+// never lands on a run another caller moved on meanwhile.
+func (s *Store) UpdateRunFrom(ctx context.Context, id int64, from []string, p RunPatch) (bool, error) {
 	sets, args := []string{}, []any{}
 	add := func(q string, v any) { sets = append(sets, q); args = append(args, v) }
 	if p.Status != nil {
@@ -206,7 +215,7 @@ func (s *Store) UpdateRun(ctx context.Context, id int64, p RunPatch) error {
 		sets = append(sets, "test_keys_enc=NULL")
 	}
 	if len(sets) == 0 {
-		return nil
+		return false, nil
 	}
 	q := "UPDATE agent_runs SET "
 	for i, st := range sets {
@@ -215,7 +224,28 @@ func (s *Store) UpdateRun(ctx context.Context, id int64, p RunPatch) error {
 		}
 		q += st
 	}
-	_, err := s.DB.ExecContext(ctx, q+" WHERE id=?", append(args, id)...)
+	q += " WHERE id=?"
+	args = append(args, id)
+	if len(from) > 0 {
+		q += " AND status IN (?" + strings.Repeat(",?", len(from)-1) + ")"
+		for _, f := range from {
+			args = append(args, f)
+		}
+	}
+	res, err := s.DB.ExecContext(ctx, q, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// WipeRunTestKeys drops a run's live check key, and its full list of test
+// keys unless it waits for review or is publishing, where a publish still
+// adds them to the service it creates.
+func (s *Store) WipeRunTestKeys(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE agent_runs SET test_key_enc=NULL,
+		test_keys_enc=CASE WHEN status IN ('needs_review','publishing') THEN test_keys_enc ELSE NULL END WHERE id=?`, id)
 	return err
 }
 
@@ -270,10 +300,45 @@ func (s *Store) ListSteps(ctx context.Context, runID int64, after int) ([]AgentS
 }
 
 // FailStaleRuns marks runs that were in progress when the server stopped.
-func (s *Store) FailStaleRuns(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE agent_runs SET status='failed', error='server restarted during the run', finished_at=?, test_key_enc=NULL, test_keys_enc=NULL
-		WHERE status IN ('queued','running','testing')`, now())
-	return err
+// A run stopped while publishing goes back to review, since its provider
+// may or may not be live: a person checks and publishes again or deletes
+// it. Nothing runs at boot, so no run keeps its live check key, and only
+// runs waiting for review keep their test keys. It returns the runs sent
+// back to review.
+func (s *Store) FailStaleRuns(ctx context.Context) ([]int64, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_runs SET status='failed', error='server restarted during the run', finished_at=?, test_key_enc=NULL, test_keys_enc=NULL
+		WHERE status IN ('queued','running','testing')`, now()); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM agent_runs WHERE status='publishing'`)
+	if err != nil {
+		return nil, err
+	}
+	var back []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		back = append(back, id)
+	}
+	rows.Close()
+	for _, q := range []string{
+		`UPDATE agent_runs SET status='needs_review' WHERE status='publishing'`,
+		`UPDATE agent_runs SET test_key_enc=NULL WHERE test_key_enc IS NOT NULL`,
+		`UPDATE agent_runs SET test_keys_enc=NULL WHERE test_keys_enc IS NOT NULL AND status<>'needs_review'`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return nil, err
+		}
+	}
+	return back, tx.Commit()
 }
 
 // RenameRun sets a run's title and description, only while its title is

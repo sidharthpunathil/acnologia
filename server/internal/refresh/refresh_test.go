@@ -27,6 +27,8 @@ type fakeAI struct {
 	priceAnswer  *agent.PricesResult
 	pricesAt     time.Time
 	appliedPrice []agent.ModelPrice
+	// beforeApply runs inside ApplyPrices, before the save (tests of races).
+	beforeApply func()
 }
 
 func (f *fakeAI) ResearchPrices(ctx context.Context, req agent.PricesRequest) (*agent.PricesResult, error) {
@@ -39,7 +41,27 @@ func (f *fakeAI) ResearchPrices(ctx context.Context, req agent.PricesRequest) (*
 	return &agent.PricesResult{Verified: true, Prices: f.prices, CostUSD: 0.01}, nil
 }
 func (f *fakeAI) CurrentPrices(context.Context) []agent.ModelPrice { return f.prices }
-func (f *fakeAI) ApplyPrices(_ context.Context, ps []agent.ModelPrice, _ string) error {
+func (f *fakeAI) ApplyPrices(_ context.Context, base, ps []agent.ModelPrice, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beforeApply != nil {
+		f.beforeApply()
+	}
+	was := map[string]agent.ModelPrice{}
+	for _, b := range base {
+		was[b.Model] = b
+	}
+	for _, p := range ps {
+		b, ok := was[p.Model]
+		if !ok {
+			continue
+		}
+		for _, c := range f.prices {
+			if c.Model == p.Model && (c.Input != b.Input || c.Output != b.Output || c.CacheWrite != b.CacheWrite || c.CacheRead != b.CacheRead) {
+				return agent.ErrPricesChanged
+			}
+		}
+	}
 	f.appliedPrice = append(f.appliedPrice, ps...)
 	for _, p := range ps {
 		for i := range f.prices {

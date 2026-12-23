@@ -49,6 +49,10 @@ type entry struct {
 	// solo is set while the breaker is open for app soloApp alone.
 	solo    bool
 	soloApp int64
+	// down is the state OnChange last delivered; delivering is set while a
+	// caller delivers for this service.
+	down       bool
+	delivering bool
 }
 
 // held reports whether the open or half open breaker holds app back. A
@@ -73,7 +77,11 @@ type Set struct {
 	now func() time.Time
 
 	// OnChange is called outside the lock when a breaker opens (down=true)
-	// or closes again (down=false).
+	// or closes again (down=false). Calls for one service come one at a
+	// time, alternate between down and up starting with down, and the last
+	// one matches the breaker's state: a change made while one is delivered
+	// is delivered after it, by the same caller. It runs on the goroutine of
+	// a request, so keep it short.
 	OnChange func(serviceID int64, down bool, reason string)
 
 	// Spacing is how far apart two failures of one service must be to count
@@ -136,12 +144,45 @@ func (s *Set) Success(id int64) {
 		s.mu.Unlock()
 		return
 	}
-	was := e.state
 	e.state, e.failures, e.probing, e.reason = Closed, nil, false, ""
 	e.apps, e.solo = nil, false
-	s.mu.Unlock()
-	if was != Closed && s.OnChange != nil {
-		s.OnChange(id, false, "")
+	s.deliver(id, e)
+}
+
+// deliver hands state changes of e to OnChange, in order, and unlocks s.mu.
+// Only one caller delivers for a service at a time; it loops until what it
+// delivered last is the current state, so a change another caller made
+// meanwhile is never lost or delivered out of order.
+func (s *Set) deliver(id int64, e *entry) {
+	if s.OnChange == nil || e.delivering {
+		s.mu.Unlock()
+		return
+	}
+	e.delivering = true
+	for {
+		down := e.state != Closed
+		if down == e.down {
+			e.delivering = false
+			s.mu.Unlock()
+			return
+		}
+		e.down = down
+		reason := e.reason
+		s.mu.Unlock()
+		func() {
+			// A panicking callback must not leave the service stuck as
+			// delivering.
+			defer func() {
+				if p := recover(); p != nil {
+					s.mu.Lock()
+					e.delivering = false
+					s.mu.Unlock()
+					panic(p)
+				}
+			}()
+			s.OnChange(id, down, reason)
+		}()
+		s.mu.Lock()
 	}
 }
 
@@ -154,7 +195,6 @@ func (s *Set) Failure(id, app int64, cfg Settings, reason string) {
 	s.mu.Lock()
 	e := s.get(id)
 	now := s.now()
-	opened := false
 	switch {
 	case e.state != Closed && !e.held(app):
 		// A second app fails too: the provider is down for everyone.
@@ -180,6 +220,10 @@ func (s *Set) Failure(id, app int64, cfg Settings, reason string) {
 			}
 		}
 		e.failures = append(kept, now)
+		if n := len(e.failures); n > cfg.Threshold {
+			// The threshold was lowered: only the last Threshold count.
+			e.failures = append(e.failures[:0], e.failures[n-cfg.Threshold:]...)
+		}
 		if len(e.failures) >= cfg.Threshold {
 			e.state, e.openedAt, e.reason = Open, now, reason
 			e.solo, e.soloApp = true, app
@@ -188,13 +232,9 @@ func (s *Set) Failure(id, app int64, cfg Settings, reason string) {
 					e.solo = false
 				}
 			}
-			opened = true
 		}
 	}
-	s.mu.Unlock()
-	if opened && s.OnChange != nil {
-		s.OnChange(id, true, reason)
-	}
+	s.deliver(id, e)
 }
 
 // Abort gives up the probe slot without a verdict, for example when no key
@@ -218,7 +258,7 @@ func (s *Set) Status(id int64, cfg Settings) Status {
 	if !ok {
 		return Status{State: Closed}
 	}
-	st := Status{State: e.state, Failures: len(e.failures), Reason: e.reason}
+	st := Status{State: e.state, Failures: min(len(e.failures), max(cfg.Threshold, 0)), Reason: e.reason}
 	if e.state != Closed {
 		t := e.openedAt
 		st.OpenedAt = &t

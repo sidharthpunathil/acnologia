@@ -63,8 +63,9 @@ func (a *Agent) execute(id int64) {
 	if err != nil || run.Status != "queued" {
 		return
 	}
-	st := "running"
-	_ = a.Store.UpdateRun(ctx, id, store.RunPatch{Status: &st})
+	if ok, _ := a.Store.ClaimRun(ctx, id, "queued", "running"); !ok {
+		return // cancelled while queued
+	}
 	s := &runState{run: run}
 	if run.TestKeyEnc != nil {
 		s.testKey, _ = a.Box.Decrypt(run.TestKeyEnc)
@@ -75,17 +76,7 @@ func (a *Agent) execute(id int64) {
 	if run.Kind == "update_provider" {
 		s.fixedSlug = run.ProviderSlug
 	}
-	defer func() {
-		// The live check key goes when the agent stops. The full list stays
-		// only while the run waits for review, for the service a publish
-		// creates then.
-		u := s.usage
-		p := store.RunPatch{Usage: &u, ClearTestKey: true, ClearTestKeys: true}
-		if cur, err := a.Store.GetRun(context.Background(), id); err == nil && cur.Status == "needs_review" {
-			p.ClearTestKeys = false
-		}
-		_ = a.Store.UpdateRun(context.Background(), id, p)
-	}()
+	defer a.endRun(id, s)
 
 	if err := a.loop(ctx, s); err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -218,6 +209,15 @@ func (a *Agent) loop(ctx context.Context, s *runState) error {
 	return fmt.Errorf("stopped after %d turns without an accepted provider", MaxTurns)
 }
 
+// endRun records a run's usage once the agent stops and wipes its keys:
+// the live check key always, the full list unless the run waits for review
+// (or is publishing), for the service a publish creates then.
+func (a *Agent) endRun(id int64, s *runState) {
+	u := s.usage
+	_ = a.Store.UpdateRun(context.Background(), id, store.RunPatch{Usage: &u})
+	_ = a.Store.WipeRunTestKeys(context.Background(), id)
+}
+
 // addUsage adds one call to the run's running totals. The cost is the
 // ledger's, priced in pricing.go, so a run and the Usage page agree.
 func (a *Agent) addUsage(s *runState, u anthropic.BetaUsage, cost float64) {
@@ -241,7 +241,9 @@ func (a *Agent) finish(ctx context.Context, s *runState) {
 	_ = a.Store.UpdateRun(ctx, id, store.RunPatch{Draft: d, Report: s.report, Live: s.live, Summary: &summary, ProviderSlug: &d.Slug})
 	if !s.run.Input.AutoPublish || s.unpinned {
 		st := "needs_review"
-		_ = a.Store.UpdateRun(ctx, id, store.RunPatch{Status: &st, Finished: true})
+		if ok, _ := a.Store.UpdateRunFrom(ctx, id, runWorking, store.RunPatch{Status: &st, Finished: true}); !ok {
+			return // cancelled meanwhile
+		}
 		a.storePendingLogo(id, pendingLogo{logo, mime})
 		msg := "All checks passed. Review the draft and publish it."
 		if s.unpinned {
@@ -259,8 +261,14 @@ func (a *Agent) finish(ctx context.Context, s *runState) {
 		a.logf(ctx, id, "done", "Ready for review", msg)
 		return
 	}
-	if err := a.publish(ctx, s.run, d, "ai:"+s.run.CreatedBy, logo, mime, s.run.Input.CreateService); err != nil {
-		a.fail(ctx, id, "publish: "+err.Error())
+	// Claim the run before publishing, so a cancel either lands first and
+	// nothing is published, or is refused.
+	st := "publishing"
+	if ok, _ := a.Store.UpdateRunFrom(ctx, id, runWorking, store.RunPatch{Status: &st}); !ok {
+		return
+	}
+	if err := a.publish(context.WithoutCancel(ctx), s.run, d, "ai:"+s.run.CreatedBy, logo, mime, s.run.Input.CreateService); err != nil {
+		a.fail(context.WithoutCancel(ctx), id, "publish: "+err.Error())
 	}
 }
 
@@ -316,7 +324,16 @@ func (a *Agent) publish(ctx context.Context, run *store.AgentRun, d *draft, by s
 	if run.Kind == "update_provider" {
 		note = "improved by AI"
 	}
-	p, rep, err := a.Catalog.Publish(ctx, d.Input, "ai", catalog.Publisher{Name: by}, note+" (run "+fmt.Sprint(id)+")")
+	publish := a.Catalog.Publish
+	if run.Kind == "create_provider" {
+		// Insert only, checked in the save's transaction: two create runs
+		// for one slug never both publish.
+		publish = a.Catalog.PublishNew
+	}
+	p, rep, err := publish(ctx, d.Input, "ai", catalog.Publisher{Name: by}, note+" (run "+fmt.Sprint(id)+")")
+	if errors.Is(err, store.ErrProviderExists) {
+		return fmt.Errorf("slug %q is already taken; this run only creates new providers", strings.TrimSpace(strings.ToLower(d.Slug)))
+	}
 	if err != nil {
 		return err
 	}
@@ -348,7 +365,8 @@ func (a *Agent) publish(ctx context.Context, run *store.AgentRun, d *draft, by s
 		}
 	}
 	a.Store.AddAudit(ctx, nil, "provider.publish", p.Slug, fmt.Sprintf("v%d by AI run %d for %s", p.Version, id, run.CreatedBy))
-	return a.Store.UpdateRun(ctx, id, patch)
+	_, err = a.Store.UpdateRunFrom(ctx, id, []string{"publishing"}, patch)
+	return err
 }
 
 func firstLine(s string) string {

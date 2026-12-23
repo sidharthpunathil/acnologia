@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +28,9 @@ type AI interface {
 	// Claude's own prices, a special target of every run.
 	ResearchPrices(ctx context.Context, req agent.PricesRequest) (*agent.PricesResult, error)
 	CurrentPrices(ctx context.Context) []agent.ModelPrice
-	ApplyPrices(ctx context.Context, prices []agent.ModelPrice, by string) error
+	// ApplyPrices saves prices only while every model in base still costs
+	// what base says (agent.ErrPricesChanged otherwise); nil base skips that.
+	ApplyPrices(ctx context.Context, base, prices []agent.ModelPrice, by string) error
 	MarkPricesChecked(ctx context.Context, source string) error
 	PricesCheckedAt(ctx context.Context) time.Time
 }
@@ -367,6 +370,11 @@ func (r *Refresher) execute(runID int64) {
 	for _, it := range items {
 		runCost += it.CostUSD
 	}
+	// An item cut off by a restart recorded no cost, but its calls are in
+	// the ledger: count them, so a resumed run cannot spend its cap twice.
+	if spent, err := r.Store.AISpendByRef(ctx, agent.FeatureRefresh, agent.RefreshRef(runID), run.StartedAt); err == nil && spent > runCost {
+		runCost = spent
+	}
 	for _, it := range items {
 		if it.Status != store.ItemPending {
 			continue
@@ -470,6 +478,15 @@ func (r *Refresher) checkProvider(ctx context.Context, run *store.RefreshRun, it
 	if auto {
 		note := truncate(fmt.Sprintf(autoNote+"%d): %s", run.ID, d.Summary()), 300)
 		np, err := r.publish(ctx, p, mergeApproved(spec.Offers, res.Offers), autoBy, note)
+		if errors.Is(err, store.ErrVersionConflict) {
+			// Someone saved the provider during the check. Publish over
+			// their version only when its offers are still the ones
+			// compared; otherwise the proposal waits for review, stale.
+			if p2, e := r.Store.GetProvider(ctx, p.Slug); e == nil && sameOffers(p2.Spec, spec.Offers) {
+				p = p2
+				np, err = r.publish(ctx, p, mergeApproved(spec.Offers, res.Offers), autoBy, note)
+			}
+		}
 		if err == nil {
 			_ = r.Store.MarkProviderChecked(ctx, p.Slug, run.Trigger, store.ItemApplied, run.ID, int64(np.Version))
 			_ = r.Store.FinishRefreshItem(ctx, it.ID, store.ItemResult{Status: store.ItemApplied, Detail: res.Summary, Diff: d, Version: int64(np.Version), CostUSD: cost})
@@ -536,9 +553,11 @@ func (r *Refresher) research(ctx context.Context, req agent.OffersRequest, itemI
 	return r.AI.ResearchOffers(ctx, req)
 }
 
-// publish writes a new provider version with the offers replaced and the
-// rest of the spec untouched. The provider keeps its source; the version is
-// labelled source.
+// publish writes a new provider version from p with the offers replaced
+// and the rest of the spec untouched, byte for byte. The provider keeps its
+// source; the version is labelled refresh. It is store.ErrVersionConflict
+// when the provider is no longer at p's version, so an edit made since p
+// was read is never reverted.
 func (r *Refresher) publish(ctx context.Context, p *store.Provider, offers []providers.Offer, by, note string) (*store.Provider, error) {
 	raw, err := withOffers(p.Spec, offers)
 	if err != nil {
@@ -546,8 +565,19 @@ func (r *Refresher) publish(ctx context.Context, p *store.Provider, offers []pro
 	}
 	in := catalog.Input{Slug: p.Slug, Name: p.Name, Category: p.Category, Description: p.Description, Website: p.Website,
 		DocsURL: p.DocsURL, Color: p.Color, Status: p.Status, Spec: raw}
-	np, _, err := r.Catalog.PublishVersion(ctx, in, "refresh", catalog.Publisher{Name: by}, note)
+	np, _, err := r.Catalog.PublishVersionFrom(ctx, in, p.Version, "refresh", catalog.Publisher{Name: by}, note)
 	return np, err
+}
+
+// sameOffers reports whether a raw spec's offers are offers.
+func sameOffers(raw json.RawMessage, offers []providers.Offer) bool {
+	spec, err := providers.DecodeSpec(raw)
+	if err != nil {
+		return false
+	}
+	a, _ := json.Marshal(spec.Offers)
+	b, _ := json.Marshal(offers)
+	return string(a) == string(b)
 }
 
 // withOffers replaces the offers in a raw spec and keeps every other field
@@ -574,7 +604,10 @@ func (r *Refresher) emit(p *store.Provider, d Diff, how string) {
 		Data:    map[string]any{"provider": p.Slug, "version": p.Version, "applied": how, "diff": d}})
 }
 
-// ApplyReview publishes a pending proposal as a new provider version.
+// ApplyReview publishes a pending proposal as a new provider version, or
+// saves proposed Claude prices. The review is claimed first, so one that was
+// decided or superseded meanwhile never applies and none applies twice; a
+// failed apply puts the claim back.
 func (r *Refresher) ApplyReview(ctx context.Context, id int64, by string) (*store.RefreshReview, *store.Provider, error) {
 	r.decide.Lock()
 	defer r.decide.Unlock()
@@ -585,45 +618,96 @@ func (r *Refresher) ApplyReview(ctx context.Context, id int64, by string) (*stor
 	if rv.Status != store.ReviewPending {
 		return nil, nil, ErrNotReview
 	}
+	ok, err := r.Store.DecideRefreshReview(ctx, id, store.ReviewApplied, by, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ok {
+		return nil, nil, ErrNotReview
+	}
+	np, d, err := r.applyReview(ctx, rv, by)
+	if err != nil {
+		_ = r.Store.ReopenRefreshReview(context.WithoutCancel(ctx), id)
+		return nil, nil, err
+	}
+	if np != nil {
+		_ = r.Store.SetRefreshReviewVersion(ctx, id, int64(np.Version))
+		_ = r.Store.MarkProviderChanged(ctx, rv.Slug, int64(np.Version))
+		r.emit(np, d, "review")
+	}
+	rv, _ = r.Store.GetRefreshReview(ctx, id)
+	return rv, np, nil
+}
+
+// applyReview makes a claimed review's change: ErrStale when what it was
+// proposed against has changed since.
+func (r *Refresher) applyReview(ctx context.Context, rv *store.RefreshReview, by string) (*store.Provider, Diff, error) {
+	var d Diff
+	_ = json.Unmarshal(rv.Diff, &d)
 	if rv.Slug == PricesTarget {
 		var prices []agent.ModelPrice
 		if err := json.Unmarshal(rv.Offers, &prices); err != nil {
-			return nil, nil, err
+			return nil, d, err
 		}
-		if err := r.AI.ApplyPrices(ctx, prices, by); err != nil {
-			return nil, nil, err
+		base, ok := priceBase(prices, d)
+		if !ok {
+			return nil, d, ErrStale
 		}
-		if _, err := r.Store.DecideRefreshReview(ctx, id, store.ReviewApplied, by, 0); err != nil {
-			return nil, nil, err
+		err := r.AI.ApplyPrices(ctx, base, prices, by)
+		if errors.Is(err, agent.ErrPricesChanged) {
+			err = ErrStale
 		}
-		rv, _ = r.Store.GetRefreshReview(ctx, id)
-		return rv, nil, nil
+		return nil, d, err
 	}
 	p, err := r.Store.GetProvider(ctx, rv.Slug)
 	if err != nil {
-		return nil, nil, err
+		return nil, d, err
 	}
 	if int64(p.Version) != rv.BaseVersion {
-		return nil, nil, ErrStale
+		return nil, d, ErrStale
 	}
 	var offers []providers.Offer
 	if err := json.Unmarshal(rv.Offers, &offers); err != nil {
-		return nil, nil, err
+		return nil, d, err
 	}
-	var d Diff
-	_ = json.Unmarshal(rv.Diff, &d)
 	note := truncate(fmt.Sprintf("offers refreshed (review %d): %s", rv.ID, d.Summary()), 300)
 	np, err := r.publish(ctx, p, offers, by, note)
-	if err != nil {
-		return nil, nil, err
+	if errors.Is(err, store.ErrVersionConflict) {
+		err = ErrStale
 	}
-	if _, err := r.Store.DecideRefreshReview(ctx, id, store.ReviewApplied, by, int64(np.Version)); err != nil {
-		return nil, nil, err
+	return np, d, err
+}
+
+// priceBase is the prices a price review was proposed against: its new
+// prices with each changed field put back to the diff's from value.
+func priceBase(prices []agent.ModelPrice, d Diff) ([]agent.ModelPrice, bool) {
+	from := map[string][]FieldChange{}
+	for _, c := range d.Changed {
+		from[c.Name] = c.Fields
 	}
-	_ = r.Store.MarkProviderChanged(ctx, rv.Slug, int64(np.Version))
-	r.emit(np, d, "review")
-	rv, _ = r.Store.GetRefreshReview(ctx, id)
-	return rv, np, nil
+	out := make([]agent.ModelPrice, 0, len(prices))
+	for _, p := range prices {
+		for _, f := range from[p.Model] {
+			v, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimPrefix(f.From, "$"), " / MTok"), 64)
+			if err != nil {
+				return nil, false
+			}
+			switch f.Field {
+			case "input":
+				p.Input = v
+			case "output":
+				p.Output = v
+			case "cache_write":
+				p.CacheWrite = v
+			case "cache_read":
+				p.CacheRead = v
+			default:
+				return nil, false
+			}
+		}
+		out = append(out, p)
+	}
+	return out, true
 }
 
 // DismissReview drops a pending proposal.
@@ -699,7 +783,9 @@ func (r *Refresher) checkPrices(ctx context.Context, run *store.RefreshRun, it *
 		}
 	}
 	if auto {
-		err := r.AI.ApplyPrices(ctx, changed, "refresh")
+		// Only over the prices compared: a price edited during the check
+		// sends the change to review instead.
+		err := r.AI.ApplyPrices(ctx, cur, changed, "refresh")
 		if err == nil {
 			_ = r.Store.FinishRefreshItem(ctx, it.ID, store.ItemResult{Status: store.ItemApplied, Detail: res.Summary, Diff: d, CostUSD: cost})
 			r.Store.AddAudit(ctx, nil, "ai.prices", "refresh", fmt.Sprintf("applied on its own by run %d: %s", run.ID, d.Summary()))

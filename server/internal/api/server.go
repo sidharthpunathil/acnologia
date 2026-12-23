@@ -54,6 +54,8 @@ type Server struct {
 	PublicUpClient *http.Client
 	// Breakers pause traffic to services whose provider keeps failing.
 	Breakers *breaker.Set
+	// breakerQ records breaker changes off the request path, in order.
+	breakerQ changeQueue
 	// Cache holds cached GET responses and idempotent replays.
 	Cache   *respcache.Cache
 	WebFS   fs.FS
@@ -142,7 +144,9 @@ func New(cfg config.Config, st *store.Store, p *pool.Pool, cat *catalog.Catalog,
 	s.peers = &peer.Syncer{Store: st, Box: p.Box, Catalog: cat, FetchSiteLogo: peer.SiteLogo}
 	s.peers.OnHandover = s.onHandover
 	s.Refresh = &refresh.Refresher{Store: st, Catalog: cat, AI: serverAI{s}}
-	s.Breakers.OnChange = func(id int64, down bool, reason string) { go s.onBreakerChange(id, down, reason) }
+	s.Breakers.OnChange = func(id int64, down bool, reason string) {
+		s.breakerQ.push(func() { s.onBreakerChange(id, down, reason) })
+	}
 	// main wires these up with their workers; tests and embedders get working defaults.
 	if p.Egress == nil {
 		p.Egress = egress.New(st, p.Box, egress.NewTransport(nil))

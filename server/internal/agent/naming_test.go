@@ -145,7 +145,8 @@ func TestPublishAddsAllTestKeysThenWipes(t *testing.T) {
 	keys := []string{"first_key_0000000001", "second_key_000000002", "third_key_0000000003"}
 	all, _ := json.Marshal(keys)
 	enc, _ := a.Box.Encrypt(string(all))
-	run, err := a.Store.CreateRun(ctx, &store.AgentRun{Kind: "create_provider", Status: "running", Title: "x", TestKeysEnc: enc,
+	// publish runs on a run its caller claimed as publishing.
+	run, err := a.Store.CreateRun(ctx, &store.AgentRun{Kind: "create_provider", Status: "publishing", Title: "x", TestKeysEnc: enc,
 		Input: store.AgentInput{CreateService: true, HasTestKey: true, TestKeyCount: 3}})
 	if err != nil {
 		t.Fatal(err)

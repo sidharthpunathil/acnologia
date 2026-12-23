@@ -458,6 +458,60 @@
   service in between stays in force, so hidden keys keep waiting for a
   superadmin.
 
+**agent-refresh-netguard**
+
+- The address guards drop an IPv6 zone before checking, so
+  `http://[::1%25lo0]/` and other zoned private, loopback or metadata
+  addresses are refused like the plain ones. IPv4-compatible (`::/96`),
+  local use NAT64 (`64:ff9b:1::/48`) and Teredo addresses are checked as
+  the IPv4 they carry.
+- A failed read of the provider refresh settings no longer falls back to
+  the defaults (apply on their own, monthly) and keeps them until restart.
+  That call sees no schedule and review only, and the next read tries
+  again. Saved settings that cannot be decoded mean no schedule and review
+  only until they are saved again.
+- A failed read of the AI price overrides no longer caches the built in
+  table, so the next price check or edit cannot save it over the
+  overrides. Price edits, resets, applied price reviews and price checks
+  are serialized, so two at once both keep their change.
+- The offers refresh publishes only over the provider version it read. An
+  edit saved during a check (a new description, the provider disabled) is
+  no longer reverted: the change is published over it when the offers are
+  unchanged, and waits for review when they changed. Applying a review
+  checks the version in the same transaction as the save.
+- Refresh publishes keep top level spec fields the server does not know,
+  byte for byte, instead of dropping them.
+- Applying a refresh review claims it first, so a review superseded or
+  dismissed meanwhile never applies, and none applies twice. A Claude price
+  review whose model's price changed since it was filed answers 409
+  `stale`, and a price check never overwrites a price edited during it.
+- A run resumed after a restart counts what the interrupted provider check
+  already spent (from the AI usage ledger) toward the run's cap.
+- Pruning the refresh history keeps the newest run of each trigger, so
+  100 runs by hand no longer make the weekly schedule fire again at once.
+- AI provider runs change status only from the status they are in. Cancel
+  can no longer mark a run cancelled after it started publishing (leaving
+  the provider and its service with the test keys live), and a late finish
+  or failure no longer moves a cancelled run. An auto publish claims the
+  run as `publishing` first.
+- A run the server stopped while publishing no longer stays `publishing`
+  forever (undeletable, with its test keys): at boot it goes back to
+  `needs_review` with a step saying so. Boot also wipes the live check key
+  of every run and the test keys of every run not waiting for review.
+- Two create runs for the same slug published at once no longer both
+  publish: a create publishes insert only, so the second answers that the
+  slug is taken and waits for review.
+- Breaker changes reach the activity feed and webhooks in order, one at a
+  time per service: a stale `service_down` can no longer arrive after the
+  `service_up` that followed it, and the last event always matches the
+  breaker. A lowered threshold also trims the failures counted to it.
+- Provider specs are validated again when loaded at startup. One that
+  fails (say a rule with an unknown outcome or a negative price, written
+  straight to the database) is left out and logged, so the provider runs on
+  the standard rules with no offers until it is published again. A rule
+  outcome outside the known set classifies as `error`, and a negative price
+  counts as 0.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

@@ -29,24 +29,30 @@ var metadataLow32 = [4]byte{169, 254, 169, 254}
 
 // MetadataIP reports whether ip is an address no upstream may ever be: link
 // local (169.254.0.0/16, fe80::/10), a cloud metadata endpoint, unspecified
-// or invalid. IPv4 embedded in IPv6 (mapped, NAT64 or 6to4) is checked as
-// the IPv4 address, and any IPv6 address ending in 169.254.169.254 is
-// refused. Loopback and private ranges are not refused: self
+// or invalid. The zone is dropped first, since a zoned address never equals
+// or falls in a plain one. IPv4 embedded in IPv6 (mapped, compatible, NAT64,
+// 6to4 or Teredo) is checked as the IPv4 address, and any IPv6 address
+// ending in 169.254.169.254 is refused. Loopback and private ranges are not refused: self
 // hosters proxy to model servers on their own machine or network.
 func MetadataIP(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return true
 	}
-	ip = ip.Unmap()
+	ip = ip.WithZone("").Unmap()
 	if ip.Is6() {
 		b := ip.As16()
+		low := netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 		switch {
-		case nat64Prefix.Contains(ip):
-			return MetadataIP(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
-		case sixToFour.Contains(ip):
-			return MetadataIP(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
 		case [4]byte{b[12], b[13], b[14], b[15]} == metadataLow32:
 			return true
+		case nat64Prefix.Contains(ip), nat64Local.Contains(ip):
+			return MetadataIP(low)
+		case sixToFour.Contains(ip):
+			return MetadataIP(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
+		case teredoPrefix.Contains(ip):
+			return MetadataIP(netip.AddrFrom4([4]byte{^b[12], ^b[13], ^b[14], ^b[15]}))
+		case v4Compatible.Contains(ip) && ip != netip.IPv6Unspecified() && ip != netip.IPv6Loopback():
+			return MetadataIP(low)
 		}
 	}
 	if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {

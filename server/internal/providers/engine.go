@@ -56,6 +56,9 @@ func (s *Spec) ClassifyExplain(status int, h http.Header, body []byte) (Result, 
 			continue
 		}
 		res := Result{Outcome: r.Outcome, Message: errorMessage(body, parse()), Quota: s.ReadQuota(h)}
+		if _, ok := ParseOutcome(string(r.Outcome)); !ok {
+			res.Outcome = Error // a spec that skipped validation
+		}
 		res.RetryAfter = r.RetryAfter.resolve(h, parse)
 		if res.Outcome == QuotaExhausted && res.RetryAfter > 0 {
 			// A retry time on exhaustion is when the quota comes back.

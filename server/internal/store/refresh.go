@@ -306,9 +306,12 @@ func (s *Store) FinishRefreshRun(ctx context.Context, id int64, status, stopReas
 	return err
 }
 
-// PruneRefreshRuns keeps the newest keep runs.
+// PruneRefreshRuns keeps the newest keep runs, and the newest run of each
+// trigger: the schedule counts from the last scheduled run, so pruning it
+// would make the next one due at once.
 func (s *Store) PruneRefreshRuns(ctx context.Context, keep int) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM refresh_runs WHERE status<>? AND id NOT IN (SELECT id FROM refresh_runs ORDER BY id DESC LIMIT ?)`, RefreshRunning, keep)
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM refresh_runs WHERE status<>? AND id NOT IN (SELECT id FROM refresh_runs ORDER BY id DESC LIMIT ?)
+		AND id NOT IN (SELECT MAX(id) FROM refresh_runs GROUP BY trigger)`, RefreshRunning, keep)
 	return err
 }
 
@@ -481,6 +484,39 @@ func (s *Store) DecideRefreshReview(ctx context.Context, id int64, status, by st
 	return n == 1, nil
 }
 
+// SetRefreshReviewVersion records the provider version an applied review made.
+func (s *Store) SetRefreshReviewVersion(ctx context.Context, id, version int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE refresh_reviews SET version=? WHERE id=? AND status=?`, nz(version), id, ReviewApplied)
+	return err
+}
+
+// ReopenRefreshReview undoes the claim of a review whose apply failed: it is
+// pending again, or superseded when a newer proposal for the same slug came
+// in meanwhile, so a slug never has two pending reviews.
+func (s *Store) ReopenRefreshReview(ctx context.Context, id int64) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var newer int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM refresh_reviews o JOIN refresh_reviews r ON r.id=? WHERE o.slug=r.slug AND o.id<>r.id AND o.status=?`,
+		id, ReviewPending).Scan(&newer); err != nil {
+		return err
+	}
+	if newer > 0 {
+		_, err = tx.ExecContext(ctx, `UPDATE refresh_reviews SET status=?, decided_at=?, decided_by='refresh', version=NULL WHERE id=? AND status=?`,
+			ReviewSuperseded, now(), id, ReviewApplied)
+	} else {
+		_, err = tx.ExecContext(ctx, `UPDATE refresh_reviews SET status=?, decided_at=NULL, decided_by='', version=NULL WHERE id=? AND status=?`,
+			ReviewPending, id, ReviewApplied)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // ---- per provider state ----
 
 // MarkProviderChecked records a check. A change also records when and which
@@ -615,6 +651,14 @@ func (s *Store) slugSet(ctx context.Context, q string, args ...any) (map[string]
 		out[slug] = true
 	}
 	return out, rows.Err()
+}
+
+// AISpendByRef is what the calls recorded under one ref (a refresh run)
+// since a time cost.
+func (s *Store) AISpendByRef(ctx context.Context, feature, ref string, since time.Time) (float64, error) {
+	var v float64
+	err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(cost_usd),0) FROM ai_usage WHERE feature=? AND ts>=? AND ref=?`, feature, since.Unix(), ref).Scan(&v)
+	return v, err
 }
 
 // AISpendSince sums the ledger's cost for one feature since a time.

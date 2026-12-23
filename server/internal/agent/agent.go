@@ -112,7 +112,21 @@ func (a *Agent) Status() Status {
 var ErrDisabled = errors.New("AI is not configured. Set ANTHROPIC_API_KEY and restart Acnologia.")
 
 // Boot marks runs interrupted by a restart as failed.
-func (a *Agent) Boot(ctx context.Context) error { return a.Store.FailStaleRuns(ctx) }
+func (a *Agent) Boot(ctx context.Context) error {
+	back, err := a.Store.FailStaleRuns(ctx)
+	for _, id := range back {
+		a.logf(ctx, id, "error", "Server restarted while publishing",
+			"The provider may or may not be live. Check it, then publish again or delete this run.")
+	}
+	return err
+}
+
+// Run statuses, in the order a run moves through them.
+var (
+	runInProgress = []string{"queued", "running", "testing"}
+	runWorking    = []string{"running", "testing"}
+	runStoppable  = []string{"queued", "running", "testing", "publishing"}
+)
 
 // ---- rules ----
 
@@ -246,20 +260,26 @@ func testKeys(req RunRequest) []string {
 	return out
 }
 
+// Cancel stops a run that is still in progress. The status moves only from
+// queued, running or testing, in one statement, so a run that has started
+// publishing (or finished) is never marked cancelled with its provider live.
 func (a *Agent) Cancel(ctx context.Context, id int64) error {
-	r, err := a.Store.GetRun(ctx, id)
+	if _, err := a.Store.GetRun(ctx, id); err != nil {
+		return err
+	}
+	st := "cancelled"
+	ok, err := a.Store.UpdateRunFrom(ctx, id, runInProgress, store.RunPatch{Status: &st, Finished: true, ClearTestKey: true, ClearTestKeys: true})
 	if err != nil {
 		return err
 	}
-	if r.Status != "queued" && r.Status != "running" && r.Status != "testing" {
+	if !ok {
 		return errors.New("run is not in progress")
 	}
 	if c, ok := a.cancels.Load(id); ok {
 		c.(context.CancelFunc)()
 	}
 	a.pendingLogos.Delete(id)
-	st := "cancelled"
-	return a.Store.UpdateRun(ctx, id, store.RunPatch{Status: &st, Finished: true, ClearTestKey: true, ClearTestKeys: true})
+	return nil
 }
 
 // PublishDraft publishes a run that is waiting for review.
@@ -314,7 +334,9 @@ func (a *Agent) fail(ctx context.Context, id int64, msg string) {
 	msg = a.Store.Scrub(ctx, msg)
 	a.pendingLogos.Delete(id)
 	st := "failed"
-	_ = a.Store.UpdateRun(ctx, id, store.RunPatch{Status: &st, Error: &msg, Finished: true, ClearTestKey: true, ClearTestKeys: true})
+	if ok, _ := a.Store.UpdateRunFrom(ctx, id, runStoppable, store.RunPatch{Status: &st, Error: &msg, Finished: true, ClearTestKey: true, ClearTestKeys: true}); !ok {
+		return // cancelled or finished meanwhile
+	}
 	a.logf(ctx, id, "error", "Run failed", msg)
 	slog.Warn("agent run failed", "run", id, "err", msg)
 }

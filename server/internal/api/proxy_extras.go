@@ -857,7 +857,44 @@ func (s *Server) upstreamClient(ctx context.Context, sv *store.Service, k *store
 	return egress.Client(rt, 0), nil
 }
 
-// onBreakerChange turns breaker transitions into webhook events and activity.
+// changeQueue runs functions one at a time, in the order they were pushed,
+// on a goroutine that lives only while there is work.
+type changeQueue struct {
+	mu      sync.Mutex
+	q       []func()
+	running bool
+}
+
+func (c *changeQueue) push(f func()) {
+	c.mu.Lock()
+	c.q = append(c.q, f)
+	if c.running {
+		c.mu.Unlock()
+		return
+	}
+	c.running = true
+	c.mu.Unlock()
+	go c.drain()
+}
+
+func (c *changeQueue) drain() {
+	for {
+		c.mu.Lock()
+		if len(c.q) == 0 {
+			c.running = false
+			c.mu.Unlock()
+			return
+		}
+		f := c.q[0]
+		c.q = c.q[1:]
+		c.mu.Unlock()
+		f()
+	}
+}
+
+// onBreakerChange turns breaker transitions into webhook events and
+// activity. The breaker delivers them in order and changeQueue keeps that
+// order, so the last event is the breaker's state.
 func (s *Server) onBreakerChange(serviceID int64, down bool, reason string) {
 	ctx := context.Background()
 	sv, err := s.Store.GetService(ctx, serviceID)
