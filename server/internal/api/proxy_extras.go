@@ -745,18 +745,26 @@ func requestVariant(r *http.Request, sv *store.Service, body []byte) string {
 	for _, name := range serviceAuth(sv).HeaderNames() {
 		skip[http.CanonicalHeaderKey(name)] = true // replaced by the key
 	}
-	if isBearerAppToken(r.Header.Get("Authorization")) {
-		skip["Authorization"] = true
-	}
 	if len(body) == 0 {
 		skip["Content-Type"] = true
 	}
 	var names []string
+	vals := map[string][]string{}
 	for k := range r.Header {
 		ck := http.CanonicalHeaderKey(k)
-		if !skip[ck] && !variantIgnored[ck] {
-			names = append(names, ck)
+		if skip[ck] || variantIgnored[ck] {
+			continue
 		}
+		vs := r.Header.Values(ck)
+		if ck == "Authorization" {
+			// Only the values buildUpstream passes on: the app or OAuth
+			// token is dropped, any other value reaches the upstream.
+			if vs = dropTokenValues(vs, true, ""); len(vs) == 0 {
+				continue
+			}
+		}
+		names = append(names, ck)
+		vals[ck] = vs
 	}
 	if len(names) == 0 && len(body) == 0 {
 		return ""
@@ -764,7 +772,7 @@ func requestVariant(r *http.Request, sv *store.Service, body []byte) string {
 	sort.Strings(names)
 	h := sha256.New()
 	for _, k := range names {
-		fmt.Fprintf(h, "%s\x00%q\x00", k, r.Header.Values(k))
+		fmt.Fprintf(h, "%s\x00%q\x00", k, vals[k])
 	}
 	fmt.Fprintf(h, "\x01%d\x01", len(body))
 	h.Write(body)

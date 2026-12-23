@@ -35,8 +35,9 @@ func (f Filters) Set() bool {
 }
 
 // Normalize trims the lists and checks the group names and --confirm.
+// Group names are lower cased, as the server reads them.
 func (f *Filters) Normalize() error {
-	f.Groups = cleanList(f.Groups)
+	f.Groups = strings.ToLower(cleanList(f.Groups))
 	f.Exclude = cleanList(f.Exclude)
 	for _, g := range strings.Split(f.Groups, ",") {
 		if g == "" || g == "all" || known(g) {

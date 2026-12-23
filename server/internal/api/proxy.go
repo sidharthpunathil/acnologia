@@ -571,7 +571,7 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 		if err != nil {
 			cancel()
 			picked.Release()
-			msg := keyscrub.Text(err.Error(), picked.Secret)
+			msg := keyscrub.Text(transportErrText(err), picked.Secret)
 			s.Store.AddEvent(r.Context(), store.NewEvent{Kind: "error", ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, LatencyMS: latency, Detail: "upstream: " + r.Method + " /" + path + ": " + msg})
 			blocked := strings.Contains(msg, catalog.ErrMetadataAddr)
 			// Once the headers were written the upstream may have acted on
@@ -955,6 +955,17 @@ func relayStream(w http.ResponseWriter, resp *http.Response, v relayView, cancel
 			return
 		}
 	}
+}
+
+// transportErrText is a failed upstream round trip's error without the
+// request URL the client wraps it in: the URL carries the query string
+// (the caller's parameters and a query key), which no event may hold.
+func transportErrText(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err.Error()
+	}
+	return err.Error()
 }
 
 // sanitizeUpstreamHeaders removes the secret from upstream response headers
