@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -206,4 +207,79 @@ func TestPropIdempotencyPrefixesDisjoint(t *testing.T) {
 			t.Fatalf("app %d's entry %q is outside its own prefix", b, kb)
 		}
 	})
+}
+
+// Whatever order services and apps are created, called and deleted in,
+// no id is handed out twice (a reused id would inherit the deleted row's
+// cached answers and replays), and no cached answer or replay written
+// for a deleted service is served after it: every answer is the current
+// service's.
+func TestPropDeletedRowsLeaveNoCache(t *testing.T) {
+	e, _ := newFeatureEnv(t)
+	var mu sync.Mutex
+	gen := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		g := gen
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"gen":%d}`, g)
+	}))
+	t.Cleanup(ts.Close)
+	seenSv, seenApp := map[int64]bool{}, map[int64]bool{}
+	var svID, appID int64
+	tok, slug := "", ""
+	check := 0
+	rapid.Check(t, propBudget(20, func(t *rapid.T) {
+		check++
+		for i := range rapid.IntRange(2, 14).Draw(t, "steps") {
+			switch op := rapid.SampledFrom([]string{"get", "post", "post", "drop service", "drop app"}).Draw(t, fmt.Sprint("op", i)); op {
+			case "drop service":
+				if svID != 0 {
+					e.do(e.super, "DELETE", fmt.Sprintf("/api/admin/services/%d", svID), nil, 200, nil)
+					svID = 0
+				}
+			case "drop app":
+				if appID != 0 {
+					e.do(e.super, "DELETE", fmt.Sprintf("/api/admin/apps/%d", appID), nil, 200, nil)
+					appID = 0
+				}
+			default:
+				if svID == 0 {
+					mu.Lock()
+					gen++
+					mu.Unlock()
+					// The trashed service keeps its slug for a week.
+					slug = fmt.Sprintf("gone-%d-%d", check, i)
+					var sv store.Service
+					e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "generic", "slug": slug, "name": slug, "base_url": ts.URL,
+						"auth_type": "header", "auth_name": "X-Key", "cache_ttl_sec": 600}, 201, &sv)
+					e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/keys", sv.ID), map[string]any{"keys": []map[string]any{{"secret": slug + "-key"}}}, 201, nil)
+					if seenSv[sv.ID] {
+						t.Fatalf("service id %d handed out twice", sv.ID)
+					}
+					svID, seenSv[sv.ID] = sv.ID, true
+				}
+				if appID == 0 {
+					appID, tok = e.app(map[string]any{"name": fmt.Sprintf("app-%d-%d", check, i)})
+					if seenApp[appID] {
+						t.Fatalf("app id %d handed out twice", appID)
+					}
+					seenApp[appID] = true
+				}
+				method, hdr := "GET", []string{}
+				if op == "post" {
+					method, hdr = "POST", []string{"Idempotency-Key", "same-key"}
+				}
+				mu.Lock()
+				now := gen
+				mu.Unlock()
+				r, body := call(e.t, e, method, "/proxy/"+slug+"/q", tok, hdr...)
+				if r.StatusCode != 200 || !strings.Contains(body, fmt.Sprintf(`"gen":%d}`, now)) {
+					t.Fatalf("%s got an answer written before the current service (gen %d, cache %q, replay %q): %d %s", method, now,
+						r.Header.Get("X-Acnologia-Cache"), r.Header.Get("Idempotent-Replayed"), r.StatusCode, body)
+				}
+			}
+		}
+	}))
 }
