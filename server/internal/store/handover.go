@@ -160,22 +160,37 @@ func scanHandover(row interface{ Scan(...any) error }) (*Handover, error) {
 // RecordHandover notes that a key was delivered or renewed. first is true
 // when the receiver did not hold it before: a new record, or one whose key
 // was wiped since, so callers audit deliveries and not every renewal.
+//
+// A live record's valid_until only moves later. Two syncs can overlap, and
+// the older one's answer may be recorded last while the receiver holds the
+// newer one's lease; the record must never end before what the receiver
+// holds.
 func (s *Store) RecordHandover(ctx context.Context, shareID, peerID string, r HandoverRecord) (first bool, err error) {
 	t := now()
-	var wiped sql.NullInt64
-	err = s.DB.QueryRowContext(ctx, `SELECT wiped_at FROM share_handovers WHERE share_id=? AND key_id=?`, shareID, r.KeyID).Scan(&wiped)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		_, err = s.DB.ExecContext(ctx, `INSERT INTO share_handovers(share_id,key_id,peer_id,service,provider,label,handed_at,renewed_at,valid_until)
-			VALUES(?,?,?,?,?,?,?,?,?)`, shareID, r.KeyID, peerID, r.Service, r.Provider, r.Label, t, t, r.ValidUntil.Unix())
-		return err == nil, err
-	case err != nil:
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
 		return false, err
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE share_handovers SET peer_id=?, service=?, provider=?, label=?, renewed_at=?, valid_until=?,
-		handed_at=CASE WHEN wiped_at IS NULL THEN handed_at ELSE ? END, wiped_at=NULL, wipe_reason='' WHERE share_id=? AND key_id=?`,
-		peerID, r.Service, r.Provider, r.Label, t, r.ValidUntil.Unix(), t, shareID, r.KeyID)
-	return wiped.Valid, err
+	defer tx.Rollback()
+	var wiped sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT wiped_at FROM share_handovers WHERE share_id=? AND key_id=?`, shareID, r.KeyID).Scan(&wiped)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		first = true
+	case err != nil:
+		return false, err
+	default:
+		first = wiped.Valid
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO share_handovers(share_id,key_id,peer_id,service,provider,label,handed_at,renewed_at,valid_until)
+		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(share_id,key_id) DO UPDATE SET peer_id=excluded.peer_id, service=excluded.service,
+		provider=excluded.provider, label=excluded.label, renewed_at=excluded.renewed_at,
+		valid_until=CASE WHEN wiped_at IS NULL THEN MAX(valid_until, excluded.valid_until) ELSE excluded.valid_until END,
+		handed_at=CASE WHEN wiped_at IS NULL THEN handed_at ELSE excluded.handed_at END, wiped_at=NULL, wipe_reason=''`,
+		shareID, r.KeyID, peerID, r.Service, r.Provider, r.Label, t, t, r.ValidUntil.Unix()); err != nil {
+		return false, err
+	}
+	return first, tx.Commit()
 }
 
 // ListHandovers returns a share's exposure records, by key id.
@@ -342,28 +357,68 @@ func (s *Store) ServiceHasLocalKeys(ctx context.Context, serviceID int64) (bool,
 	return n > 0, err
 }
 
-// HandoverKeys returns the keys handed over through a link.
+// ServiceHasHandedOverKeys reports whether a service holds a key another
+// server handed over, trashed keys included.
+func (s *Store) ServiceHasHandedOverKeys(ctx context.Context, serviceID int64) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM keys WHERE service_id=? AND peer_link_id IS NOT NULL`, serviceID).Scan(&n)
+	return n > 0, err
+}
+
+// HandoverKeys returns the keys handed over through a link, outside the
+// trash.
 func (s *Store) HandoverKeys(ctx context.Context, linkID int64) ([]*Key, error) {
 	return s.queryKeys(ctx, `WHERE peer_link_id=? ORDER BY id`, linkID)
 }
 
+// The reads below take handed over keys from the keys table itself, the
+// trash included: a handed over key must go when its link or lease ends
+// wherever it sits.
+
+// AllHandoverKeys returns every key handed over through a link.
+func (s *Store) AllHandoverKeys(ctx context.Context, linkID int64) ([]*Key, error) {
+	return s.queryAnyKeys(ctx, `WHERE peer_link_id=? ORDER BY id`, linkID)
+}
+
+// TrashedHandoverKeys returns the keys handed over through a link that sit
+// in the trash.
+func (s *Store) TrashedHandoverKeys(ctx context.Context, linkID int64) ([]*Key, error) {
+	return s.queryAnyKeys(ctx, `WHERE peer_link_id=? AND deleted_at IS NOT NULL ORDER BY id`, linkID)
+}
+
 // ExpiredHandoverKeys returns handed over keys whose lease ended at t.
 func (s *Store) ExpiredHandoverKeys(ctx context.Context, t time.Time) ([]*Key, error) {
-	return s.queryKeys(ctx, `WHERE peer_link_id IS NOT NULL AND (peer_valid_until IS NULL OR peer_valid_until<=?) ORDER BY id`, t.Unix())
+	return s.queryAnyKeys(ctx, `WHERE peer_link_id IS NOT NULL AND (peer_valid_until IS NULL OR peer_valid_until<=?) ORDER BY id`, t.Unix())
+}
+
+// queryAnyKeys is queryKeys over every key, the trash included.
+func (s *Store) queryAnyKeys(ctx context.Context, where string, args ...any) ([]*Key, error) {
+	rows, err := s.rd.QueryContext(ctx, `SELECT `+keyCols+` FROM keys `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanKeys(rows)
+	if err != nil {
+		return nil, err
+	}
+	return out, s.attachApps(ctx, out)
 }
 
 // RenewHandoverKey moves a handed over key's lease end, and replaces its
-// secret when the owner sent a different one (secretEnc not nil).
+// secret when the owner sent a different one (secretEnc not nil). A new
+// secret clears the key's errors, but a key a person disabled, or the
+// provider banned, stays so: the owner rotating it is no person's say here.
 func (s *Store) RenewHandoverKey(ctx context.Context, id int64, validUntil time.Time, secretEnc []byte, fp, hint string) error {
 	if secretEnc != nil {
-		_, err := s.DB.ExecContext(ctx, `UPDATE keys SET peer_valid_until=?, secret_enc=?, secret_fp=?, hint=?, status='active', consecutive_fails=0,
-			cooldown_until=NULL, last_error='' WHERE id=? AND peer_link_id IS NOT NULL`, validUntil.Unix(), secretEnc, fp, hint, id)
+		_, err := s.DB.ExecContext(ctx, `UPDATE keys SET peer_valid_until=?, secret_enc=?, secret_fp=?, hint=?,
+			status=CASE WHEN status IN ('disabled','banned') THEN status ELSE 'active' END, consecutive_fails=0,
+			cooldown_until=NULL, last_error='' WHERE id=? AND peer_link_id IS NOT NULL AND deleted_at IS NULL`, validUntil.Unix(), secretEnc, fp, hint, id)
 		if err == nil {
 			s.keysChanged()
 		}
 		return err
 	}
-	_, err := s.DB.ExecContext(ctx, `UPDATE keys SET peer_valid_until=? WHERE id=? AND peer_link_id IS NOT NULL`, validUntil.Unix(), id)
+	_, err := s.DB.ExecContext(ctx, `UPDATE keys SET peer_valid_until=? WHERE id=? AND peer_link_id IS NOT NULL AND deleted_at IS NULL`, validUntil.Unix(), id)
 	return err
 }
 
@@ -379,6 +434,19 @@ func (s *Store) WipeKeys(ctx context.Context, ids []int64) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	n, err := wipeKeysTx(ctx, tx, ids)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	s.keysChanged()
+	return n, nil
+}
+
+// wipeKeysTx is WipeKeys inside the caller's transaction.
+func wipeKeysTx(ctx context.Context, tx *sql.Tx, ids []int64) (int, error) {
 	n := 0
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx, `UPDATE keys SET secret_enc=zeroblob(length(secret_enc)), hint='', secret_fp='wiped:'||id WHERE id=?`, id); err != nil {
@@ -395,10 +463,6 @@ func (s *Store) WipeKeys(ctx context.Context, ids []int64) (int, error) {
 			n++
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	s.keysChanged()
 	return n, nil
 }
 

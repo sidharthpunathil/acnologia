@@ -353,6 +353,7 @@ var migrations = []migration{
 	{"idempotency by app", migrateIdempotencyByApp},               // version 6
 	{"key quota dead ends", migrateKeyQuotaDeadEnds},              // version 7
 	{"lease wire secret", migrateLeaseWireSecret},                 // version 8
+	{"peer paused keys", migratePeerPausedKeys},                   // version 9
 }
 
 // migrateElevenLabsSequential moves ElevenLabs services still on the old

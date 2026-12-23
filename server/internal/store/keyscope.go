@@ -117,8 +117,10 @@ func ResolveScope(sc *KeyScope, keys []*Key, appID int64, includeHidden bool) Sc
 // handed over key cannot be taken back, so in count mode a key that leaves
 // rotation does not free its place: the share keeps up to N of the keys it
 // was ever given (given), and gets a new key only while fewer than N of
-// those still exist. Deleting a key frees its place.
-func ResolveHandoverScope(sc *KeyScope, keys []*Key, appID int64, includeHidden bool, given map[int64]bool) ScopeResult {
+// those still exist. A key in the trash still exists (trashed holds the
+// service's trashed key ids): a restore would bring it back next to its
+// replacement. Only deleting a key for good frees its place.
+func ResolveHandoverScope(sc *KeyScope, keys []*Key, appID int64, includeHidden bool, given map[int64]bool, trashed []int64) ScopeResult {
 	if sc.IsAll() || sc.Mode != ScopeCount {
 		return ResolveScope(sc, keys, appID, includeHidden)
 	}
@@ -127,6 +129,11 @@ func ResolveHandoverScope(sc *KeyScope, keys []*Key, appID int64, includeHidden 
 	held := 0
 	for _, k := range keys {
 		if given[k.ID] {
+			held++
+		}
+	}
+	for _, id := range trashed {
+		if given[id] {
 			held++
 		}
 	}
@@ -241,4 +248,22 @@ func (s *Store) AppKeyScope(ctx context.Context, appID int64, serviceSlug string
 		return nil, nil
 	}
 	return &sc, nil
+}
+
+// TrashedKeyIDs returns the ids of a service's keys in the trash.
+func (s *Store) TrashedKeyIDs(ctx context.Context, serviceID int64) ([]int64, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM keys WHERE service_id=? AND deleted_at IS NOT NULL ORDER BY id`, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }

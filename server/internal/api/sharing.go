@@ -164,6 +164,9 @@ func (s *Server) applyShareInput(r *http.Request, in shareInput, sh *store.Share
 			if sv.Provider == providers.PeerSlug || sv.PeerLinkID != nil {
 				return "service " + slug + " comes from another server and cannot be shared onward"
 			}
+			if handed, err := s.Store.ServiceHasHandedOverKeys(r.Context(), sv.ID); err != nil || handed {
+				return "service " + slug + " holds keys another server handed over and cannot be shared onward"
+			}
 			sh.Services = append(sh.Services, slug)
 		}
 	}

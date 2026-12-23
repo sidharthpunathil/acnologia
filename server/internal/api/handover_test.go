@@ -690,8 +690,9 @@ func TestHandoverRefusesPhraseSecrets(t *testing.T) {
 
 // TestHandoverCountScopeSticky: a count scope of N never hands over more than
 // N distinct keys. A handed over key that leaves rotation keeps its place, so
-// a receiver cannot collect every key by getting each one marked invalid; the
-// owner frees the place by deleting the key.
+// a receiver cannot collect every key by getting each one marked invalid, or
+// by the owner trashing one and restoring it; the owner frees the place by
+// deleting the key for good.
 func TestHandoverCountScopeSticky(t *testing.T) {
 	a, b := newEnv(t), newEnv(t)
 	ks := a.addKeys(map[string]any{"secret": "ownerkey1-handover", "priority": 1}, map[string]any{"secret": "ownerkey2-handover", "priority": 2})
@@ -711,7 +712,16 @@ func TestHandoverCountScopeSticky(t *testing.T) {
 			t.Fatal("second key handed over past the count scope")
 		}
 	}
-	a.do(a.super, "DELETE", "/api/admin/keys/"+itoa(int(ks[0].ID)), nil, 200, nil)
+	var del map[string]any
+	a.do(a.super, "DELETE", "/api/admin/keys/"+itoa(int(ks[0].ID)), nil, 200, &del)
+	// In the trash the key still exists, and still holds its place.
+	b.syncLink(link.ID)
+	for _, k := range handedKeys(t, b, link.ID) {
+		if *k.PeerRemoteKeyID == ks[1].ID {
+			t.Fatal("second key handed over while the first sits in the trash")
+		}
+	}
+	a.do(a.super, "DELETE", "/api/admin/trash/"+del["restore_id"].(string), nil, 200, nil)
 	b.syncLink(link.ID)
 	held = handedKeys(t, b, link.ID)
 	if len(held) != 1 || *held[0].PeerRemoteKeyID != ks[1].ID {

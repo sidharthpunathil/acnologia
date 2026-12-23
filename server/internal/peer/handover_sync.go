@@ -70,10 +70,12 @@ func keyNames(keys []*store.Key) []string {
 	return out
 }
 
-// wipe deletes handed over keys of a link and reports it.
-func (y *Syncer) wipe(ctx context.Context, link *store.PeerLink, keys []*store.Key, reason string) int {
+// wipe deletes handed over keys of a link and reports it. It fails when
+// they could not be deleted, so callers that end a link can stop and leave
+// it as it was.
+func (y *Syncer) wipe(ctx context.Context, link *store.PeerLink, keys []*store.Key, reason string) (int, error) {
 	if len(keys) == 0 {
-		return 0
+		return 0, nil
 	}
 	ids := make([]int64, 0, len(keys))
 	for _, k := range keys {
@@ -82,17 +84,17 @@ func (y *Syncer) wipe(ctx context.Context, link *store.PeerLink, keys []*store.K
 	n, err := y.Store.WipeKeys(ctx, ids)
 	if err != nil {
 		slog.Error("could not delete handed over keys", "peer", link.PeerID, "err", err)
-		return 0
+		return 0, fmt.Errorf("could not delete the keys handed over by %s: %w", link.PeerName, err)
 	}
 	y.notify(ctx, HandoverEvent{Link: link, Kind: "wiped", Keys: keyNames(keys), Reason: reason})
-	return n
+	return n, nil
 }
 
-// wipeLink deletes every key handed over through a link.
-func (y *Syncer) wipeLink(ctx context.Context, link *store.PeerLink, reason string) int {
-	keys, err := y.Store.HandoverKeys(ctx, link.ID)
+// wipeLink deletes every key handed over through a link, trashed ones too.
+func (y *Syncer) wipeLink(ctx context.Context, link *store.PeerLink, reason string) (int, error) {
+	keys, err := y.Store.AllHandoverKeys(ctx, link.ID)
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	return y.wipe(ctx, link, keys, reason)
 }
@@ -114,7 +116,8 @@ func (y *Syncer) WipeExpired(ctx context.Context, now time.Time) int {
 		if err != nil {
 			link = &store.PeerLink{ID: id}
 		}
-		n += y.wipe(ctx, link, ks, WipeLeaseEnded)
+		c, _ := y.wipe(ctx, link, ks, WipeLeaseEnded)
+		n += c
 	}
 	return n
 }
@@ -124,7 +127,9 @@ func (y *Syncer) WipeExpired(ctx context.Context, now time.Time) int {
 // on the link, and whether to report usage to the owner afterwards.
 func (y *Syncer) applyHandover(ctx context.Context, link *store.PeerLink, status string, pre *handoverFetch) ([]string, bool) {
 	if status != LinkActive {
-		y.wipeLink(ctx, link, "share "+status+" by "+link.PeerName)
+		if _, err := y.wipeLink(ctx, link, "share "+status+" by "+link.PeerName); err != nil {
+			return []string{err.Error()}, false
+		}
 		return nil, false
 	}
 	if pre == nil {
@@ -133,7 +138,9 @@ func (y *Syncer) applyHandover(ctx context.Context, link *store.PeerLink, status
 	hk, err := pre.keys, pre.err
 	if err != nil {
 		if re := AsRemote(err); re != nil && re.ShareState() != "" {
-			y.wipeLink(ctx, link, "share "+re.ShareState()+" by "+link.PeerName)
+			if _, err := y.wipeLink(ctx, link, "share "+re.ShareState()+" by "+link.PeerName); err != nil {
+				return []string{err.Error()}, false
+			}
 			return nil, false
 		}
 		// Unreachable: keep the keys; their lease still ends them.
@@ -242,13 +249,20 @@ func (y *Syncer) applyHandover(ctx context.Context, link *store.PeerLink, status
 		}
 		received = append(received, label)
 	}
-	gone := []*store.Key{}
+	// A handed over key in the trash (from before trashing refused them)
+	// is never renewed or restored: it goes now.
+	gone, err := y.Store.TrashedHandoverKeys(ctx, link.ID)
+	if err != nil {
+		problems = append(problems, "handed over keys: "+err.Error())
+	}
 	for _, k := range held {
 		if k.PeerRemoteKeyID == nil || !sent[*k.PeerRemoteKeyID] {
 			gone = append(gone, k)
 		}
 	}
-	y.wipe(ctx, link, gone, WipeNotShared)
+	if _, err := y.wipe(ctx, link, gone, WipeNotShared); err != nil {
+		problems = append(problems, err.Error())
+	}
 	y.notify(ctx, HandoverEvent{Link: link, Kind: "received", Keys: received})
 	return problems, true
 }
@@ -450,7 +464,10 @@ func (y *Syncer) HandleRevoke(ctx context.Context, in RevokeRequest, now time.Ti
 	if !fresh {
 		return 0, ErrRevokeReplay
 	}
-	n := y.wipeLink(ctx, link, WipeRevokePush)
+	n, err := y.wipeLink(ctx, link, WipeRevokePush)
+	if err != nil {
+		return 0, err
+	}
 	if link.Status != LinkDisconnected {
 		if _, err := y.setStatus(ctx, link, LinkRevoked); err != nil {
 			return n, err
