@@ -198,10 +198,14 @@ func (c *cli) followEvents(q url.Values, after string) error {
 		select {
 		case <-sctx.Done():
 			return nil
-		case <-time.After(3 * time.Second):
+		case <-time.After(followRetry):
 		}
 	}
 }
+
+// followRetry is how long events --follow waits before it reconnects a
+// stream that ended. Tests shorten it.
+var followRetry = 3 * time.Second
 
 // readStream prints the events of one stream connection and returns the id
 // of the last one.
