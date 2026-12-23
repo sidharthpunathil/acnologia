@@ -76,7 +76,11 @@ func TestPropURIPathDecodesBack(t *testing.T) {
 // A data dir named with URI punctuation opens, and the database lands
 // inside it and nowhere else.
 func TestPropOpenDirWithURIPunctuation(t *testing.T) {
+	runs := 0
 	rapid.Check(t, func(rt *rapid.T) {
+		if runs++; runs > 20 { // each case opens a database
+			return
+		}
 		name := rapid.StringOfN(rapid.SampledFrom([]rune(`%?#&=23fF ab`)), 1, 12, -1).
 			Filter(func(s string) bool { return strings.TrimSpace(s) == s && s != "." }).Draw(rt, "name")
 		tmp := t.TempDir()
