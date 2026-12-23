@@ -649,7 +649,6 @@ func (s *Store) slugSet(ctx context.Context, q string, args ...any) (map[string]
 	return out, rows.Err()
 }
 
-// AISpendSince sums the ledger's cost for one feature since a time.
 // AISpendByRef is what the calls recorded under one ref (a refresh run)
 // since a time cost.
 func (s *Store) AISpendByRef(ctx context.Context, feature, ref string, since time.Time) (float64, error) {
@@ -658,6 +657,7 @@ func (s *Store) AISpendByRef(ctx context.Context, feature, ref string, since tim
 	return v, err
 }
 
+// AISpendSince sums the ledger's cost for one feature since a time.
 func (s *Store) AISpendSince(ctx context.Context, feature string, since time.Time) (float64, error) {
 	var v float64
 	err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(cost_usd),0) FROM ai_usage WHERE feature=? AND ts>=?`, feature, since.Unix()).Scan(&v)
