@@ -57,10 +57,12 @@ type ProviderVersion struct {
 	Source    string    `json:"source"`
 }
 
-const providerCols = `p.slug, p.name, p.category, p.description, p.website, p.docs_url, p.color, p.status, p.builtin, p.source,
-p.version, p.spec, p.created_at, p.updated_at, p.logo IS NOT NULL, p.logo_rev,
+const providerCols = providerBaseCols + `,
 (SELECT COUNT(*) FROM services s WHERE s.provider=p.slug AND s.deleted_at IS NULL),
 (SELECT COUNT(*) FROM keys k JOIN services s ON s.id=k.service_id WHERE s.provider=p.slug AND k.hidden=0 AND k.deleted_at IS NULL AND s.deleted_at IS NULL)`
+
+const providerBaseCols = `p.slug, p.name, p.category, p.description, p.website, p.docs_url, p.color, p.status, p.builtin, p.source,
+p.version, p.spec, p.created_at, p.updated_at, p.logo IS NOT NULL, p.logo_rev`
 
 func scanProvider(row interface{ Scan(...any) error }) (*Provider, error) {
 	var p Provider
@@ -82,7 +84,19 @@ func scanProvider(row interface{ Scan(...any) error }) (*Provider, error) {
 }
 
 func (s *Store) ListProviders(ctx context.Context) ([]*Provider, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+providerCols+` FROM providers p ORDER BY p.builtin DESC, p.name`)
+	return s.listProviders(ctx, providerCols)
+}
+
+// ListProviderSpecs is ListProviders without ServicesCount and KeysCount
+// (both 0), for callers that only need the specs, such as the catalog at
+// start. The two counts are subqueries per provider over services and keys,
+// which on a pool of a thousand keys cost more than the rest of the list.
+func (s *Store) ListProviderSpecs(ctx context.Context) ([]*Provider, error) {
+	return s.listProviders(ctx, providerBaseCols+`, 0, 0`)
+}
+
+func (s *Store) listProviders(ctx context.Context, cols string) ([]*Provider, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM providers p ORDER BY p.builtin DESC, p.name`)
 	if err != nil {
 		return nil, err
 	}

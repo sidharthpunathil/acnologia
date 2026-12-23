@@ -321,26 +321,36 @@ func (c *Catalog) Delete(ctx context.Context, slug string) error {
 
 // Boot seeds built-in providers on first run and loads every spec.
 func (c *Catalog) Boot(ctx context.Context) error {
+	// One query for every stored provider instead of several per built-in:
+	// each statement on SQLite pays for its own read lock, which was most
+	// of a restart's Boot.
+	stored, err := c.Store.ListProviderSpecs(ctx)
+	if err != nil {
+		return err
+	}
+	bySlug := make(map[string]*store.Provider, len(stored))
+	for _, p := range stored {
+		bySlug[p.Slug] = p
+	}
 	for _, b := range providers.Builtins() {
-		if cur, err := c.Store.GetProvider(ctx, b.Slug); err == nil {
-			c.backfillOffers(ctx, cur, b)
-			c.backfillTokenPrices(ctx, cur, b)
-			c.backfillGuide(ctx, b)
-			c.backfillAffinity(ctx, b)
+		if cur, ok := bySlug[b.Slug]; ok {
+			c.backfillStored(ctx, cur, b)
 			// Already seeded: only fill in a logo that is still missing, so
-			// existing installs get logos added in newer releases.
-			_, cur, lerr := c.Store.ProviderLogo(ctx, b.Slug)
-			// The peer provider first shipped a drawn SVG; it now uses
-			// Acnologia's own mark.
-			stale := lerr == nil && b.Slug == providers.PeerSlug && cur == "image/svg+xml"
-			if errors.Is(lerr, store.ErrNotFound) || stale {
+			// existing installs get logos added in newer releases. The peer
+			// provider first shipped a drawn SVG; it now uses Acnologia's own
+			// mark, so only its stored type is read.
+			missing, stale := !cur.HasLogo, false
+			if !missing && b.Slug == providers.PeerSlug {
+				_, mime, lerr := c.Store.ProviderLogo(ctx, b.Slug)
+				missing = errors.Is(lerr, store.ErrNotFound)
+				stale = lerr == nil && mime == "image/svg+xml"
+			}
+			if missing || stale {
 				if data, mime := providers.SeedLogo(b.Slug); data != nil {
 					_ = c.Store.SetProviderLogo(ctx, b.Slug, data, mime)
 				}
 			}
 			continue
-		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
 		}
 		spec, _ := json.Marshal(b.Spec)
 		p := &store.Provider{Slug: b.Slug, Name: b.Name, Category: b.Category, Description: b.Description, Website: b.Website,
@@ -361,34 +371,73 @@ func (c *Catalog) Boot(ctx context.Context) error {
 	return c.LoadAll(ctx)
 }
 
+// backfillStored runs the backfills on a stored built-in provider. Each one
+// sees the provider as the one before it left it: it is read again only
+// after a backfill wrote, which on most starts none does.
+// The stored spec's top level is parsed once and shared by every check.
+func (c *Catalog) backfillStored(ctx context.Context, cur *store.Provider, b providers.Builtin) {
+	top := parseSpecTop(cur.Spec)
+	wrote := c.backfillOffers(ctx, cur, top, b)
+	// The token prices check the version the start began with, as before.
+	if c.backfillTokenPrices(ctx, cur, top, b) {
+		wrote = true
+	}
+	reread := func() bool {
+		p, err := c.Store.GetProvider(ctx, b.Slug)
+		if err != nil {
+			return false
+		}
+		cur, top = p, parseSpecTop(p.Spec)
+		return true
+	}
+	if wrote && !reread() {
+		return
+	}
+	if c.backfillGuideOn(ctx, cur, top, b) && !reread() {
+		return
+	}
+	c.backfillAffinityOn(ctx, cur, top, b)
+}
+
+// specTop is a stored spec's top level. The backfills only read it; one
+// that adds a field writes to a copy. nil means the spec is unreadable.
+type specTop map[string]json.RawMessage
+
+func parseSpecTop(spec []byte) specTop {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(spec, &raw) != nil {
+		return nil
+	}
+	return raw
+}
+
 // backfillOffers gives a built-in provider seeded by an older release the
 // offers this release ships, but only while nobody has edited it (version 1),
 // so an operator's own spec is never overwritten.
-func (c *Catalog) backfillOffers(ctx context.Context, cur *store.Provider, b providers.Builtin) {
-	if !cur.Builtin || cur.Version != 1 || len(b.Spec.Offers) == 0 {
-		return
+func (c *Catalog) backfillOffers(ctx context.Context, cur *store.Provider, top specTop, b providers.Builtin) bool {
+	if !cur.Builtin || cur.Version != 1 || len(b.Spec.Offers) == 0 || top == nil {
+		return false
 	}
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(cur.Spec, &raw) != nil {
-		return
+	if _, ok := top["offers"]; ok {
+		return false
 	}
-	if _, ok := raw["offers"]; ok {
-		return
-	}
+	raw := maps.Clone(top)
 	offers, err := json.Marshal(b.Spec.Offers)
 	if err != nil {
-		return
+		return false
 	}
 	raw["offers"] = offers
 	spec, err := json.Marshal(raw)
 	if err != nil {
-		return
+		return false
 	}
 	next := *cur
 	next.Spec = spec
 	if _, err := c.Store.SaveProvider(ctx, &next, "system", "built-in offers added"); err != nil {
 		slog.Warn("could not add offers to built-in provider", "slug", cur.Slug, "err", err)
+		return false
 	}
+	return true
 }
 
 // guideAddedNote labels the version that gave a built-in provider its guide.
@@ -403,40 +452,46 @@ func (c *Catalog) backfillGuide(ctx context.Context, b providers.Builtin) {
 	if b.Spec.Guide == nil {
 		return
 	}
-	cur, err := c.Store.GetProvider(ctx, b.Slug)
-	if err != nil || !cur.Builtin {
-		return
+	if cur, err := c.Store.GetProvider(ctx, b.Slug); err == nil {
+		c.backfillGuideOn(ctx, cur, parseSpecTop(cur.Spec), b)
 	}
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(cur.Spec, &raw) != nil {
-		return
+}
+
+// backfillGuideOn is backfillGuide on the stored provider cur. It reports
+// whether it wrote a new version.
+func (c *Catalog) backfillGuideOn(ctx context.Context, cur *store.Provider, top specTop, b providers.Builtin) bool {
+	if b.Spec.Guide == nil || !cur.Builtin || top == nil {
+		return false
 	}
-	if g, ok := raw["guide"]; ok && string(g) != "null" {
-		return
+	if g, ok := top["guide"]; ok && string(g) != "null" {
+		return false
 	}
 	vs, err := c.Store.ProviderVersions(ctx, b.Slug)
 	if err != nil {
-		return
+		return false
 	}
 	for _, v := range vs {
 		if v.Note == guideAddedNote {
-			return
+			return false
 		}
 	}
 	guide, err := json.Marshal(b.Spec.Guide)
 	if err != nil {
-		return
+		return false
 	}
+	raw := maps.Clone(top)
 	raw["guide"] = guide
 	spec, err := json.Marshal(raw)
 	if err != nil {
-		return
+		return false
 	}
 	next := *cur
 	next.Spec = spec
 	if _, err := c.Store.SaveProvider(ctx, &next, "system", guideAddedNote); err != nil {
 		slog.Warn("could not add a guide to built-in provider", "slug", cur.Slug, "err", err)
+		return false
 	}
+	return true
 }
 
 // LoadAll installs every stored spec. A spec is validated as on publish
@@ -444,7 +499,7 @@ func (c *Catalog) backfillGuide(ctx context.Context, b providers.Builtin) {
 // a negative price) is left out, so the provider runs on the standard rules
 // with no offers until it is fixed and published again.
 func (c *Catalog) LoadAll(ctx context.Context) error {
-	ps, err := c.Store.ListProviders(ctx)
+	ps, err := c.Store.ListProviderSpecs(ctx)
 	if err != nil {
 		return err
 	}
