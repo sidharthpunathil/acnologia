@@ -14,14 +14,23 @@ WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
+ARG TARGETOS TARGETARCH
+# Compile every package now, against the repository's copies of the docs
+# and the dashboard placeholder, while the web stage builds the dashboard:
+# BuildKit runs the two stages side by side. The final build below then only
+# recompiles the three packages that embed files and links, and a change to
+# web/ or docs/ alone reuses this layer. No cache mounts: Railway refuses
+# ids it did not name, and this layer is in the registry cache anyway.
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /dev/null ./cmd/acnologia
 COPY --from=web /src/server/internal/webui/dist ./internal/webui/dist
 COPY docs/llms.txt ./internal/llmstxt/llms.txt
 COPY docs/llms-full.txt ./internal/llmstxt/llms-full.txt
 COPY README.md ./internal/docsmd/files/overview.md
 COPY docs/architecture.md docs/flows.md docs/security.md docs/configuration.md docs/api.md docs/cli.md docs/sdks.md docs/providers.md docs/development.md docs/deploy.md docs/deploy-railway.md docs/deploy-vps.md docs/mcp-oauth.md docs/oauth-credentials.md docs/errors.md ./internal/docsmd/files/
 COPY docs/screenshots/*.png docs/brand/logo.png ./internal/docsmd/assets/
+# VERSION changes on every build, so it is declared only here: declared above,
+# it would invalidate the compile layer too.
 ARG VERSION=docker
-ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /acnologia ./cmd/acnologia \
     && mkdir -p /data-empty
 
