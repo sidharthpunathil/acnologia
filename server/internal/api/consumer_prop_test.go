@@ -407,7 +407,6 @@ func TestPropLeaseGateNoSecret(t *testing.T) {
 	}
 	hiddenID := plain("hiddensvc", "hidden-secret-0001", true)
 	plain("open", "open-secret-0001", false)
-	secrets := []string{"ownerkey1-gate-proxyonly", "handed-secret-0001", "hidden-secret-0001"}
 	n := 0
 	rapid.Check(t, propBudget(40, func(t *rapid.T) {
 		n++
@@ -433,14 +432,20 @@ func TestPropLeaseGateNoSecret(t *testing.T) {
 		if readOnly {
 			tok = b.newAppToken(appID, map[string]any{"name": "ro", "read_only": true}).Token
 		}
-		// The only way a secret may come back: an ordinary key, to a token
-		// and app that may lease it.
-		mayLease := target == "open" && mode != "proxy" && !readOnly && allowed
+		// The only ways a secret may come back: an ordinary key, or a hidden
+		// key to an app a superadmin cleared behind a trusted target, to a
+		// token and app that may lease.
+		canLease := mode != "proxy" && !readOnly && allowed
+		mayLease := canLease && target == "open"
+		hiddenOK := canLease && target == "hiddensvc" && leaseHidden && trusted
 		check := func(what string, code int, resp string) {
-			for _, s := range secrets {
+			for _, s := range []string{"ownerkey1-gate-proxyonly", "handed-secret-0001"} {
 				if strings.Contains(resp, s) {
-					t.Fatalf("%s on %s handed out a proxy only or hidden secret: %d %s", what, target, code, resp)
+					t.Fatalf("%s on %s handed out a proxy only secret: %d %s", what, target, code, resp)
 				}
+			}
+			if !hiddenOK && strings.Contains(resp, "hidden-secret-0001") {
+				t.Fatalf("%s on %s handed out a hidden secret without its grant: %d %s", what, target, code, resp)
 			}
 			if !mayLease && strings.Contains(resp, "open-secret-0001") {
 				t.Fatalf("%s handed out a secret it may not: %d %s", what, code, resp)
@@ -452,7 +457,7 @@ func TestPropLeaseGateNoSecret(t *testing.T) {
 		res := m.call("tools/call", map[string]any{"name": "acnologia_get_key", "arguments": map[string]any{"service": target}})
 		check("get_key", 0, fmt.Sprint(res))
 		var leases int
-		_ = b.st.DB.QueryRow(`SELECT COUNT(*) FROM leases WHERE app_id=? AND service_id<>(SELECT id FROM services WHERE slug='open')`, appID).Scan(&leases)
+		_ = b.st.DB.QueryRow(`SELECT COUNT(*) FROM leases WHERE app_id=? AND service_id NOT IN (SELECT id FROM services WHERE slug='open' OR (slug='hiddensvc' AND ?))`, appID, hiddenOK).Scan(&leases)
 		if leases != 0 {
 			t.Fatalf("%d leases on a service the app may not lease from", leases)
 		}
