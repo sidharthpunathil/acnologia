@@ -306,20 +306,15 @@ func (t *turnState) view() map[string]any {
 	return map[string]any{"active": true, "step": t.step, "started_at": t.started, "steered": len(t.inbox)}
 }
 
-// chatTurns maps a thread id to its running turn.
-var chatTurns sync.Map
-
-// chatTokens holds one time app tokens by thread until the owner's next
-// request picks them up. They are never stored.
-var chatTokens sync.Map // thread id -> *tokenBox
-
+// tokenBox holds a thread's one time app tokens (Server.chatTokens) until
+// the owner's next request picks them up. They are never stored.
 type tokenBox struct {
 	mu sync.Mutex
 	m  map[string]string
 }
 
-func putToken(thread int64, itemID, tok string) {
-	v, _ := chatTokens.LoadOrStore(thread, &tokenBox{m: map[string]string{}})
+func (s *Server) putToken(thread int64, itemID, tok string) {
+	v, _ := s.chatTokens.LoadOrStore(thread, &tokenBox{m: map[string]string{}})
 	b := v.(*tokenBox)
 	b.mu.Lock()
 	b.m[itemID] = tok
@@ -327,8 +322,8 @@ func putToken(thread int64, itemID, tok string) {
 }
 
 // takeTokens hands out the waiting tokens of a thread once.
-func takeTokens(thread int64) map[string]string {
-	v, ok := chatTokens.LoadAndDelete(thread)
+func (s *Server) takeTokens(thread int64) map[string]string {
+	v, ok := s.chatTokens.LoadAndDelete(thread)
 	if !ok {
 		return nil
 	}
@@ -352,8 +347,8 @@ func withTokens(items []chatItem, toks map[string]string) []chatItem {
 	return out
 }
 
-func turnView(thread int64) map[string]any {
-	if v, ok := chatTurns.Load(thread); ok {
+func (s *Server) turnView(thread int64) map[string]any {
+	if v, ok := s.chatTurns.Load(thread); ok {
 		return v.(*turnState).view()
 	}
 	return map[string]any{"active": false}
@@ -385,11 +380,9 @@ func (s *Server) sealChat(d *chatData) ([]byte, error) {
 	return s.Pool.Box.Encrypt(string(b))
 }
 
-// chatLocks serializes requests per thread.
-var chatLocks sync.Map
-
-func lockThread(id int64) (func(), bool) {
-	m, _ := chatLocks.LoadOrStore(id, &sync.Mutex{})
+// lockThread serializes requests per thread (Server.chatLocks).
+func (s *Server) lockThread(id int64) (func(), bool) {
+	m, _ := s.chatLocks.LoadOrStore(id, &sync.Mutex{})
 	mu := m.(*sync.Mutex)
 	if !mu.TryLock() {
 		return nil, false
@@ -432,7 +425,7 @@ func (s *Server) chatGet(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"thread": t, "items": withTokens(d.Items, takeTokens(id)), "turn": turnView(id)})
+	writeJSON(w, 200, map[string]any{"thread": t, "items": withTokens(d.Items, s.takeTokens(id)), "turn": s.turnView(id)})
 }
 
 func (s *Server) chatDelete(w http.ResponseWriter, r *http.Request) {
@@ -446,10 +439,10 @@ func (s *Server) chatDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// The vault lived in the thread row and is gone with it; stop a running
 	// turn so it cannot write the thread back.
-	if v, ok := chatTurns.Load(id); ok {
+	if v, ok := s.chatTurns.Load(id); ok {
 		v.(*turnState).cancel()
 	}
-	takeTokens(id)
+	s.takeTokens(id)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -582,12 +575,12 @@ func (s *Server) chatSteer(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	v, ok := chatTurns.Load(id)
+	v, ok := s.chatTurns.Load(id)
 	if !ok || !v.(*turnState).push(steerMsg{text: text, images: images}) {
 		writeErr(w, 409, "not_running", "this chat is not working on anything; send the message normally")
 		return
 	}
-	writeJSON(w, 202, map[string]any{"ok": true, "turn": turnView(id)})
+	writeJSON(w, 202, map[string]any{"ok": true, "turn": s.turnView(id)})
 }
 
 func (s *Server) chatConfirm(w http.ResponseWriter, r *http.Request) {
@@ -656,7 +649,7 @@ func (s *Server) chatTurn(w http.ResponseWriter, r *http.Request, apply func(cs 
 		writeErr(w, 503, "ai_disabled", agent.ErrDisabled.Error())
 		return
 	}
-	unlock, ok := lockThread(id)
+	unlock, ok := s.lockThread(id)
 	if !ok {
 		writeErr(w, 409, "busy", "this chat is still answering the previous message")
 		return
@@ -692,10 +685,10 @@ func (s *Server) chatTurn(w http.ResponseWriter, r *http.Request, apply func(cs 
 		s.turnReply(w, cs, t, true)
 		return
 	}
-	chatTurns.Store(id, ts)
+	s.chatTurns.Store(id, ts)
 	go func() {
 		defer func() {
-			chatTurns.CompareAndDelete(id, ts)
+			s.chatTurns.CompareAndDelete(id, ts)
 			cancel()
 			unlock()
 			close(ts.done)
@@ -739,11 +732,11 @@ func (s *Server) turnReply(w http.ResponseWriter, cs *chatSession, t *store.Chat
 			writeStoreErr(w, err)
 			return
 		}
-		all := withTokens(d.Items, takeTokens(cs.thread))
-		writeJSON(w, 200, map[string]any{"thread": t, "items": all, "all": all, "turn": turnView(cs.thread)})
+		all := withTokens(d.Items, s.takeTokens(cs.thread))
+		writeJSON(w, 200, map[string]any{"thread": t, "items": all, "all": all, "turn": s.turnView(cs.thread)})
 		return
 	}
-	toks := takeTokens(cs.thread)
+	toks := s.takeTokens(cs.thread)
 	fresh := []chatItem{}
 	for _, it := range cs.data.Items {
 		if cs.newIDs[it.ID] {
@@ -1142,7 +1135,7 @@ func (cs *chatSession) runTool(t *chatTool, in map[string]any, raw json.RawMessa
 		Summary: out.Summary, Detail: crypto.Truncate(out.Model, 4000), Link: out.Link, Card: out.Card, Entities: out.Entities,
 		Logos: cs.askLogos(out.Logos)})
 	if out.Secret != "" {
-		putToken(cs.thread, itemID, out.Secret)
+		cs.s.putToken(cs.thread, itemID, out.Secret)
 	}
 	_ = cs.save()
 	return out
@@ -1261,7 +1254,7 @@ func (s *Server) chatStop(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	if v, ok := chatTurns.Load(id); ok {
+	if v, ok := s.chatTurns.Load(id); ok {
 		ts := v.(*turnState)
 		for _, run := range ts.stop() {
 			if err := s.Agent.Cancel(r.Context(), run); err != nil {

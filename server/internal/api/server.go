@@ -64,6 +64,12 @@ type Server struct {
 	// admitted counts each app's admitted requests not yet in its usage
 	// (proxy_extras.go), keyed by app id.
 	admitted sync.Map
+	// The Assistant's state in memory, keyed by thread id (assistant.go):
+	// the running turns, the one time app tokens waiting for their owner,
+	// and the locks that serialize a thread's requests.
+	chatTurns  sync.Map // thread id -> *turnState
+	chatTokens sync.Map // thread id -> *tokenBox
+	chatLocks  sync.Map // thread id -> *sync.Mutex
 	// bodies counts the proxied request bodies held in memory (proxy_body.go).
 	bodies bodyBudget
 	// devices holds pending CLI sign ins (clidevice.go).
