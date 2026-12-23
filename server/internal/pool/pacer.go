@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -135,24 +136,36 @@ func offerID(o *providers.Offer) string { return strings.ToLower(o.Name) }
 // offers, and if not, how long until a window frees up (0 when it waits on a
 // concurrency slot instead).
 func (p *pacer) check(keyID int64, a providers.Applied, now time.Time) (bool, time.Duration) {
+	return p.checkAll(keyID, []providers.Applied{a}, now)
+}
+
+// checkAll is check under several providers' offers at once: a borrowed
+// key is paced by its owner's provider as well as the picking service's.
+func (p *pacer) checkAll(keyID int64, as []providers.Applied, now time.Time) (bool, time.Duration) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.checkLocked(keyID, as, now)
+}
+
+func (p *pacer) checkLocked(keyID int64, as []providers.Applied, now time.Time) (bool, time.Duration) {
 	ok, wait := true, time.Duration(0)
-	for _, o := range a.All() {
-		for per, limit := range limitsOf(o) {
-			w := p.wins[winKey{keyID, offerID(o), per}]
-			if w == nil {
-				continue
-			}
-			w.advance(now)
-			if d := w.wait(now, limit); d > 0 {
-				ok = false
-				wait = max(wait, d)
+	for _, a := range as {
+		for _, o := range a.All() {
+			for per, limit := range limitsOf(o) {
+				w := p.wins[winKey{keyID, offerID(o), per}]
+				if w == nil {
+					continue
+				}
+				w.advance(now)
+				if d := w.wait(now, limit); d > 0 {
+					ok = false
+					wait = max(wait, d)
+				}
 			}
 		}
-	}
-	if s := a.Specific; s != nil && s.Concurrency > 0 && p.inflight[flightKey{keyID, offerID(s)}] >= s.Concurrency {
-		ok = false
+		if s := a.Specific; s != nil && s.Concurrency > 0 && p.inflight[flightKey{keyID, offerID(s)}] >= s.Concurrency {
+			ok = false
+		}
 	}
 	return ok, wait
 }
@@ -162,31 +175,62 @@ func (p *pacer) check(keyID int64, a providers.Applied, now time.Time) (bool, ti
 func (p *pacer) take(keyID int64, a providers.Applied, now time.Time) func() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, o := range a.All() {
-		for per := range limitsOf(o) {
-			k := winKey{keyID, offerID(o), per}
-			w := p.wins[k]
-			if w == nil {
-				w = newWindow(per)
-				p.wins[k] = w
+	return p.takeLocked(keyID, []providers.Applied{a}, now)
+}
+
+// tryTake takes the request under the offers only if checkAll passes, in
+// one step: picks of a borrowed key run under different service locks, so
+// a separate check could let both through. ok is false when it does not fit.
+func (p *pacer) tryTake(keyID int64, as []providers.Applied, now time.Time) (free func(), ok bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ok, _ := p.checkLocked(keyID, as, now); !ok {
+		return nil, false
+	}
+	return p.takeLocked(keyID, as, now), true
+}
+
+// takeLocked counts the request once in each window and endpoint slot, even
+// when two of the offers share one (same name and window).
+func (p *pacer) takeLocked(keyID int64, as []providers.Applied, now time.Time) func() {
+	var counted []winKey
+	var flights []flightKey
+	for _, a := range as {
+		for _, o := range a.All() {
+			for per := range limitsOf(o) {
+				k := winKey{keyID, offerID(o), per}
+				if slices.Contains(counted, k) {
+					continue
+				}
+				counted = append(counted, k)
+				w := p.wins[k]
+				if w == nil {
+					w = newWindow(per)
+					p.wins[k] = w
+				}
+				w.advance(now)
+				w.ring[w.head%int64(len(w.ring))]++
 			}
-			w.advance(now)
-			w.ring[w.head%int64(len(w.ring))]++
+		}
+		if s := a.Specific; s != nil && s.Concurrency > 0 {
+			if fk := (flightKey{keyID, offerID(s)}); !slices.Contains(flights, fk) {
+				flights = append(flights, fk)
+				p.inflight[fk]++
+			}
 		}
 	}
-	s := a.Specific
-	if s == nil || s.Concurrency <= 0 {
+	if len(flights) == 0 {
 		return nil
 	}
-	fk := flightKey{keyID, offerID(s)}
-	p.inflight[fk]++
 	return func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.inflight[fk] > 1 {
-			p.inflight[fk]--
-		} else {
-			delete(p.inflight, fk)
+		for _, fk := range flights {
+			if p.inflight[fk] > 1 {
+				p.inflight[fk]--
+			} else {
+				delete(p.inflight, fk)
+			}
 		}
 	}
 }
