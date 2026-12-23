@@ -1000,3 +1000,152 @@ class AcnologiaHTTPTest < Minitest::Test
     assert_equal "paused", e.share_status
   end
 end
+
+# Captures the read timeout Client#net_http sets, and answers without a
+# network, while Thread.current[:acn_read_timeouts] is set.
+module ReadTimeoutCapture
+  FakeAnswer = Struct.new(:code, :body) do
+    def each_header; end
+  end
+
+  def request(req, *rest, &blk)
+    seen = Thread.current[:acn_read_timeouts]
+    return super unless seen
+
+    seen << read_timeout
+    FakeAnswer.new("200", "{}")
+  end
+end
+Net::HTTP.prepend(ReadTimeoutCapture)
+
+# Property tests for past fixes: each draws many cases from a seeded
+# generator, so a failure names the seed that reproduces it.
+class AcnologiaPropertyTest < Minitest::Test
+  RUNS = 300
+
+  def setup
+    @srv = FakeServer.new
+    @acn = Acnologia::Client.new("http://acnologia.test/", "acn_x", transport: @srv.method(:call))
+  end
+
+  def each_case
+    RUNS.times do |seed|
+      rnd = Random.new(seed)
+      begin
+        yield rnd
+      rescue Minitest::Assertion => e
+        raise e.class, "seed #{seed}: #{e.message}"
+      end
+    end
+  end
+
+  def secret_from(rnd)
+    chars = ["a", "Z", "0", "9", "-", "_", ".", "~", " ", "+", "/", "=", "&", "?", "%", ":", "@", "é", "日", "🙂"]
+    Array.new(8 + rnd.rand(33)) { chars[rnd.rand(chars.size)] }.join
+  end
+
+  def rfc3986(str)
+    str.b.gsub(/[^A-Za-z0-9\-._~]/n) { |c| format("%%%02X", c.ord) }
+  end
+
+  # A report message never holds the secret raw, form encoded or percent
+  # encoded, wherever the error put it, and is at most 500 characters.
+  def test_prop_scrub_message
+    each_case do |rnd|
+      secret = secret_from(rnd)
+      forms = [secret, URI.encode_www_form_component(secret), rfc3986(secret)]
+      parts = Array.new(rnd.rand(8)) do
+        case rnd.rand(3)
+        when 0 then forms[rnd.rand(forms.size)]
+        when 1 then "GET https://api.example.com/x?api_key=#{forms[rnd.rand(forms.size)]} failed; "
+        else ["x", "é", "日本 "][rnd.rand(3)] * rnd.rand(200)
+        end
+      end
+      msg = parts.join
+      out = Acnologia.scrub_message(msg, secret)
+      forms.each { |f| refute_includes out, f, "secret #{secret.inspect}" }
+      assert_operator out.length, :<=, Acnologia::MAX_REPORT_MESSAGE
+    end
+  end
+
+  # apply puts prefix + secret where the auth says, for every auth type and
+  # prefix; a bearer auth with no prefix sends "Bearer <secret>", and a
+  # header auth with no name uses Authorization.
+  def test_prop_apply_places_prefix
+    each_case do |rnd|
+      secret = secret_from(rnd)
+      type = %w[query header bearer][rnd.rand(3)]
+      prefix = ["", "Token ", "Key ", "pk_", nil][rnd.rand(5)]
+      name = ["", "Authorization", "X-Token", "api_key"][rnd.rand(4)]
+      name = "api_key" if type == "query" && name.empty?
+      auth = { "type" => type, "name" => name }
+      auth["prefix"] = prefix unless prefix.nil?
+      lease = Acnologia::Lease.new(@acn, "secret" => secret, "auth" => auth)
+      q, h = lease.apply(query: { "q" => "a" }, headers: { "Accept" => "x" })
+      want = "#{prefix}#{secret}"
+      want = "Bearer #{secret}" if type == "bearer" && prefix.to_s.empty?
+      if type == "query"
+        assert_equal({ "q" => "a", name => want }, q)
+        assert_equal({ "Accept" => "x" }, h)
+      else
+        assert_equal({ "q" => "a" }, q)
+        assert_equal({ "Accept" => "x", (name.empty? ? "Authorization" : name) => want }, h)
+      end
+    end
+  end
+
+  # The read timeout is the one configured, however short, unless the
+  # request is a lease that waits, which gets wait + 10 seconds at least.
+  def test_prop_read_timeout_follows_config
+    each_case do |rnd|
+      t = [0.1, 0.3, 1, 9.99, 10, 30, 60, rnd.rand * 60 + 0.01][rnd.rand(8)]
+      acn = Acnologia::Client.new("http://127.0.0.1:9", "acn_x", read_timeout: t)
+      wait = [0, 0, 1, 5, 30, 60, 120][rnd.rand(7)]
+      path, body = [
+        ["/api/v1/lease", JSON.generate("service" => "x", "wait_sec" => wait)],
+        ["/api/v1/lease", JSON.generate("service" => "x")],
+        ["/api/v1/services", nil],
+        ["/prefix/api/v1/lease", JSON.generate("wait_sec" => wait)],
+        ["/proxy/x/search", JSON.generate("wait_sec" => wait)]
+      ][rnd.rand(5)]
+      seen = Thread.current[:acn_read_timeouts] = []
+      begin
+        acn.send(:net_http, body ? "POST" : "GET", "http://127.0.0.1:9#{path}", { "Content-Type" => "application/json" }, body)
+      ensure
+        Thread.current[:acn_read_timeouts] = nil
+      end
+      w = path.end_with?("/api/v1/lease") && body.include?("wait_sec") ? wait : 0
+      want = w.positive? ? [t, w + 10].max : t
+      assert_equal [want], seen, "read_timeout #{t}, #{path} #{body}"
+    end
+  end
+
+  # A query hash written without braces reaches the same URL as the same
+  # hash in braces, or split between the two, for get, head, options and
+  # delete.
+  def test_prop_proxy_query_without_braces
+    keys = [:q, :page, :"a b", :"x&y", :sort, :ids]
+    keys += ["q2", "per page"] if RUBY_VERSION >= "2.7"
+    proxy = @acn.proxy("serpapi")
+    each_case do |rnd|
+      h = {}
+      rnd.rand(4).times do
+        k = keys[rnd.rand(keys.size)]
+        h[k] = [rnd.rand(100), "v #{rnd.rand(9)}&=", %w[a b], "é"][rnd.rand(4)]
+      end
+      verb = %i[get head options delete][rnd.rand(4)]
+      cut = rnd.rand(h.size + 1)
+      braced = h.to_a[0, cut].to_h
+      bare = h.to_a[cut..].to_h
+      urls = []
+      [-> { proxy.public_send(verb, "/search", h) },
+       -> { proxy.public_send(verb, "/search", **h) },
+       -> { proxy.public_send(verb, "/search", braced, **bare) }].each do |call|
+        call.call
+        urls << @srv.log.last[1]
+      end
+      assert_equal 1, urls.uniq.size, "#{verb} #{h.inspect}: #{urls.inspect}"
+      assert_equal URI.encode_www_form(h), URI(urls.first).query.to_s
+    end
+  end
+end

@@ -286,6 +286,10 @@ type job struct {
 type hookWorker struct {
 	q    chan job
 	stop context.CancelFunc
+	// url is the encrypted URL of the webhook it was started for. A new
+	// webhook can take a deleted one's id, and a webhook's URL can change:
+	// either way the worker stops rather than deliver to the old URL.
+	url []byte
 }
 
 // Run delivers queued events until ctx ends. Each webhook has its own worker
@@ -315,7 +319,7 @@ func (n *Notifier) Run(ctx context.Context) {
 				w, ok := workers[h.ID]
 				if !ok {
 					wctx, stop := context.WithCancel(ctx)
-					w = &hookWorker{q: make(chan job, hookQueue), stop: stop}
+					w = &hookWorker{q: make(chan job, hookQueue), stop: stop, url: h.URLEnc}
 					workers[h.ID] = w
 					wg.Go(func() { n.work(wctx, w.q) })
 				}
@@ -329,17 +333,18 @@ func (n *Notifier) Run(ctx context.Context) {
 	}
 }
 
-// stopGone stops the workers of webhooks that are no longer listed or no
-// longer active.
+// stopGone stops the workers of webhooks that are no longer listed, no
+// longer active, or listed with another URL (a changed URL, or a new
+// webhook that took the id of a deleted one).
 func stopGone(workers map[int64]*hookWorker, hooks []*store.Webhook) {
-	live := make(map[int64]bool, len(hooks))
+	live := make(map[int64][]byte, len(hooks))
 	for _, h := range hooks {
 		if h.Active {
-			live[h.ID] = true
+			live[h.ID] = h.URLEnc
 		}
 	}
 	for id, w := range workers {
-		if !live[id] {
+		if u, ok := live[id]; !ok || !bytes.Equal(u, w.url) {
 			w.stop()
 			delete(workers, id)
 		}
@@ -452,7 +457,8 @@ func (n *Notifier) Deliver(ctx context.Context, h *store.Webhook, e Event) (int,
 // receiverText is a short, readable form of an error body: HTML pages are
 // left out and long bodies are cut so the dashboard stays legible.
 func receiverText(_ string, body []byte) string {
-	s := strings.Join(strings.Fields(string(body)), " ")
+	// Invalid bytes become U+FFFD, so the stored error is valid text.
+	s := strings.Join(strings.Fields(strings.ToValidUTF8(string(body), "\uFFFD")), " ")
 	// Some receivers label short plain answers as HTML (Slack's "no_team"), so
 	// judge by the body rather than the content type: markup is left out.
 	if s == "" || strings.HasPrefix(s, "<") {

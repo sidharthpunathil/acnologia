@@ -150,13 +150,15 @@ func callReporting(ctx context.Context, lease *Lease, fn func(*Lease) error) err
 // maxReportMessage caps the message sent with a report built from an error.
 const maxReportMessage = 500
 
-// scrubMessage removes the lease secret (raw and query escaped) from msg and
-// truncates it. Errors from query auth services often carry the full request
-// URL, key included, and the report must not copy it to the server.
+// scrubMessage removes the lease secret (raw, query escaped and path
+// escaped) from msg and truncates it. Errors from query auth services often
+// carry the full request URL, key included, and the report must not copy it
+// to the server.
 func scrubMessage(msg, secret string) string {
 	if secret != "" {
 		msg = strings.ReplaceAll(msg, secret, "[key]")
 		msg = strings.ReplaceAll(msg, url.QueryEscape(secret), "[key]")
+		msg = strings.ReplaceAll(msg, url.PathEscape(secret), "[key]")
 	}
 	if len(msg) > maxReportMessage {
 		msg = strings.ToValidUTF8(msg[:maxReportMessage], "")

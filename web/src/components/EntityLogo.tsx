@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Provider, Service } from "../lib/types";
 import { docProviderSlug } from "../lib/peerProviders";
+import { withLogoVersion } from "../lib/url";
 import { useLogoVersion, useProviders } from "../stores/providers";
 import { cx } from "./ui";
 
@@ -38,13 +39,6 @@ function readableOn(hex: string): string {
   return l > 0.45 ? "#18181a" : "#ffffff";
 }
 
-function withVersion(url: string, v: number): string {
-  // Inlined (data:) and local (blob:) images never change and a query would
-  // corrupt them, so they are used as they are.
-  if (!v || /^(data|blob):/i.test(url)) return url;
-  return url + (url.includes("?") ? "&" : "?") + `v=${v}`;
-}
-
 /**
  * A logo tile. Shows the image when there is one, and a lettermark in the
  * provider color when there is none or the image fails to load.
@@ -63,7 +57,7 @@ export function EntityLogo({
   className?: string;
 }) {
   const v = useLogoVersion((s) => s.v);
-  const url = src ? withVersion(src, v) : null;
+  const url = src ? withLogoVersion(src, v) : null;
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [url]);
 
