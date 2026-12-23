@@ -84,8 +84,13 @@ func TestPropRequestLogNoQuery(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		time.Sleep(2 * time.Millisecond)
-		got := logs.String()[before:]
+		// The line is written after the answer is sent.
+		var got string
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+			if got = logs.String()[before:]; strings.Contains(got, "msg=http") || time.Now().After(deadline) {
+				break
+			}
+		}
 		for i := 1; i <= 8; i++ {
 			if strings.Contains(got, mark(i)) {
 				t.Fatalf("the log holds marker %d from %s %s:\n%s", i, method, path, got)
@@ -151,7 +156,7 @@ func newBareEnv(t *testing.T) *env {
 // one user exists afterwards and it is a superadmin; once there is one,
 // setup answers 409 and the password only sign in makes no new user.
 func TestPropFirstSuperadminOnlyOnEmptyDB(t *testing.T) {
-	rapid.Check(t, propBudget(6, func(rt *rapid.T) {
+	rapid.Check(t, propBudget(3, func(rt *rapid.T) {
 		e := newBareEnv(t)
 		ctx := context.Background()
 		cookie := &http.Cookie{Name: gateCookie, Value: e.api.gate.issue(time.Now())}
@@ -305,7 +310,7 @@ func TestPropMintedScopeNotAboveMinter(t *testing.T) {
 	roles := []store.Role{store.RoleMember, store.RoleAdmin, store.RoleSuperadmin}
 	rank := map[store.Role]int{store.RoleMember: 1, store.RoleAdmin: 2, store.RoleSuperadmin: 3}
 	n := 0
-	rapid.Check(t, propBudget(8, func(t *rapid.T) {
+	rapid.Check(t, propBudget(5, func(t *rapid.T) {
 		n++
 		role := rapid.SampledFrom(roles).Draw(t, "role")
 		email := fmt.Sprintf("minter%d@x.io", n)

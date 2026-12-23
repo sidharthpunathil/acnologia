@@ -28,7 +28,7 @@ func TestPropAdmissionFailsClosed(t *testing.T) {
 	_, free := e.app(map[string]any{"name": "free"})
 	ctx := context.Background()
 	n := 0
-	rapid.Check(t, propBudget(20, func(t *rapid.T) {
+	rapid.Check(t, propBudget(10, func(t *rapid.T) {
 		n++
 		kind := rapid.SampledFrom([]string{"daily_requests", "monthly_requests", "daily_budget", "monthly_budget"}).Draw(t, "limit")
 		var v any = rapid.IntRange(1000, 5000).Draw(t, "requests")

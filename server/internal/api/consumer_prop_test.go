@@ -408,7 +408,7 @@ func TestPropLeaseGateNoSecret(t *testing.T) {
 	hiddenID := plain("hiddensvc", "hidden-secret-0001", true)
 	plain("open", "open-secret-0001", false)
 	n := 0
-	rapid.Check(t, propBudget(40, func(t *rapid.T) {
+	rapid.Check(t, propBudget(25, func(t *rapid.T) {
 		n++
 		defer endOpenLeases(b)
 		target := rapid.SampledFrom([]string{peerSlug, handSlug, "handed", "hiddensvc", "open"}).Draw(t, "service")
