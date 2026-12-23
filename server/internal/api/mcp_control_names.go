@@ -193,10 +193,17 @@ func pageResult(res map[string]any, in map[string]any, p *ctlPage) map[string]an
 	// some of them, so the cursor is worked out again over the rows up to
 	// the end of this page. Calling again with after_id set to it then
 	// misses nothing the page did not show.
-	_, hasCursor := m["next_cursor"]
+	routeNext, hasCursor := m["next_cursor"]
 	after, _ := argNum(in, "after_id")
 	cursor := func(end int) int64 {
 		next := max(after, 0)
+		if rn, ok := routeNext.(float64); ok && end == len(matched) && int64(rn) > next {
+			// The page shows every row the filter kept, so the rows it
+			// dropped are passed over too: else a route's whole answer of
+			// dropped rows would leave the cursor where it was, and paging
+			// would stop short of the matches after them.
+			return int64(rn)
+		}
 		for _, x := range matched[:end] {
 			if row, ok := x.(map[string]any); ok {
 				if id, ok := row["id"].(float64); ok && int64(id) > next {

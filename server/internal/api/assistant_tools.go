@@ -286,31 +286,7 @@ func init() {
 			Props: map[string]any{"slug": map[string]any{"type": "string"}},
 			Desc:  "One provider's details: website, docs, base URL, auth placement, defaults, its offers (what is free, prices, published limits), and for a provider with many APIs on their own hosts, how many and in which groups. get_provider_spec has the full spec.",
 			Run: func(cs *chatSession, in map[string]any) toolOut {
-				return cs.simple("GET", "/api/admin/providers/"+url.PathEscape(argStr(in, "slug")), nil, "Read provider "+argStr(in, "slug"), func(m map[string]any) any {
-					// Older responses wrapped the provider; today it is flat.
-					p := m
-					if inner, ok := m["provider"].(map[string]any); ok {
-						p = inner
-					}
-					if raw, err := json.Marshal(p["spec"]); err == nil {
-						if spec, err := providers.DecodeSpec(raw); err == nil {
-							if len(spec.Offers) > 0 {
-								p["offers"] = offerRows(spec.Offers)
-							}
-							if len(spec.Hosts) > 0 {
-								groups := map[string]int{}
-								for _, h := range spec.Hosts {
-									groups[h.Group]++
-								}
-								p["apis"] = len(spec.Hosts)
-								p["api_groups"] = groups
-							}
-						}
-					}
-					delete(p, "spec")
-					delete(p, "versions")
-					return p
-				})
+				return cs.simple("GET", "/api/admin/providers/"+url.PathEscape(argStr(in, "slug")), nil, "Read provider "+argStr(in, "slug"), providerView)
 			},
 		},
 		{
@@ -992,4 +968,33 @@ func describeAppAccess(cs *chatSession, in map[string]any) (string, error) {
 		}
 	}
 	return desc, nil
+}
+
+// providerView is what get_provider shows of a provider read from the API:
+// its offers and how many API hosts it has in which groups, without the
+// raw spec or its versions.
+func providerView(m map[string]any) any {
+	// Older responses wrapped the provider; today it is flat.
+	p := m
+	if inner, ok := m["provider"].(map[string]any); ok {
+		p = inner
+	}
+	if raw, err := json.Marshal(p["spec"]); err == nil {
+		if spec, err := providers.DecodeSpec(raw); err == nil {
+			if len(spec.Offers) > 0 {
+				p["offers"] = offerRows(spec.Offers)
+			}
+			if len(spec.Hosts) > 0 {
+				groups := map[string]int{}
+				for _, h := range spec.Hosts {
+					groups[h.Group]++
+				}
+				p["apis"] = len(spec.Hosts)
+				p["api_groups"] = groups
+			}
+		}
+	}
+	delete(p, "spec")
+	delete(p, "versions")
+	return p
 }
