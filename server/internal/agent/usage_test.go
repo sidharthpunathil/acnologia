@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sidharthpunathil/acnologia/server/internal/catalog"
 	"github.com/sidharthpunathil/acnologia/server/internal/crypto"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
+	"github.com/sidharthpunathil/acnologia/server/internal/storetest"
 )
 
 // fakeAnthropic answers every Messages call with one canned response.
@@ -27,15 +27,8 @@ func fakeAnthropic(t *testing.T, body string) string {
 
 func newLiveAgent(t *testing.T, baseURL string) (*Agent, *store.User) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	cat := &catalog.Catalog{Store: st}
-	if err := cat.Boot(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.Open(t)
+	cat := storetest.Catalog(t, st)
 	box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 	u, err := st.CreateUser(context.Background(), "op@x.io", "Op", "hash", store.RoleAdmin)
 	if err != nil {
@@ -50,6 +43,7 @@ const usageJSON = `"usage":{"input_tokens":1000,"cache_creation_input_tokens":10
 const wantCost = 0.0095 + 0.02
 
 func TestCostUsesThePriceTable(t *testing.T) {
+	t.Parallel()
 	got := Cost("claude-opus-5-5", Tokens{Input: 1000, CacheWrite: 100, CacheRead: 5000, Output: 200, WebSearches: 2})
 	if math.Abs(got-wantCost) > 1e-12 {
 		t.Fatalf("cost %v, want %v", got, wantCost)
@@ -108,6 +102,7 @@ func TestBuilderRecordsEveryCall(t *testing.T) {
 }
 
 func TestFillRecordsTheCall(t *testing.T) {
+	t.Parallel()
 	url := fakeAnthropic(t, `{"id":"m1","type":"message","role":"assistant","model":"claude-opus-5-5",
 		"content":[{"type":"text","text":"{\"fields\":{\"name\":\"Site\"},\"notes\":\"\"}"}],"stop_reason":"end_turn",`+usageJSON+`}`)
 	a, u := newLiveAgent(t, url)

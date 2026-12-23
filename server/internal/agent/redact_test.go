@@ -113,6 +113,7 @@ func TestBuilderNeverSendsOrLogsTheTestKey(t *testing.T) {
 // Fill with AI goes through the same client: a pool key typed into the
 // instruction or a form value never reaches the model.
 func TestAssistRedactsPoolKeysAtTheBoundary(t *testing.T) {
+	t.Parallel()
 	f := &recordingAnthropic{fallback: `{"content":[{"type":"text","text":"{\"fields\":{},\"notes\":\"\"}"}],"stop_reason":"end_turn"}`}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)

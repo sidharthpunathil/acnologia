@@ -8,6 +8,7 @@ import (
 )
 
 func TestStagedPartsMergeIntoTheDraft(t *testing.T) {
+	t.Parallel()
 	st := &staged{}
 	mergeStaged(st, &staged{
 		Hosts:     []providers.Host{{Name: "a", URL: "https://a.omkar.cloud"}, {Name: "b", URL: "https://b.omkar.cloud"}},

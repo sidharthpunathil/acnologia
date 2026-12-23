@@ -17,9 +17,9 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
-	"github.com/sidharthpunathil/acnologia/server/internal/catalog"
 	"github.com/sidharthpunathil/acnologia/server/internal/crypto"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
+	"github.com/sidharthpunathil/acnologia/server/internal/storetest"
 )
 
 // fakeClaude is an Anthropic endpoint that records the model of every
@@ -87,15 +87,8 @@ func (f *fakeClaude) saw(model string) bool {
 
 func newModelAgent(t *testing.T, cfg Config) (*Agent, *store.User) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	cat := &catalog.Catalog{Store: st}
-	if err := cat.Boot(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.Open(t)
+	cat := storetest.Catalog(t, st)
 	box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 	u, err := st.CreateUser(context.Background(), "op@x.io", "Op", "hash", store.RoleSuperadmin)
 	if err != nil {
@@ -250,6 +243,7 @@ const modelList = `{"data":[
 ],"has_more":false,"first_id":"claude-opus-5-5","last_id":"claude-old-1"}`
 
 func TestCatalogMergesTheModelsAPI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &fakeClaude{list: modelList}
 	a, u := newModelAgent(t, Config{APIKey: "test", BaseURL: fakeServer(t, f)})
@@ -295,6 +289,7 @@ func TestCatalogMergesTheModelsAPI(t *testing.T) {
 }
 
 func TestCatalogFallsBackToTheBuiltinTable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &fakeClaude{} // the Models API answers 500
 	a, u := newModelAgent(t, Config{APIKey: "test", BaseURL: fakeServer(t, f)})
@@ -331,6 +326,7 @@ func TestCatalogFallsBackToTheBuiltinTable(t *testing.T) {
 }
 
 func TestPricesAndWindowsOfTheChosenModel(t *testing.T) {
+	t.Parallel()
 	cases := map[string][2]float64{
 		"claude-opus-5-5": {4, 20}, "claude-sonnet-5-5": {2, 10}, "claude-haiku-5-5": {0.10, 0.50}, "claude-fable-5-1": {10, 50},
 		"claude-sonnet-5-5-20261001": {2, 10},

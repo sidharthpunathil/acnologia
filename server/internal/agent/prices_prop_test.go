@@ -79,6 +79,7 @@ func TestPropPriceOverridesSurvive(t *testing.T) {
 // TestPropPriceWritersSerialize: writers running at once each keep their
 // change, as in some serial order (run with -race).
 func TestPropPriceWritersSerialize(t *testing.T) {
+	t.Parallel()
 	a := newTestAgent(t)
 	ctx := context.Background()
 	rapid.Check(t, func(t *rapid.T) {

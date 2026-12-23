@@ -10,19 +10,13 @@ import (
 	"github.com/sidharthpunathil/acnologia/server/internal/catalog"
 	"github.com/sidharthpunathil/acnologia/server/internal/crypto"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
+	"github.com/sidharthpunathil/acnologia/server/internal/storetest"
 )
 
 func newTestAgent(t *testing.T) *Agent {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	cat := &catalog.Catalog{Store: st}
-	if err := cat.Boot(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.Open(t)
+	cat := storetest.Catalog(t, st)
 	box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 	return New(Config{}, st, cat, box)
 }
@@ -92,6 +86,7 @@ func TestPinKeyHost(t *testing.T) {
 }
 
 func TestRegistrableDomain(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"api.example.com": "example.com", "example.com": "example.com", "a.b.example.co.uk": "example.co.uk",
 		"api.ibm.de": "ibm.de", "localhost": "localhost",
@@ -175,6 +170,7 @@ func TestPinKeyHostRefusesPlainHTTP(t *testing.T) {
 }
 
 func TestGitHubReadRejectsTraversal(t *testing.T) {
+	t.Parallel()
 	a := newTestAgent(t)
 	for _, c := range [][2]string{
 		{"owner/repo", "../../user"}, {"owner/repo", "a/?x=1"}, {"owner/repo", "a#b"},
@@ -202,6 +198,7 @@ func TestUpdateRunsWaitForReview(t *testing.T) {
 }
 
 func TestTruncateUTF8(t *testing.T) {
+	t.Parallel()
 	s := "abéé" // a, b, then two 2 byte runes
 	if got := store.TruncateUTF8(s, 3); got != "ab" {
 		t.Fatalf("got %q", got)

@@ -12,6 +12,7 @@ import (
 )
 
 func TestGuideGapsAndCheckGuide(t *testing.T) {
+	t.Parallel()
 	spec := &providers.Spec{BaseURL: "https://api.x.io", Auth: providers.Auth{Type: "bearer"}}
 	if g := GuideGaps(spec); len(g) != 1 || !strings.Contains(g[0], "guide is missing") {
 		t.Fatalf("no guide: %v", g)
@@ -87,6 +88,7 @@ func TestBuilderRequiresAndPublishesTheGuide(t *testing.T) {
 // Fill with AI on the guide form returns fields that drop into a spec: the
 // example body string comes back as JSON.
 func TestAssistFillsAGuide(t *testing.T) {
+	t.Parallel()
 	fields := `{\"fields\":{\"summary\":\"Echo.\",\"notes\":[],\"endpoints\":[{\"name\":\"Echo\",\"method\":\"POST\",\"path\":\"/echo\",\"description\":\"d\",\"params\":[],\"body\":\"{\\\"q\\\":\\\"hi\\\"}\",\"response\":\"r\"},{\"name\":\"Ping\",\"method\":\"GET\",\"path\":\"/ping\",\"description\":\"d\",\"params\":[],\"body\":\"\",\"response\":\"r\"}]},\"notes\":\"\"}`
 	f := &recordingAnthropic{fallback: `{"content":[{"type":"text","text":"` + fields + `"}],"stop_reason":"end_turn"}`}
 	srv := httptest.NewServer(f)
