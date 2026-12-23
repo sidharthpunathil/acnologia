@@ -471,9 +471,19 @@ func (s *Store) AppsExist(ctx context.Context, ids []int64) (bool, error) {
 // usage it was trashed with. The write is group committed with other
 // requests' writes and has committed when MarkUsed returns; like them it
 // runs even when ctx is cancelled, so a hand-out is always counted.
-func (s *Store) MarkUsed(_ context.Context, id int64) error {
-	return s.gw.write(wstmt{`UPDATE keys SET usage_total=usage_total+1, usage_today=usage_today+1, last_used_at=? WHERE id=? AND deleted_at IS NULL`, []any{now(), id}})
+func (s *Store) MarkUsed(ctx context.Context, id int64) error {
+	return s.MarkUsedThen(ctx, id, nil)
 }
+
+// MarkUsedThen is MarkUsed that runs settled, when not nil, as soon as the
+// write has committed (or failed), before the callers of its group commit
+// wake. A count of writes in flight dropped there is never seen together
+// with the committed write for longer than the commit takes to return.
+func (s *Store) MarkUsedThen(_ context.Context, id int64, settled func()) error {
+	return s.gw.submit(&wjob{stmts: []wstmt{{markUsed, []any{now(), id}}}, settled: settled, done: make(chan struct{})})
+}
+
+const markUsed = `UPDATE keys SET usage_total=usage_total+1, usage_today=usage_today+1, last_used_at=? WHERE id=? AND deleted_at IS NULL`
 
 // KeyEffect is the state change produced by an outcome or health check.
 type KeyEffect struct {

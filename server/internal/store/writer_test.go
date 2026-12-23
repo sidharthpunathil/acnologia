@@ -383,3 +383,82 @@ func TestHiddenKeyLateEventStaysHidden(t *testing.T) {
 		t.Fatalf("%d events stored, want only the visible key's", n)
 	}
 }
+
+// Concurrent claims of one lease's outcome, batched in one group commit,
+// leave exactly one winner, whose outcome is stored; a lost claim rolls
+// back the rest of its job and nothing else in the batch.
+func TestGroupClaimOneWinner(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	svc := testService(t, s)
+	k := testKey(t, s, svc, "fp", false)
+	a, err := s.CreateApp(ctx, &App{Name: "a", Mode: "both", Active: true}, "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := s.CreateLease(ctx, &Lease{ID: "lse_1", KeyID: k.ID, AppID: a.ID, ServiceID: svc.ID, CreatedAt: now, ExpiresAt: now.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	release := holdWriter(t, s)
+	const n = 8
+	var wg sync.WaitGroup
+	results := make([]error, n)
+	claim := func(i int) {
+		defer wg.Done()
+		results[i] = s.gw.writeClaim(wstmt{`UPDATE leases SET outcome=? WHERE id=? AND outcome=''`, []any{"o" + itoa(i), "lse_1"}},
+			wstmt{`INSERT INTO meta(k,v) VALUES(?, 'v')`, []any{"claim" + itoa(i)}})
+	}
+	wg.Add(1)
+	go claim(0)
+	waitPending(t, s.gw, 1)
+	for i := 1; i < n; i++ {
+		wg.Add(1)
+		go claim(i)
+	}
+	wg.Add(1)
+	var other error
+	go func() { defer wg.Done(); other = s.gw.write(wstmt{`INSERT INTO meta(k,v) VALUES('other', 'v')`, nil}) }()
+	waitPending(t, s.gw, n+1)
+	release()
+	wg.Wait()
+	winner := -1
+	for i, err := range results {
+		var v string
+		row := s.DB.QueryRow(`SELECT v FROM meta WHERE k=?`, "claim"+itoa(i)).Scan(&v)
+		switch {
+		case err == nil && row == nil && winner < 0:
+			winner = i
+		case errors.Is(err, errNothingClaimed) && row != nil:
+		default:
+			t.Fatalf("claim %d: err %v, its other write %v (winner %d)", i, err, row, winner)
+		}
+	}
+	var outcome string
+	if err := s.DB.QueryRow(`SELECT outcome FROM leases WHERE id='lse_1'`).Scan(&outcome); err != nil || winner < 0 || outcome != "o"+itoa(winner) {
+		t.Fatalf("outcome %q (%v), winner %d", outcome, err, winner)
+	}
+	if other != nil {
+		t.Fatalf("a job batched with the lost claims failed: %v", other)
+	}
+	if err := s.ClaimLeaseOutcome(ctx, "lse_1", "again"); !errors.Is(err, ErrLeaseReported) {
+		t.Fatalf("a second report: %v", err)
+	}
+}
+
+// MarkUsedThen's callback runs once the write has committed, before
+// MarkUsed returns: a read in it already sees the use.
+func TestMarkUsedSettledAfterCommit(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	k := testKey(t, s, testService(t, s), "fp", false)
+	var seen int64 = -1
+	if err := s.MarkUsedThen(ctx, k.ID, func() {
+		_ = s.r.QueryRowContext(ctx, `SELECT usage_total FROM keys WHERE id=?`, k.ID).Scan(&seen)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if seen != 1 {
+		t.Fatalf("the callback read usage %d, want the committed 1", seen)
+	}
+}

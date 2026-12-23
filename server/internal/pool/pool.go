@@ -429,8 +429,10 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 		}
 		secret = wire
 	}
-	err = p.Store.MarkUsed(ctx, keyID)
-	p.slots.addPending(keyID, -1)
+	// The pending count drops the moment the write commits, as it did when
+	// the write was direct: a commit waiting for its group to wake would
+	// otherwise be counted twice by least_used for that long.
+	err = p.Store.MarkUsedThen(ctx, keyID, func() { p.slots.addPending(keyID, -1) })
 	if err != nil {
 		// Free the slot and any endpoint concurrency. The request already
 		// counted in the pacer's rate window stays counted, so a failed

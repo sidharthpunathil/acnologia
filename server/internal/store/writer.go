@@ -42,7 +42,10 @@ type wjob struct {
 	// claim makes the job's first statement a claim: when it changes no
 	// row, the job fails with errNothingClaimed and none of it is kept.
 	claim bool
-	err   error
+	// settled, when set, runs once the job has committed or failed, right
+	// after its transaction ends and before any caller wakes.
+	settled func()
+	err     error
 	// done is closed when the job has committed (or failed), or when the job
 	// is handed the lead to run the next batch, which lead then says.
 	done chan struct{}
@@ -87,6 +90,9 @@ func (g *groupWriter) submit(j *wjob) error {
 	g.mu.Lock()
 	if g.closed {
 		g.mu.Unlock()
+		if j.settled != nil {
+			j.settled()
+		}
 		return errStoreClosed
 	}
 	g.queue = append(g.queue, j)
@@ -116,6 +122,11 @@ func (g *groupWriter) runNext() {
 	g.mu.Unlock()
 
 	g.run(batch)
+	for _, j := range batch {
+		if j.settled != nil {
+			j.settled()
+		}
+	}
 
 	g.mu.Lock()
 	g.pending -= len(batch)
