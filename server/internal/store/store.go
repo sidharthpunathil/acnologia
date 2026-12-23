@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -258,9 +259,12 @@ func DBFileIn(dataDir string) string {
 	return DBFile
 }
 
-// readPoolSize is how many read connections the store keeps. Writes stay
-// on exactly one connection.
-const readPoolSize = 4
+// readPoolSize is how many read connections the store keeps: one per CPU
+// the process may use, and at least 4, so concurrent requests do not queue
+// for a connection while cores sit idle. Each holds up to its own 16 MB
+// page cache (commonPragmas). Writes stay on exactly one connection.
+var readPoolSize = max(4, runtime.GOMAXPROCS(0))
+
 
 // Options are the choices the server makes when it opens the store. The
 // zero value is what tests and tools want: no copy before an upgrade.
