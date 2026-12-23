@@ -78,7 +78,7 @@ See [architecture](architecture.md) for how the packages fit together.
 | Go SDK | `cd sdk/go && go test ./...` | Client, leases, `WithKey`, secret hygiene. |
 | TypeScript SDK | `cd sdk/typescript && pnpm install && pnpm test && pnpm typecheck` | The same for TypeScript. |
 | Python SDK | `cd sdk/python && pip install -e '.[test]' && pytest` | The same for Python. |
-| Dashboard | `cd web && pnpm typecheck && pnpm test` | Type check, then the Vitest unit tests (`web/src/**/*.test.ts(x)`): the key paste parser against the shared cases in `server/internal/keyparse/testdata/cases.json`, the MCP paste parser, the format and URL helpers, and `StatusPill` rendered with Testing Library in jsdom. `pnpm build` type checks and builds. |
+| Dashboard | `cd web && pnpm typecheck && pnpm test` | Type check (one incremental pass over the app and its tests, cached in `node_modules/.cache`), then the Vitest unit tests (`web/src/**/*.test.ts(x)`, in worker threads): the key paste parser against the shared cases in `server/internal/keyparse/testdata/cases.json`, the MCP paste parser, the format and URL helpers, the polled list merging in the stores, and `StatusPill` rendered with Testing Library in jsdom. `pnpm build` type checks and builds. |
 | Lint | `make lint` | `gofmt -l`, `go vet` and golangci-lint on the server, set up in `server/.golangci.yml`. |
 | Secret scan | `make secrets` | gitleaks over the commits not on `origin/main` yet (`SECRETS_RANGE=<from>..<to>` for others), with `.github/gitleaks.toml`. |
 | Dashboard screens | `make test-screens` | Full page screenshots of every dashboard page, see [Screenshot tests](#screenshot-tests). |
