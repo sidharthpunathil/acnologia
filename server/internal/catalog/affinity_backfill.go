@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/providers"
+	"github.com/sidharthpunathil/acnologia/server/internal/store"
 )
 
 // affinityAddedNote labels the version that gave a built-in provider its
@@ -21,15 +23,17 @@ func (c *Catalog) backfillAffinity(ctx context.Context, b providers.Builtin) {
 	if len(b.Spec.Affinity) == 0 {
 		return
 	}
-	cur, err := c.Store.GetProvider(ctx, b.Slug)
-	if err != nil || !cur.Builtin {
+	if cur, err := c.Store.GetProvider(ctx, b.Slug); err == nil {
+		c.backfillAffinityOn(ctx, cur, parseSpecTop(cur.Spec), b)
+	}
+}
+
+// backfillAffinityOn is backfillAffinity on the stored provider cur.
+func (c *Catalog) backfillAffinityOn(ctx context.Context, cur *store.Provider, top specTop, b providers.Builtin) {
+	if len(b.Spec.Affinity) == 0 || !cur.Builtin || top == nil {
 		return
 	}
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(cur.Spec, &raw) != nil {
-		return
-	}
-	if a, ok := raw["affinity"]; ok && string(a) != "null" {
+	if a, ok := top["affinity"]; ok && string(a) != "null" {
 		return
 	}
 	vs, err := c.Store.ProviderVersions(ctx, b.Slug)
@@ -45,6 +49,7 @@ func (c *Catalog) backfillAffinity(ctx context.Context, b providers.Builtin) {
 	if err != nil {
 		return
 	}
+	raw := maps.Clone(top)
 	raw["affinity"] = aff
 	spec, err := json.Marshal(raw)
 	if err != nil {

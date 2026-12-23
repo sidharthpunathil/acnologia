@@ -14,6 +14,25 @@
   starts from a copy of one migrated and seeded database, and the api tests
   hash passwords at the lowest bcrypt cost. The server behaves the same.
 
+**startup-build**
+
+- The server reaches its first healthy `/healthz` in about 50 ms of CPU on
+  a restart with 1,000 keys and 300,000 events (was about 160 ms), and in
+  about 110 ms on an empty data dir (was about 200 ms).
+- `acnologia version`, `ctl` and the `mcp` bridge start in a few
+  milliseconds: loading the binary no longer runs bcrypt or rewrites the
+  embedded docs (about 100 ms of CPU before).
+- The catalog's start reads the providers in one query instead of four per
+  built-in, and skips the per provider key counts: about 70% less CPU on a
+  restart.
+- The Docker build compiles the server while the dashboard builds, and a
+  change to `web/` or `docs/` alone no longer recompiles it.
+- `make build` skips the dashboard build when nothing under `web/` changed.
+- CI: the `changes` job every other job waits for fetches about 1 MB
+  instead of 390 MB, lint and the Windows cross compile run next to the
+  tests, and the Go jobs keep a build cache per commit instead of one that
+  went stale with every change since `go.sum` last did.
+
 ### Where the money went
 
 - The Usage page explains spend: each line is one app calling one endpoint

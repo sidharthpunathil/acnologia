@@ -260,8 +260,12 @@ func hashPassword(w http.ResponseWriter, p string) (string, bool) {
 }
 
 // dummyHash is compared against when the user does not exist, so a login
-// takes the same time whether or not the email is registered.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("acnologia-timing-equalizer"), passwordCost)
+// takes the same time whether or not the email is registered. It is the
+// bcrypt hash of "acnologia-timing-equalizer" at bcrypt.DefaultCost, written
+// out so no process start pays for a bcrypt run (about 60 ms of CPU, even for
+// `acnologia version`). TestDummyHashMatchesDefaultCost keeps the cost in
+// step with the hashes real passwords get.
+var dummyHash = []byte("$2a$10$Mr0RkwdzoKjUPbaoG.GU8uiXuJIsGZ1BIw75xoSMkfGrWA3O8VwVq")
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	if !s.setupHostOK(r) {

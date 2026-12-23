@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"strings"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/providers"
@@ -18,9 +19,9 @@ import (
 // its own. An offer a person or the offers refresh changed is left alone.
 // It writes in place, with no new version, as the refresh does for
 // checked_at, so the provider still reads as unedited.
-func (c *Catalog) backfillTokenPrices(ctx context.Context, cur *store.Provider, b providers.Builtin) {
-	if !cur.Builtin {
-		return
+func (c *Catalog) backfillTokenPrices(ctx context.Context, cur *store.Provider, top specTop, b providers.Builtin) bool {
+	if !cur.Builtin || top == nil {
+		return false
 	}
 	shipped := map[string]providers.Offer{}
 	for _, o := range b.Spec.Offers {
@@ -29,15 +30,14 @@ func (c *Catalog) backfillTokenPrices(ctx context.Context, cur *store.Provider, 
 		}
 	}
 	if len(shipped) == 0 {
-		return
+		return false
 	}
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(cur.Spec, &raw) != nil || raw["offers"] == nil {
-		return
+	if top["offers"] == nil {
+		return false
 	}
 	var offers []providers.Offer
-	if json.Unmarshal(raw["offers"], &offers) != nil {
-		return
+	if json.Unmarshal(top["offers"], &offers) != nil {
+		return false
 	}
 	changed := false
 	for i, o := range offers {
@@ -50,21 +50,24 @@ func (c *Catalog) backfillTokenPrices(ctx context.Context, cur *store.Provider, 
 		changed = true
 	}
 	if !changed {
-		return
+		return false
 	}
 	next, err := json.Marshal(offers)
 	if err != nil {
-		return
+		return false
 	}
+	raw := maps.Clone(top)
 	raw["offers"] = next
 	spec, err := json.Marshal(raw)
 	if err != nil {
-		return
+		return false
 	}
 	if _, err := providers.DecodeSpec(spec); err != nil {
-		return
+		return false
 	}
 	if ok, err := c.Store.TouchProviderSpec(ctx, cur.Slug, cur.Version, spec); err != nil || !ok {
 		slog.Warn("could not add token prices to built-in provider", "slug", cur.Slug, "err", err)
+		return false
 	}
+	return true
 }

@@ -1,11 +1,24 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .PHONY: all web llms build cli run dev test docker clean
+# A failed recipe removes its target, so a dashboard build that stopped
+# halfway is not taken as up to date.
+.DELETE_ON_ERROR:
 
 all: build
 
-web:
+# The dashboard is built only when a file under web/ changed since the last
+# build (its index.html is the stamp, touched last), so `make build` after a
+# Go change skips the type check, Vite and the precompression. `make -B web`
+# forces it.
+WEB_DIST := server/internal/webui/dist/index.html
+WEB_SRC := $(shell find web -path web/node_modules -prune -o -type f ! -name '*.tsbuildinfo' -print 2>/dev/null)
+
+web: $(WEB_DIST)
+
+$(WEB_DIST): $(WEB_SRC)
 	cd web && pnpm install --frozen-lockfile && pnpm build
+	touch $@
 
 llms:
 	cp docs/llms.txt server/internal/llmstxt/llms.txt
@@ -40,7 +53,7 @@ docker:
 	docker build -t acnologia:$(VERSION) -t acnologia:latest .
 
 clean:
-	rm -rf bin server/internal/webui/dist/assets
+	rm -rf bin server/internal/webui/dist/assets $(WEB_DIST)
 
 # Screenshot tests for the dashboard against bin/acnologia (run `make build`
 # first). UPDATE=1 refreshes the baselines in e2e/__screenshots__.

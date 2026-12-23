@@ -585,6 +585,15 @@ sequenceDiagram
     M->>H: and on ACNOLOGIA_FORWARD_PROXY_ADDR, when set
 ```
 
+A restart costs little past opening the database. The catalog reads every
+stored provider in one query without the service and key counts
+(`ListProviderSpecs`), runs the backfills on those rows, and reads a
+provider again only after a backfill wrote to it. Nothing slow runs as the
+binary loads either: the embedded docs are rewritten on the first docs
+request (`docsmd`), and the login timing equalizer is a fixed bcrypt hash
+(`dummyHash` in `api/auth.go`), so `acnologia version`, `ctl` and `mcp`
+start at once too.
+
 Two checks stop the boot before anything opens: an access password shorter
 than 12 characters, and `ACNOLOGIA_REQUIRE_ACCESS_PASSWORD=true` with no
 password and no `access-password` file to fall back on. With no
