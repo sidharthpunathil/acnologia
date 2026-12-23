@@ -4,7 +4,7 @@ package worker
 // resting (key.cooling), a share whose timer is about to end
 // (share.expiring) and an app near a limit (app.limit_near). Each goes out
 // once per occurrence: a key once per rest, a share once per warning and
-// end time, an app once per limit and period (kept in the store, so a
+// end time, an app once per limit and period (all kept in the store, so a
 // restart does not send them again).
 
 import (
@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/notify"
@@ -44,7 +45,9 @@ func (w *Worker) runAlerts(ctx context.Context) {
 }
 
 // CheckCooling reports keys that started resting since the last pass. A
-// key still in the rest it was reported for is not reported again.
+// key still in the rest it was reported for is not reported again, after a
+// restart too: each reported rest leaves a mark with its end time, and a
+// key with no rest in memory looks for one that has not ended.
 func (w *Worker) CheckCooling(ctx context.Context, now time.Time) {
 	keys, err := w.Store.CoolingKeys(ctx, now)
 	if err != nil {
@@ -57,15 +60,30 @@ func (w *Worker) CheckCooling(ctx context.Context, now time.Time) {
 	resting := make(map[int64]bool, len(keys))
 	for _, k := range keys {
 		resting[k.ID] = true
-		if last, ok := w.cooling[k.ID]; ok && last.After(now) {
+		last, ok := w.cooling[k.ID]
+		if !ok {
+			if last, ok = w.reportedRest(ctx, k.ID); ok {
+				w.cooling[k.ID] = last
+			}
+		}
+		if ok && last.After(now) {
 			// The same rest, perhaps made longer: already reported.
 			if k.Until.After(last) {
 				w.cooling[k.ID] = k.Until
+				_, _ = w.Store.MarkOnce(ctx, coolingMark(k.ID, k.Until))
 			}
 			continue
 		}
+		fresh, err := w.Store.MarkOnce(ctx, coolingMark(k.ID, k.Until))
+		if err != nil {
+			slog.Warn("cannot record a resting key alert", "key", k.ID, "err", err)
+			continue // tried again on the next pass
+		}
 		w.cooling[k.ID] = k.Until
-		w.Pool.Notify.Emit(notify.Event{Type: notify.KeyCooling, ServiceID: k.ServiceID, Service: k.ServiceSlug,
+		if !fresh {
+			continue
+		}
+		w.notify(notify.Event{Type: notify.KeyCooling, ServiceID: k.ServiceID, Service: k.ServiceSlug,
 			KeyID: k.ID, Key: k.Label,
 			Message: fmt.Sprintf("key %s of %s is resting after a rate limit until %s", k.Label, k.ServiceSlug, k.Until.Format(time.RFC3339)),
 			Data:    map[string]any{"until": k.Until, "reason": "rate_limited"}})
@@ -75,6 +93,40 @@ func (w *Worker) CheckCooling(ctx context.Context, now time.Time) {
 			delete(w.cooling, id)
 		}
 	}
+}
+
+// coolingMark is the mark of a reported rest: the key and when it ends.
+func coolingMark(id int64, until time.Time) string {
+	return "key.cooling:" + strconv.FormatInt(id, 10) + ":" + strconv.FormatInt(until.Unix(), 10)
+}
+
+// reportedRest is the latest end of a rest reported for the key, from the
+// marks, so a restart knows what it reported before.
+func (w *Worker) reportedRest(ctx context.Context, id int64) (time.Time, bool) {
+	prefix := "key.cooling:" + strconv.FormatInt(id, 10) + ":"
+	marks, err := w.Store.MarksWithPrefix(ctx, prefix)
+	if err != nil {
+		return time.Time{}, false
+	}
+	var latest int64
+	for _, m := range marks {
+		if u, err := strconv.ParseInt(strings.TrimPrefix(m, prefix), 10, 64); err == nil && u > latest {
+			latest = u
+		}
+	}
+	if latest == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(latest, 0).UTC(), true
+}
+
+// notify sends an alert, to emit when a test set it.
+func (w *Worker) notify(e notify.Event) {
+	if w.emit != nil {
+		w.emit(e)
+		return
+	}
+	w.Pool.Notify.Emit(e)
 }
 
 // shareWarnings are the warnings before a share's timer ends, latest first.
@@ -113,7 +165,7 @@ func (w *Worker) CheckShareExpiry(ctx context.Context, now time.Time) {
 			if sh.AppID != nil {
 				appID = *sh.AppID
 			}
-			w.Pool.Notify.Emit(notify.Event{Type: notify.ShareExpiring, AppID: appID, App: sh.Name,
+			w.notify(notify.Event{Type: notify.ShareExpiring, AppID: appID, App: sh.Name,
 				Message: fmt.Sprintf("share %s ends at %s, in %s", sh.Name, sh.ExpiresAt.Format(time.RFC3339), roundLeft(left)),
 				Data: map[string]any{"share_id": sh.ID, "peer_id": sh.PeerID, "status": sh.Status, "mode": sh.Mode,
 					"recipient": sh.Recipient, "ends_at": sh.ExpiresAt, "within": wn.name}})
@@ -174,7 +226,7 @@ func (w *Worker) CheckAppLimits(ctx context.Context, now time.Time) {
 				continue
 			}
 			pct := int(100 * c.used / c.max)
-			w.Pool.Notify.Emit(notify.Event{Type: notify.AppLimitNear, AppID: a.ID, App: a.Name,
+			w.notify(notify.Event{Type: notify.AppLimitNear, AppID: a.ID, App: a.Name,
 				Message: fmt.Sprintf("app %q used %d%% of its %s limit (%s of %s)", a.Name, pct, humanLimit(c.limit), num(c.limit, c.used), num(c.limit, c.max)),
 				Data:    map[string]any{"limit": c.limit, "period": c.period, "used": c.used, "max": c.max, "percent": pct}})
 		}

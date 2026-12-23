@@ -417,6 +417,47 @@
   (403 `share_token`), so it can never be unhidden to admins. A handed over
   key's secret can no longer be replaced through `parts` either.
 
+**store-infra**
+
+- Schema step 7 repairs databases an older numbering of the schema steps
+  left behind: a database made by a build whose step 2 was "oauth grant
+  usage" gets the OAuth client `tenant` column, and one from a build whose
+  step 5 was "idempotency by app" gets the hidden key tombstones. A test
+  pins the order of the shipped steps.
+- Event ids are never handed out twice. Schema step 8 rebuilds the events
+  table with `AUTOINCREMENT`, so deleting the newest events (a hidden key
+  takes its events with it) no longer lets the next event reuse their ids,
+  and a reader polling with `after_id` no longer misses it.
+- A server holds a lock on `acnologia.lock` in its data dir while it
+  runs, and a second server on the same data dir refuses to start. Key
+  slots, the pacer and the breakers live in memory, so two servers on one
+  database would both hand out a key capped at one request at a time.
+- Jobs a stopped server left queued or running are failed on every start
+  again. Since schema step 2 they were failed only on databases still at
+  the baseline, so on the rest a dead job stayed running and every new
+  request for the same work joined it.
+- A group write of several statements that runs alone is all or nothing,
+  as it already was inside a batch: a failing statement no longer leaves
+  the ones before it committed.
+- On a database from before the master key check value, startup decrypts
+  a secret from every table that holds them, trashed keys, webhooks,
+  egress proxies, share tokens, OAuth secrets and build test keys
+  included, not only a live key. A database with no live key used to
+  accept any master key and store it. A failed read of the check value
+  now stops startup instead of reading as no value.
+- The daily usage reset moves the `usage_day` mark in the same
+  transaction as the reset and only when the day changed, so a failed
+  write or a failed read of the mark can no longer zero usage today twice
+  in one day.
+- `key.cooling` goes out once per rest across restarts too: each reported
+  rest is recorded with its end time, so a server restarted during a rest
+  no longer reports it again.
+- A service edit that decides nothing about trust, a rotation switch and a
+  handover sync no longer write back `target_trusted` from the copy of
+  the service they read first. A provider spec edit that untrusted the
+  service in between stays in force, so hidden keys keep waiting for a
+  superadmin.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

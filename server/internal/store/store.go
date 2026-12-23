@@ -41,6 +41,8 @@ type Store struct {
 	scopes scopeCache
 	// schemaVersion is the database's PRAGMA user_version once open.
 	schemaVersion int
+	// lock is the data dir lock (lock.go), held until Close.
+	lock *os.File
 }
 
 const schema = `
@@ -281,7 +283,17 @@ func OpenWith(dataDir string, opts Options) (*Store, error) {
 
 // open takes the numbered migrations as an argument, so tests can run their
 // own without changing the package list.
-func open(dataDir string, opts Options, steps []migration) (*Store, error) {
+func open(dataDir string, opts Options, steps []migration) (_ *Store, err error) {
+	// One process per data dir, taken before anything is read or written.
+	lock, err := lockDataDir(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			lock.Close()
+		}
+	}()
 	file := DBFileIn(dataDir)
 	path := filepath.Join(dataDir, file)
 	slog.Info("opening database", "path", path)
@@ -300,6 +312,10 @@ func open(dataDir string, opts Options, steps []migration) (*Store, error) {
 		}
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	if err := failStaleJobs(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("fail interrupted jobs: %w", err)
+	}
 	// The database holds encrypted keys and password hashes: owner only.
 	chmodDB(dataDir, file)
 	optimize(context.Background(), db)
@@ -317,7 +333,7 @@ func open(dataDir string, opts Options, steps []migration) (*Store, error) {
 	}
 	chmodDB(dataDir, file)
 	w := newStmtCache(db)
-	return &Store{DB: db, rd: rd, w: w, r: newStmtCache(rd), gw: newGroupWriter(db, w), schemaVersion: version}, nil
+	return &Store{DB: db, rd: rd, w: w, r: newStmtCache(rd), gw: newGroupWriter(db, w), schemaVersion: version, lock: lock}, nil
 }
 
 // chmodDB keeps the database and its WAL and shared memory files owner only.
@@ -346,14 +362,37 @@ const baselineVersion = 1
 // writer inside the open transaction, so it uses db directly and never
 // begins another one. It does not need to be idempotent.
 var migrations = []migration{
-	{"oauth client tenant", migrateOAuthClientTenant},             // version 2
-	{"oauth grant usage", migrateOAuthGrantUsage},                 // version 3
-	{"elevenlabs one key at a time", migrateElevenLabsSequential}, // version 4
-	{"hidden key late events", migrateHiddenKeyTombstones},        // version 5
-	{"idempotency by app", migrateIdempotencyByApp},               // version 6
-	{"key quota dead ends", migrateKeyQuotaDeadEnds},              // version 7
-	{"lease wire secret", migrateLeaseWireSecret},                 // version 8
-	{"peer paused keys", migratePeerPausedKeys},                   // version 9
+	{"oauth client tenant", migrateOAuthClientTenant},                    // version 2
+	{"oauth grant usage", migrateOAuthGrantUsage},                        // version 3
+	{"elevenlabs one key at a time", migrateElevenLabsSequential},        // version 4
+	{"hidden key late events", migrateHiddenKeyTombstones},               // version 5
+	{"idempotency by app", migrateIdempotencyByApp},                      // version 6
+	{"key quota dead ends", migrateKeyQuotaDeadEnds},                     // version 7
+	{"lease wire secret", migrateLeaseWireSecret},                        // version 8
+	{"peer paused keys", migratePeerPausedKeys},                          // version 9
+	{"repair steps an older numbering skipped", migrateRepairRenumbered}, // version 10
+	{"event ids never reused", migrateEventIDsNeverReused},               // version 11
+}
+
+// migrateRepairRenumbered runs again the steps an older list of migrations
+// numbered differently, so a database it stamped skipped them. A build from
+// main had "oauth grant usage" as version 2: its databases never got the
+// oauth client tenant column. A build of the idempotency branch had
+// "idempotency by app" as version 5: its databases never got the hidden key
+// tombstones. Both repairs are skipped where the change is already there,
+// so a later step that changed those triggers is not undone.
+func migrateRepairRenumbered(db *sql.DB) error {
+	if err := migrateOAuthClientTenant(db); err != nil {
+		return err
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='hidden_key_tombstones'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	return migrateHiddenKeyTombstones(db)
 }
 
 // migrateElevenLabsSequential moves ElevenLabs services still on the old
@@ -693,7 +732,12 @@ func (s *Store) Close() error {
 	s.r.close()
 	s.w.close()
 	rerr := s.rd.Close()
-	if err := s.DB.Close(); err != nil {
+	err := s.DB.Close()
+	// The lock goes last, once nothing of this store touches the files.
+	if s.lock != nil {
+		_ = s.lock.Close()
+	}
+	if err != nil {
 		return err
 	}
 	return rerr

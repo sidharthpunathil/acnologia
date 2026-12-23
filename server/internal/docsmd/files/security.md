@@ -226,8 +226,10 @@ the service's own base URL.
 | Master key | `ACNOLOGIA_MASTER_KEY`, else `data/master.key` (0600, generated on first boot) |
 
 The server refuses to start when the master key does not match the database
-(checked through `meta.master_key_check`, or by decrypting a stored key on
-databases from before that check). It never generates a new key over an
+(checked through `meta.master_key_check`, or on databases from before that
+check by decrypting a stored secret from every table that holds them:
+keys, trashed ones too, webhooks, egress proxies, share tokens, OAuth
+secrets and provider build test keys). It never generates a new key over an
 existing file it failed to read. The data directory is chmod 0700 and the
 database files 0600.
 

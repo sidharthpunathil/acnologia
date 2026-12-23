@@ -447,16 +447,6 @@ func (s *Store) CountKeys(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// VerifyAnySecret checks that one stored secret decrypts with the current key.
-func (s *Store) VerifyAnySecret(ctx context.Context, decrypt func([]byte) (string, error)) error {
-	var blob []byte
-	if err := s.DB.QueryRowContext(ctx, `SELECT secret_enc FROM keys ORDER BY id LIMIT 1`).Scan(&blob); err != nil {
-		return err
-	}
-	_, err := decrypt(blob)
-	return err
-}
-
 // AppsExist reports whether every id names an existing app.
 func (s *Store) AppsExist(ctx context.Context, ids []int64) (bool, error) {
 	seen := map[int64]bool{}
@@ -645,9 +635,28 @@ func (s *Store) ApplyEffect(ctx context.Context, id int64, e KeyEffect) error {
 	return tx.Commit()
 }
 
-func (s *Store) ResetDailyUsage(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE keys SET usage_today=0`)
-	return err
+// ResetDailyUsage zeroes every key's usage today when day (YYYY-MM-DD, UTC)
+// is not the day it last did, and reports whether it did. The day mark and
+// the reset commit together: a reset whose mark failed to store would run
+// again on the next tick and wipe the picks made since.
+func (s *Store) ResetDailyUsage(ctx context.Context, day string) (bool, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `INSERT INTO meta(k,v) VALUES('usage_day',?)
+		ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE v<>excluded.v`, day)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE keys SET usage_today=0`); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // ReactivateExhausted turns exhausted keys back on when their reset time passed.

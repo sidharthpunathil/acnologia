@@ -32,7 +32,7 @@ not parse falls back to the default.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `ACNOLOGIA_DATA_DIR` | `./data`; `%LocalAppData%\Acnologia` on Windows | Holds `acnologia.db` (plus WAL files), `master.key` when no env key is set, and a generated `access-password`. Created with mode 0700. Windows ignores the mode and relies on the folder's ACL, see [Windows](#windows). |
+| `ACNOLOGIA_DATA_DIR` | `./data`; `%LocalAppData%\Acnologia` on Windows | Holds `acnologia.db` (plus WAL files), `master.key` when no env key is set, a generated `access-password`, and `acnologia.lock`, which the running server holds: a second server on the same data dir refuses to start. Created with mode 0700. Windows ignores the mode and relies on the folder's ACL, see [Windows](#windows). |
 | `ACNOLOGIA_MIGRATION_BACKUP` | `true` | Before an upgrade changes the schema of an existing database, copy it to `acnologia.db.pre-v<from>-to-v<to>.bak` in the data dir (owner only) and keep the last three. A new database is never copied. `false` upgrades without a copy. See [Upgrading](#upgrading). |
 | `ACNOLOGIA_MASTER_KEY` | empty | 32 bytes, base64 or hex, that encrypt stored keys. Generate one with `acnologia gen-master-key`. When empty, `master.key` in the data dir is used, or created on first boot. |
 | `ACNOLOGIA_BOOTSTRAP_EMAIL`, `ACNOLOGIA_BOOTSTRAP_PASSWORD` | empty | Create the first superadmin on boot instead of through the setup screen. Used only while there are no users. |

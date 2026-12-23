@@ -567,7 +567,8 @@ sequenceDiagram
     M->>M: access password from env, or access-password file when required
     M->>K: master key from ACNOLOGIA_MASTER_KEY or data/master.key
     Note over K: generated only if the file does not exist
-    M->>S: open acnologia.db, apply schema and migrations, chmod 0600
+    M->>S: lock the data dir, open acnologia.db, apply schema and migrations, chmod 0600
+    M->>S: fail jobs a stop left queued or running
     M->>S: compare meta.master_key_check
     alt key does not match the database
         M-->>M: refuse to start
