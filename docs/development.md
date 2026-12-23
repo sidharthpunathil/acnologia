@@ -124,6 +124,13 @@ earlier passing run, or one that is no ancestor after a force push), runs
 them all. Editing `ci.yml` does not by itself run anything. A skipped job
 counts as passed.
 
+The `changes` job fetches the history without file contents
+(`filter: blob:none`), since every other job waits for it. The two Go jobs
+save their build and module caches per commit (`actions/cache`, keyed on the
+job, OS, `go.sum` and the commit, falling back to the newest one), so a run
+compiles only what changed since the last one; setup-go's own cache is keyed
+on `go.sum` alone and went stale.
+
 A push runs on Linux only, without `-race`. A manual run is the full check:
 the macOS and Windows legs, `-race` (except on Windows), and the windows
 build job. Run one before a release or after an OS specific change.
@@ -145,7 +152,8 @@ open against `main` as soon as an advisory lands.
 
 | Job | On a push | Manual run adds | What |
 |---|---|---|---|
-| go | Linux | macOS, Windows, `-race` | `go vet`, server and CLI tests, and on Linux a `gofmt -l` check, golangci-lint (`server/.golangci.yml`, cached by the action) and a Windows arm64 cross compile and vet |
+| go | Linux | macOS, Windows, `-race` | `go vet`, then the server and CLI tests |
+| go lint and cross compile | Linux | | Next to the go job: a `gofmt -l` check, golangci-lint (`server/.golangci.yml`, cached by the action) and a Windows arm64 cross compile and vet |
 | embedded docs | Linux | | The docs tests alone, when the copies in `server/internal/docsmd` or `llmstxt` changed but no server Go code did (the go job runs them anyway) |
 | go, python, ruby, c, cpp, haskell, zig, typescript sdk | Linux | macOS, Windows | Each SDK's own tests, when its folder under `sdk/` changed |
 | elixir sdk | Linux (two Elixir and OTP versions) | Windows | `mix test` |

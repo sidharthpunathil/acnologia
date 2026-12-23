@@ -17,7 +17,9 @@
 #
 # The changes job decides which jobs a commit needs, so nothing is built or
 # tested again unless its own files changed:
-#   go          server Go code (not the embedded docs)
+#   go          server Go code (not the embedded docs): the go job (vet and
+#               tests) and, next to it, go-lint (gofmt, golangci-lint and the
+#               Windows arm64 cross compile)
 #   docs        only the embedded docs changed: their tests
 #   go-sdk      sdk/go          python-sdk  sdk/python
 #   ruby-sdk    sdk/ruby        ts-sdk      sdk/typescript
@@ -92,9 +94,15 @@ jobs:
       web: ${{ steps.diff.outputs.web }}
       windows: ${{ steps.diff.outputs.windows }}
     steps:
+      # Every job waits for this one, and it only diffs commits: the whole
+      # history without file contents (blob:none) and only .github checked
+      # out. A full clone downloads about 390 MB (most of this job's time);
+      # this downloads about 1 MB.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
 
       - name: Find the changed areas
         id: diff
@@ -178,30 +186,33 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
+          # setup-go keys its cache on go.sum alone, so it is saved once and
+          # then restored ever older: a run recompiled most of the server.
+          # The step below saves one per commit instead.
+          cache: false
+
+      - name: Find the Go caches
+        id: gocache
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+
+      # The newest cache this job saved for these modules, so only what
+      # changed since that run is compiled again. Go trims entries unused
+      # for five days, so it does not grow without bound.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.gocache.outputs.build }}
+            ${{ steps.gocache.outputs.mod }}
+          key: go-${{ github.job }}-${{ runner.os }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ github.job }}-${{ runner.os }}-${{ hashFiles('server/go.sum') }}-
+            go-${{ github.job }}-${{ runner.os }}-
 
       - name: Vet
         working-directory: server
         run: go vet ./...
-
-      - name: Check formatting
-        if: runner.os == 'Linux'
-        working-directory: server
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            printf 'Run gofmt -w on:\n%s\n' "$unformatted"
-            exit 1
-          fi
-
-      # staticcheck, govet, errcheck (non-test code), ineffassign and unused,
-      # set up in server/.golangci.yml. The action caches its analysis.
-      - name: Lint
-        if: runner.os == 'Linux'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.15.0
-          working-directory: server
 
       # -race only in a full run: it is several times slower (internal/api
       # takes about 5 minutes with it). It needs cgo and a C toolchain, which
@@ -218,8 +229,57 @@ jobs:
             go test -timeout 15m ./...
           fi
 
+  # Formatting, golangci-lint and the Windows arm64 cross compile, on Linux,
+  # next to the go job instead of after its tests.
+  go-lint:
+    name: go lint and cross compile
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: server/go.mod
+          cache: false
+
+      - name: Find the Go caches
+        id: gocache
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+
+      # As in the go job, under this job's own key.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.gocache.outputs.build }}
+            ${{ steps.gocache.outputs.mod }}
+          key: go-${{ github.job }}-${{ runner.os }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ github.job }}-${{ runner.os }}-${{ hashFiles('server/go.sum') }}-
+            go-${{ github.job }}-${{ runner.os }}-
+
+      - name: Check formatting
+        working-directory: server
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf 'Run gofmt -w on:\n%s\n' "$unformatted"
+            exit 1
+          fi
+
+      # staticcheck, govet, errcheck (non-test code), ineffassign and unused,
+      # set up in server/.golangci.yml. The action caches its analysis.
+      - name: Lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: server
+
       - name: Cross compile for Windows arm64
-        if: runner.os == 'Linux'
         working-directory: server
         run: |
           CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build ./...
