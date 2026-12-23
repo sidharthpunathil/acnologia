@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"net/http"
 	"strconv"
@@ -47,11 +48,46 @@ func toDTO(p *store.Provider) providerDTO {
 		p.LogoURL = providerLogoURL(p.Slug, p.LogoRev)
 	}
 	d := providerDTO{Provider: p}
-	if spec, err := providers.DecodeSpec(p.Spec); err == nil {
-		d.BaseURL, d.AuthType, d.AuthName = spec.BaseURL, spec.Auth.Type, spec.Auth.Name
-		d.DefaultCooldownSec, d.DefaultMaxConcurrency, d.DefaultQueueTimeoutSec = spec.Defaults.CooldownSec, spec.Defaults.MaxConcurrency, spec.Defaults.QueueTimeoutSec
+	if f := specFieldsOf(p.Slug, p.Spec); f.ok {
+		d.BaseURL, d.AuthType, d.AuthName = f.baseURL, f.authType, f.authName
+		d.DefaultCooldownSec, d.DefaultMaxConcurrency, d.DefaultQueueTimeoutSec = f.cooldown, f.maxConc, f.queue
 	}
 	return d
+}
+
+// specFields is what toDTO shows of a provider's spec.
+type specFields struct {
+	sum                         uint64 // maphash of the spec they came from
+	size                        int
+	ok                          bool // the spec decoded
+	baseURL, authType, authName string
+	cooldown, maxConc, queue    int
+}
+
+var (
+	// specFieldsCache keeps each provider's specFields by slug, so the
+	// provider list decodes a spec (often hundreds of kilobytes) only when
+	// it changed, not every provider on every load.
+	specFieldsCache sync.Map // slug -> *specFields
+	specFieldsSeed  = maphash.MakeSeed()
+)
+
+// specFieldsOf decodes raw, or returns what decoding the same bytes gave.
+func specFieldsOf(slug string, raw []byte) specFields {
+	sum := maphash.Bytes(specFieldsSeed, raw)
+	if v, ok := specFieldsCache.Load(slug); ok {
+		if f := v.(*specFields); f.sum == sum && f.size == len(raw) {
+			return *f
+		}
+	}
+	f := &specFields{sum: sum, size: len(raw)}
+	if spec, err := providers.DecodeSpec(raw); err == nil {
+		f.ok = true
+		f.baseURL, f.authType, f.authName = spec.BaseURL, spec.Auth.Type, spec.Auth.Name
+		f.cooldown, f.maxConc, f.queue = spec.Defaults.CooldownSec, spec.Defaults.MaxConcurrency, spec.Defaults.QueueTimeoutSec
+	}
+	specFieldsCache.Store(slug, f)
+	return *f
 }
 
 // fillLogos sets each service's logo_url: its own logo, else its provider's.

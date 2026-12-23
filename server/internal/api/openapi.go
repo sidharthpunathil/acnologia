@@ -10,6 +10,8 @@ package api
 // secrets: it is open like /docs.
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"sort"
@@ -567,8 +569,24 @@ func (s *Server) openAPISpec(base string) map[string]any {
 	}
 }
 
-// openAPIJSON is GET /api/openapi.json.
+// openAPIBase stands in for the base URL in the encoded document.
+const openAPIBase = "https://openapi-base.acnologia.invalid"
+
+// openAPIJSON is GET /api/openapi.json. The document depends only on the
+// routes, their docs and the version, which never change while the server
+// runs, and on the base URL: it is encoded once, with a stand in for the
+// base URL that each request replaces with its own.
 func (s *Server) openAPIJSON(w http.ResponseWriter, r *http.Request) {
+	s.openAPIOnce.Do(func() {
+		var buf bytes.Buffer
+		_ = json.NewEncoder(&buf).Encode(s.openAPISpec(openAPIBase))
+		s.openAPIDoc = buf.Bytes()
+	})
+	// Escaped as the encoder escapes every string, without the quotes.
+	base, _ := json.Marshal(s.baseURL(r))
+	body := bytes.ReplaceAll(s.openAPIDoc, []byte(openAPIBase), base[1:len(base)-1])
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	writeJSON(w, 200, s.openAPISpec(s.baseURL(r)))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, _ = w.Write(body)
 }

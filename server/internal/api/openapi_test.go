@@ -1,7 +1,10 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
 	"testing"
@@ -106,4 +109,29 @@ func toStrings(v any) []string {
 		out = t
 	}
 	return out
+}
+
+// The document is encoded once; each answer is byte for byte what encoding
+// it for that request's base URL gives, whatever the host.
+func TestOpenAPICachedMatchesFresh(t *testing.T) {
+	e := newEnv(t)
+	for _, host := range []string{"127.0.0.1:8080", "keys.example.com", "a&b<c>.example:9", "openapi-base.acnologia.invalid"} {
+		for _, proto := range []string{"", "https"} {
+			req := httptest.NewRequest("GET", "/api/openapi.json", nil)
+			req.Host = host
+			if proto != "" {
+				req.Header.Set("X-Forwarded-Proto", proto)
+			}
+			rec := httptest.NewRecorder()
+			e.api.openAPIJSON(rec, req)
+			var want bytes.Buffer
+			_ = json.NewEncoder(&want).Encode(e.api.openAPISpec(e.api.baseURL(req)))
+			if !bytes.Equal(rec.Body.Bytes(), want.Bytes()) {
+				t.Fatalf("host %q proto %q: cached document differs from a fresh one", host, proto)
+			}
+			if rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("Cache-Control") != "public, max-age=300" {
+				t.Fatalf("headers: %v", rec.Header())
+			}
+		}
+	}
 }

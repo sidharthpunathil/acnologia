@@ -27,6 +27,9 @@ import (
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
 )
 
+// dnsLabelRe is one DNS label, lower case.
+var dnsLabelRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
 // Test seams.
 var (
 	catalogFetch  = fetchCatalogPage
@@ -619,7 +622,7 @@ func findMissingCatalogTool(cs *chatSession, in map[string]any) toolOut {
 			if strings.Contains(label, ".") || catalogInfraLabels[label] || known[host] || known[label] {
 				continue
 			}
-			if !regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`).MatchString(label) {
+			if !dnsLabelRe.MatchString(label) {
 				continue
 			}
 			if found[label] == nil {
