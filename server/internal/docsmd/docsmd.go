@@ -15,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 //go:embed files/*.md
@@ -83,7 +84,18 @@ func init() {
 	for _, e := range entries {
 		assetNames[e.Name()] = true
 	}
-	docs = make([]Doc, 0, len(pages))
+	// A binary built without a doc still fails at start, but the pages are
+	// rewritten on first use (load), so process start skips that work.
+	for _, p := range pages {
+		if _, err := fs.Stat(files, "files/"+p.file); err != nil {
+			panic("docsmd: missing " + p.file + ": run make llms")
+		}
+	}
+}
+
+// load rewrites every page once, on the first call to All or Get.
+var load = sync.OnceFunc(func() {
+	list := make([]Doc, 0, len(pages))
 	for _, p := range pages {
 		raw, err := files.ReadFile("files/" + p.file)
 		if err != nil {
@@ -94,7 +106,7 @@ func init() {
 		if title == "" {
 			title = firstHeading(raw)
 		}
-		docs = append(docs, Doc{
+		list = append(list, Doc{
 			Slug:        p.slug,
 			Title:       title,
 			Description: firstParagraph(raw),
@@ -102,16 +114,21 @@ func init() {
 			Body:        body,
 		})
 	}
-	for i := range docs {
-		bySlug[docs[i].Slug] = &docs[i]
+	for i := range list {
+		bySlug[list[i].Slug] = &list[i]
 	}
-}
+	docs = list
+})
 
 // All returns every doc in reading order.
-func All() []Doc { return docs }
+func All() []Doc {
+	load()
+	return docs
+}
 
 // Get returns the doc for slug.
 func Get(slug string) (Doc, bool) {
+	load()
 	d, ok := bySlug[slug]
 	if !ok {
 		return Doc{}, false
@@ -139,9 +156,9 @@ var (
 // path is source. Code blocks and inline code are left alone.
 func Rewrite(md []byte, source string) []byte {
 	var out bytes.Buffer
+	out.Grow(len(md) + len(md)/8)
 	fence := ""
-	lines := strings.SplitAfter(string(md), "\n")
-	for _, line := range lines {
+	for line := range strings.Lines(string(md)) {
 		trimmed := strings.TrimLeft(line, " ")
 		if f := fenceMarker(trimmed); f != "" {
 			if fence == "" {
@@ -152,7 +169,7 @@ func Rewrite(md []byte, source string) []byte {
 			out.WriteString(line)
 			continue
 		}
-		if fence != "" {
+		if fence != "" || !hasLink(line) {
 			out.WriteString(line)
 			continue
 		}
@@ -166,6 +183,13 @@ func Rewrite(md []byte, source string) []byte {
 		out.WriteString(strings.Join(parts, "`"))
 	}
 	return out.Bytes()
+}
+
+// hasLink reports whether line could hold a link either pattern matches:
+// mdLinkRe needs "](" and htmlAttrRe needs src=" or href=". Most lines have
+// neither, and skipping them saves the split and both regexps.
+func hasLink(line string) bool {
+	return strings.Contains(line, "](") || strings.Contains(line, `src="`) || strings.Contains(line, `href="`)
 }
 
 func fenceMarker(s string) string {
@@ -213,7 +237,7 @@ func resolve(target, source string) string {
 }
 
 func firstHeading(md []byte) string {
-	for _, line := range strings.Split(string(md), "\n") {
+	for line := range strings.Lines(string(md)) {
 		if strings.HasPrefix(line, "# ") {
 			return strings.TrimSpace(line[2:])
 		}
