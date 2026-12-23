@@ -168,6 +168,10 @@ type Picked struct {
 	once      sync.Once
 	release   func()
 	exclusive bool
+	// reserved is an exclusive pick's mark on the key, which its lease
+	// takes over; freeOffer frees an endpoint offer's concurrency, if taken.
+	reserved  string
+	freeOffer func()
 	// svcID and appID are what the slot was taken for.
 	svcID, appID int64
 }
@@ -217,7 +221,8 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 	if err != nil {
 		return nil, err
 	}
-	if shared, err := p.sharedKeys(ctx, svc); err != nil {
+	src := p.keySource(ctx, svc)
+	if shared, err := p.sharedKeys(ctx, svc, src); err != nil {
 		return nil, err
 	} else if len(shared) > 0 {
 		// A service's own keys go first; the account's shared keys back
@@ -231,6 +236,32 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 	p.slots.sweep(now)
 	spec := providers.Get(svc.Provider)
 	applied := spec.OffersFor(req.Method, req.Path)
+	// A borrowed key is still its owner's account: the owner's concurrency
+	// cap and its provider's published limits bind it too, whichever
+	// service picks it. The strictest cap wins.
+	var srcSpec *providers.Spec
+	paceBorrowed := []providers.Applied{applied}
+	if src != nil {
+		srcSpec = providers.Get(src.Provider)
+		if src.Provider != svc.Provider {
+			paceBorrowed = append(paceBorrowed, srcSpec.OffersFor(req.Method, req.Path))
+		}
+	}
+	paceOwn := paceBorrowed[:1]
+	borrowed := func(k *store.Key) bool { return src != nil && k.ServiceID == src.ID && k.ServiceID != svc.ID }
+	limitOf := func(k *store.Key) int {
+		lim := ConcurrencyLimit(k, svc, spec)
+		if borrowed(k) {
+			lim = strictestCap(lim, ConcurrencyLimit(k, src, srcSpec))
+		}
+		return lim
+	}
+	paceOf := func(k *store.Key) []providers.Applied {
+		if borrowed(k) {
+			return paceBorrowed
+		}
+		return paceOwn
+	}
 	var primary, backup []*store.Key
 	var earliest *time.Time
 	busy, slotBusy := false, false
@@ -244,7 +275,11 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 	sequential := svc.Strategy == Sequential
 	var current *store.Key
 	if sequential {
-		current = sequentialCurrent(keys, eligible, now)
+		// The current key is the service's, not the request's: an
+		// affinity, a key restricted to some apps or a hidden key grant
+		// must not put a second key in use. A request that may not use
+		// the current key gets none.
+		current = sequentialCurrent(keys, func(k *store.Key) bool { return !k.Hidden || svc.TargetTrusted }, now)
 		// Pins spread requests over keys; this strategy keeps them on one.
 		req.Pin = ""
 	}
@@ -269,17 +304,14 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 			}
 			continue
 		}
-		if lim := ConcurrencyLimit(k, svc, spec); lim > 0 && p.slots.count(k.ID) >= lim {
-			busy, slotBusy = true, true
-			continue
-		}
-		// Exclusive leases own a key outright; exclusive requests need an idle key.
-		if p.slots.exclusiveHeld(k.ID) || (exclusive && p.slots.count(k.ID) > 0) {
+		// At its concurrency cap, or held by an exclusive lease, or (for an
+		// exclusive request) not idle.
+		if !p.slots.free(k.ID, limitOf(k), exclusive) {
 			busy, slotBusy = true, true
 			continue
 		}
 		// Stay under the limits the provider publishes for this endpoint.
-		if ok, wait := p.pacer.check(k.ID, applied, now); !ok {
+		if ok, wait := p.pacer.checkAll(k.ID, paceOf(k), now); !ok {
 			busy = true
 			if wait <= 0 {
 				slotBusy = true
@@ -321,33 +353,51 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 			}
 		}
 	}
-	k := pinnedKey(pin, set)
-	if k == nil {
-		k = choose(svc.Strategy, set)
-	}
-	// Hand the key out with its stored usage, not the ordering adjustment.
-	k.UsageToday -= pending[k.ID]
-	p.picked.Store(k.ID, p.nextPick(time.Now().UnixNano()))
-	secret, err := p.Box.Decrypt(k.SecretEnc)
-	if err != nil {
-		return nil, errors.New("cannot decrypt key, is ACNOLOGIA_MASTER_KEY correct?")
+	// The slot and the pace are checked and taken in one step each: a
+	// borrowed key is picked under its owner's lock too, so the checks
+	// above may be stale. A key taken in between drops out of the choice.
+	var k *store.Key
+	var reserved string
+	var freeOffer func()
+	for {
+		k = pinnedKey(pin, set)
+		if k == nil {
+			k = choose(svc.Strategy, set)
+		}
+		ok, mark := p.slots.tryAcquire(k.ID, svc.ID, appID, limitOf(k), exclusive)
+		if ok {
+			if fo, paced := p.pacer.tryTake(k.ID, paceOf(k), now); paced {
+				reserved, freeOffer = mark, fo
+				break
+			}
+			p.slots.unreserve(k.ID, mark)
+			p.slots.release(k.ID, svc.ID, appID)
+		}
+		rest := set[:0:0]
+		for _, c := range set {
+			if c.ID != k.ID {
+				rest = append(rest, c)
+			}
+		}
+		if set = rest; len(set) == 0 {
+			return nil, &NoKeyError{Busy: true, RetryAfter: time.Second, Pinned: req.Key != 0}
+		}
 	}
 	keyID, svcID := k.ID, svc.ID
-	p.slots.acquire(keyID, svcID, appID)
-	// An exclusive pick reserves the key now, under the service lock: the
-	// lease that takes it over is written after the unlock, and until then
-	// another pick would see the key as free.
-	var reserved string
-	if exclusive {
-		reserved = p.slots.reserve(keyID)
-	}
-	freeOffer := p.pacer.take(k.ID, applied, now)
 	release := func() {
 		if freeOffer != nil {
 			freeOffer()
 		}
 		p.slots.unreserve(keyID, reserved)
 		p.slots.release(keyID, svcID, appID)
+	}
+	// Hand the key out with its stored usage, not the ordering adjustment.
+	k.UsageToday -= pending[k.ID]
+	p.picked.Store(k.ID, p.nextPick(time.Now().UnixNano()))
+	secret, err := p.Box.Decrypt(k.SecretEnc)
+	if err != nil {
+		release()
+		return nil, errors.New("cannot decrypt key, is ACNOLOGIA_MASTER_KEY correct?")
 	}
 	// The slot and the pace are taken, so the choice is final. The usage
 	// write waits on the single writer, so it runs after the unlock: other
@@ -356,20 +406,14 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 	p.slots.addPending(keyID, 1)
 	l.Unlock()
 	locked = false
-	err = p.Store.MarkUsed(ctx, keyID)
-	p.slots.addPending(keyID, -1)
-	if err != nil {
-		// Free the slot and any endpoint concurrency. The request already
-		// counted in the pacer's rate window stays counted, so a failed
-		// write can only make the key's pacing stricter, never looser.
-		release()
-		return nil, err
-	}
 	if p.Resolver != nil && svc.AuthType == providers.AuthOAuth2 {
+		// Resolved before the usage write: a key that cannot be handed out
+		// is not counted as used.
 		wire, err := p.Resolver(ctx, svc, k, secret)
 		if err != nil {
 			// No token for this account right now (its grant is gone, or
 			// the token endpoint failed): try the next key.
+			p.slots.addPending(keyID, -1)
 			release()
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -383,7 +427,24 @@ func (p *Pool) pick(ctx context.Context, svc *store.Service, appID int64, allowH
 		}
 		secret = wire
 	}
-	return &Picked{Key: k, Secret: secret, exclusive: exclusive, release: release, svcID: svcID, appID: appID}, nil
+	err = p.Store.MarkUsed(ctx, keyID)
+	p.slots.addPending(keyID, -1)
+	if err != nil {
+		// Free the slot and any endpoint concurrency. The request already
+		// counted in the pacer's rate window stays counted, so a failed
+		// write can only make the key's pacing stricter, never looser.
+		release()
+		return nil, err
+	}
+	return &Picked{Key: k, Secret: secret, exclusive: exclusive, reserved: reserved, freeOffer: freeOffer, release: release, svcID: svcID, appID: appID}, nil
+}
+
+// strictestCap is the smaller of two concurrency caps, 0 being none.
+func strictestCap(a, b int) int {
+	if a == 0 || (b > 0 && b < a) {
+		return b
+	}
+	return a
 }
 
 // scopedKeys returns the only keys the app may use on the service, or nil
@@ -411,19 +472,32 @@ func (p *Pool) scopedKeys(ctx context.Context, svc *store.Service, appID int64, 
 }
 
 // sharedKeys is the key source's keys a linked service may use, empty when
-// it has no source or the two no longer send keys to the same site.
-func (p *Pool) sharedKeys(ctx context.Context, svc *store.Service) ([]*store.Key, error) {
-	if svc.KeySourceID == nil || !p.sourceFits(ctx, svc) {
+// it has no source (src, from keySource).
+func (p *Pool) sharedKeys(ctx context.Context, svc, src *store.Service) ([]*store.Key, error) {
+	if src == nil {
 		return nil, nil
 	}
-	return p.Store.SharedCandidateKeys(ctx, *svc.KeySourceID, svc.ID)
+	return p.Store.SharedCandidateKeys(ctx, src.ID, svc.ID)
 }
 
-// sourceFits checks the link on every use: a base URL or auth placement
-// changed after linking stops the sharing rather than moving keys.
-func (p *Pool) sourceFits(ctx context.Context, svc *store.Service) bool {
+// keySource is the service whose keys svc may use, or nil when it has none
+// or the two no longer send keys to the same site. The link is checked on
+// every use: a base URL or auth placement changed after linking stops the
+// sharing rather than moving keys.
+func (p *Pool) keySource(ctx context.Context, svc *store.Service) *store.Service {
+	if svc.KeySourceID == nil {
+		return nil
+	}
 	src, err := p.Store.GetService(ctx, *svc.KeySourceID)
-	return err == nil && catalog.CanShareKeys(svc, src)
+	if err != nil || !catalog.CanShareKeys(svc, src) {
+		return nil
+	}
+	return src
+}
+
+// sourceFits reports whether svc may still use its key source's keys.
+func (p *Pool) sourceFits(ctx context.Context, svc *store.Service) bool {
+	return p.keySource(ctx, svc) != nil
 }
 
 // MayUse reports whether the app may still be handed the key on the

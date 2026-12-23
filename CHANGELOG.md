@@ -272,6 +272,41 @@
   already running, usage marks and the reactivation sweep skip it, so a
   restore brings it back as it was.
 
+**slots-leases**
+
+- A key another service borrows through its key source keeps its
+  concurrency cap and exclusive holds across both services. The pick
+  checks and takes the slot in one step, and the cap is the stricter of
+  the owner's and the borrower's, so a pick through each service no longer
+  puts two requests on a key capped at one, or two exclusive holders on it.
+- A borrowed key is paced by its owner's provider offers too: a `generic`
+  borrower on the same site can no longer send past the owner's published
+  rate limit. An offer both providers share counts each request once.
+- A sweep that ran between a lease and its exclusive mark no longer leaves
+  the key held by a lease that is gone, which kept it busy until a restart.
+  The mark is set with the lease, and a mark naming no lease is dropped.
+- A `sequential` service no longer uses a second key when a request is tied
+  to another key (a job created on it): that request gets 503
+  `key_unavailable_for_resource`. The key in use is the service's, so an app
+  that may not use it gets none until it is done.
+- Lease rows and the slots they hold stay in step. A report refused because
+  the app lost access now ends the lease row too, a renewal of a lease
+  whose slot is gone answers 404 and ends the row, the daily prune keeps
+  open leases that were renewed past a week, and deleting a key or a
+  service ends its open leases.
+- A lease report needs the access a new lease on the key would, as a
+  renewal does: an app that lost its hidden key grant (or lease mode, the
+  service, its share scope) gets 403 and its verdict, a ban included, is
+  dropped.
+- Every request takes a place in the app's admission count, limited or
+  not, so a request limit set while requests are in flight counts them. A
+  lease whose usage cannot be recorded is not handed out.
+- An OAuth key whose token cannot be resolved is no longer counted as used.
+- A lease report is scrubbed of the secret the lease handed out, not only
+  the stored one: an OAuth access token (kept encrypted on the lease, so a
+  refresh since does not matter) and Basic or JSON escaped forms. A new
+  schema step adds the lease column.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

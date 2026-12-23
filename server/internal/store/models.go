@@ -330,6 +330,9 @@ type Lease struct {
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	Outcome   string
+	// WireEnc is the secret the lease handed out, encrypted, when it differs
+	// from the key's stored one (an OAuth access token). Empty otherwise.
+	WireEnc []byte `json:"-"`
 }
 
 type Event struct {

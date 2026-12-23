@@ -434,7 +434,8 @@ func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Its cached answers and upstream MCP sessions go now.
+	// Its cached answers, upstream MCP sessions and leases go now.
+	s.endOrphanLeases(r.Context())
 	s.Cache.PurgePrefix(servicePrefix(sv.ID))
 	s.mcpSessions.deleteService(sv.ID)
 	s.forgetRotating()
@@ -927,6 +928,7 @@ func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request) {
 			writeStoreErr(w, err)
 			return
 		}
+		s.endOrphanLeases(r.Context())
 		s.Store.AddAudit(r.Context(), userFrom(r), "key.delete", fmt.Sprintf("%s/%s", sv.Slug, k.Label), k.Hint)
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
@@ -936,6 +938,7 @@ func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
+	s.endOrphanLeases(r.Context())
 	s.Store.AddAudit(r.Context(), userFrom(r), "key.delete", fmt.Sprintf("%s/%s", sv.Slug, k.Label), trashDetail(it, k.Hint))
 	writeJSON(w, 200, trashAnswer(it))
 }

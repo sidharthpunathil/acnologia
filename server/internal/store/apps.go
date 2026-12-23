@@ -259,17 +259,25 @@ func nonNil(s []string) []string {
 
 // Leases
 
+// migrateLeaseWireSecret keeps the secret a lease handed out when it is not
+// the stored one (an OAuth access token), encrypted, so a report quoting it
+// can be scrubbed after a refresh replaced it.
+func migrateLeaseWireSecret(db *sql.DB) error {
+	_, err := addColumn(db, "leases", "wire_enc", "BLOB")
+	return err
+}
+
 func (s *Store) CreateLease(ctx context.Context, l *Lease) error {
-	_, err := s.w.ExecContext(ctx, `INSERT INTO leases(id,key_id,app_id,service_id,created_at,expires_at) VALUES(?,?,?,?,?,?)`,
-		l.ID, l.KeyID, l.AppID, l.ServiceID, l.CreatedAt.Unix(), l.ExpiresAt.Unix())
+	_, err := s.w.ExecContext(ctx, `INSERT INTO leases(id,key_id,app_id,service_id,created_at,expires_at,wire_enc) VALUES(?,?,?,?,?,?,?)`,
+		l.ID, l.KeyID, l.AppID, l.ServiceID, l.CreatedAt.Unix(), l.ExpiresAt.Unix(), l.WireEnc)
 	return err
 }
 
 func (s *Store) GetLease(ctx context.Context, id string) (*Lease, error) {
 	var l Lease
 	var c, e int64
-	err := s.r.QueryRowContext(ctx, `SELECT id,key_id,app_id,service_id,created_at,expires_at,outcome FROM leases WHERE id=?`, id).
-		Scan(&l.ID, &l.KeyID, &l.AppID, &l.ServiceID, &c, &e, &l.Outcome)
+	err := s.r.QueryRowContext(ctx, `SELECT id,key_id,app_id,service_id,created_at,expires_at,outcome,wire_enc FROM leases WHERE id=?`, id).
+		Scan(&l.ID, &l.KeyID, &l.AppID, &l.ServiceID, &c, &e, &l.Outcome, &l.WireEnc)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -323,7 +331,9 @@ func (s *Store) ClaimLeaseOutcome(ctx context.Context, id, outcome string) error
 // instead of after one long delete.
 const pruneBatch = 1000
 
-// Prune deletes expired sessions, leases older than a week and events older
+// Prune deletes expired sessions, leases older than a week that ended (were
+// reported, or expired over a week ago; an open lease, renewed for longer,
+// still holds its key's slot) and events older
 // than eventRetention (zero or less keeps events forever), expired
 // idempotency records and key affinities, caller tag and token usage past
 // the longest window anything reads, then refreshes planner statistics.
@@ -332,7 +342,7 @@ func (s *Store) Prune(ctx context.Context, eventRetention time.Duration) error {
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at<?`, t.Unix()); err != nil {
 		return err
 	}
-	if err := s.pruneBatched(ctx, `DELETE FROM leases WHERE rowid IN (SELECT rowid FROM leases WHERE created_at<? LIMIT ?)`,
+	if err := s.pruneBatched(ctx, `DELETE FROM leases WHERE rowid IN (SELECT rowid FROM leases WHERE created_at<?1 AND (outcome<>'' OR expires_at<?1) LIMIT ?2)`,
 		t.Add(-7*24*time.Hour).Unix()); err != nil {
 		return err
 	}

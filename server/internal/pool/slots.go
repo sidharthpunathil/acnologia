@@ -3,6 +3,7 @@ package pool
 import (
 	"context"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,32 +48,73 @@ func newSlots() *slots {
 		appFlight: map[svcApp]int{}, queues: map[int64]*svcQueue{}}
 }
 
-func (s *slots) count(keyID int64) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.inflight[keyID]
-}
-
 // exclusiveHeld reports whether a lease, or an exclusive pick its lease
 // has not taken over yet, holds the key for itself alone.
 func (s *slots) exclusiveHeld(keyID int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.excl[keyID]
-	return ok
+	return s.exclusiveLocked(keyID)
 }
+
+// exclusiveLocked is exclusiveHeld under s.mu. A mark naming a lease that
+// no longer holds a slot is dropped: it would keep the key from everyone
+// until a restart.
+func (s *slots) exclusiveLocked(keyID int64) bool {
+	id, ok := s.excl[keyID]
+	if !ok {
+		return false
+	}
+	if strings.HasPrefix(id, pickMark) {
+		return true
+	}
+	if l, held := s.leases[id]; held && l.keyID == keyID {
+		return true
+	}
+	delete(s.excl, keyID)
+	return false
+}
+
+// free reports whether the key can take one more request: under limit (0
+// is none), not held exclusively, and idle for an exclusive pick.
+func (s *slots) free(keyID int64, limit int, exclusive bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.freeLocked(keyID, limit, exclusive)
+}
+
+func (s *slots) freeLocked(keyID int64, limit int, exclusive bool) bool {
+	n := s.inflight[keyID]
+	if limit > 0 && n >= limit {
+		return false
+	}
+	return !s.exclusiveLocked(keyID) && (!exclusive || n == 0)
+}
+
+// pickMark starts the mark of an exclusive pick no lease holds yet.
+const pickMark = "pick:"
 
 // reserveSeq numbers exclusive reservations that no lease holds yet.
 var reserveSeq atomic.Uint64
 
-// reserve marks the key held exclusively by a pick whose lease is not
-// written yet, and returns the mark. HoldLease swaps in the lease id.
-func (s *slots) reserve(keyID int64) string {
-	mark := "pick:" + strconv.FormatUint(reserveSeq.Add(1), 10)
+// tryAcquire takes a slot on the key if it is free (see free), checking and
+// taking in one step: a key a linked service borrows is also picked under
+// the other service's lock, so a check made under the service lock alone
+// can be stale by the time the slot is taken. An exclusive pick also
+// reserves the key until its lease takes it over (HoldLease); mark is that
+// reservation, empty for a shared pick.
+func (s *slots) tryAcquire(keyID, serviceID, appID int64, limit int, exclusive bool) (ok bool, mark string) {
 	s.mu.Lock()
-	s.excl[keyID] = mark
-	s.mu.Unlock()
-	return mark
+	defer s.mu.Unlock()
+	if !s.freeLocked(keyID, limit, exclusive) {
+		return false, ""
+	}
+	s.inflight[keyID]++
+	s.appFlight[svcApp{serviceID, appID}]++
+	if exclusive {
+		mark = pickMark + strconv.FormatUint(reserveSeq.Add(1), 10)
+		s.excl[keyID] = mark
+	}
+	return true, mark
 }
 
 // unreserve drops a reservation that no lease took over. Empty is a no-op.
@@ -146,10 +188,26 @@ func (s *slots) releaseLocked(keyID, serviceID, appID int64) {
 	}
 }
 
-func (s *slots) holdLease(id string, keyID, serviceID, appID int64, expires time.Time) {
+// holdLease ties a taken slot to a lease, and for an exclusive lease moves
+// the key's exclusive mark (a pick's reservation, mark) to it, in one step:
+// a sweep in between would drop the lease and leave the mark naming it. A
+// lease already expired frees the slot and the reservation at once, as a
+// sweep would, and reports false.
+func (s *slots) holdLease(id string, keyID, serviceID, appID int64, expires time.Time, exclusive bool, mark string, now time.Time) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !expires.After(now) {
+		if mark != "" && s.excl[keyID] == mark {
+			delete(s.excl, keyID)
+		}
+		s.releaseLocked(keyID, serviceID, appID)
+		return false
+	}
 	s.leases[id] = leaseSlot{keyID: keyID, serviceID: serviceID, appID: appID, expires: expires}
-	s.mu.Unlock()
+	if exclusive {
+		s.excl[keyID] = id
+	}
+	return true
 }
 
 // dropLease releases the slot a lease holds. It is safe to call twice.
@@ -208,20 +266,31 @@ func (s *slots) snapshot() map[int64]int {
 // InFlight returns the number of requests in flight per key id.
 func (p *Pool) InFlight() map[int64]int { return p.slots.snapshot() }
 
-// HoldLease ties the picked key's slot to a lease instead of a request.
-func (p *Pool) HoldLease(pk *Picked, leaseID string, expires time.Time) {
-	pk.once.Do(func() {}) // the lease owns the slot now; Release becomes a no-op
-	p.slots.holdLease(leaseID, pk.Key.ID, pk.svcID, pk.appID, expires)
-	if pk.exclusive {
-		p.slots.mu.Lock()
-		p.slots.excl[pk.Key.ID] = leaseID
-		p.slots.mu.Unlock()
-	}
+// HoldLease ties the picked key's slot to a lease instead of a request. It
+// reports false when the lease had already expired: its slot is free again.
+func (p *Pool) HoldLease(pk *Picked, leaseID string, expires time.Time) bool {
+	held := false
+	// The lease owns the slot now; Release becomes a no-op.
+	pk.once.Do(func() {
+		if pk.freeOffer != nil {
+			pk.freeOffer()
+		}
+		held = p.slots.holdLease(leaseID, pk.Key.ID, pk.svcID, pk.appID, expires, pk.exclusive, pk.reserved, time.Now())
+	})
+	return held
 }
 
 // RenewLease extends a held lease. It reports false when the lease already ended.
 func (p *Pool) RenewLease(leaseID string, expires time.Time) bool {
 	return p.slots.renew(leaseID, expires)
+}
+
+// LeaseHeld reports whether a lease holds a slot, and on which key.
+func (p *Pool) LeaseHeld(leaseID string) (keyID int64, ok bool) {
+	p.slots.mu.Lock()
+	defer p.slots.mu.Unlock()
+	l, ok := p.slots.leases[leaseID]
+	return l.keyID, ok
 }
 
 // ExclusiveHeld reports whether a key is reserved by an exclusive lease.
@@ -244,14 +313,10 @@ func (p *Pool) RestoreLeases(ctx context.Context) error {
 		return err
 	}
 	excl, _ := p.Store.ExclusiveLeaseIDs(ctx)
+	now := time.Now()
 	for _, l := range ls {
 		p.slots.acquire(l.KeyID, l.ServiceID, l.AppID)
-		p.slots.holdLease(l.ID, l.KeyID, l.ServiceID, l.AppID, l.ExpiresAt)
-		if excl[l.ID] {
-			p.slots.mu.Lock()
-			p.slots.excl[l.KeyID] = l.ID
-			p.slots.mu.Unlock()
-		}
+		p.slots.holdLease(l.ID, l.KeyID, l.ServiceID, l.AppID, l.ExpiresAt, excl[l.ID], "", now)
 	}
 	return nil
 }
