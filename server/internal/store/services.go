@@ -136,56 +136,47 @@ func (s *Store) ListServices(ctx context.Context) ([]*Service, error) {
 
 // FillStats computes key counts and 24h request totals. Hidden keys are
 // counted only when includeHidden is set.
+//
+// Each key is counted as it is read, so the keys of a large pool are never
+// all held at once; only the keys a borrowing service may count (its
+// source's, neither hidden nor restricted) are kept for a second pass. For
+// a few services (one service's page, an app's split) only their keys and
+// their sources' keys are read.
 func (s *Store) FillStats(ctx context.Context, svcs []*Service, includeHidden bool, inflight map[int64]int) error {
-	byID := map[int64]*Service{}
+	byID := make(map[int64]*Service, len(svcs))
 	for _, sv := range svcs {
 		byID[sv.ID] = sv
 		sv.KeyCounts = KeyCounts{}
 	}
-	q := `SELECT id, service_id, status, tier, cooldown_until, quota_remaining, max_concurrency, secret_fp, hidden, restricted FROM keys WHERE deleted_at IS NULL`
-	if !includeHidden {
-		q += ` AND hidden=0`
-	}
-	rows, err := s.r.QueryContext(ctx, q)
-	if err != nil {
-		return err
-	}
-	type statKey struct {
-		k      Key
-		sid    int64
-		fp     string
-		hidden bool
-	}
-	all := []statKey{}
-	ownFP := map[int64]map[string]bool{}
-	for rows.Next() {
-		var sk statKey
-		var cd, qr, mc sql.NullInt64
-		var hidden, restricted int
-		if err := rows.Scan(&sk.k.ID, &sk.sid, &sk.k.Status, &sk.k.Tier, &cd, &qr, &mc, &sk.fp, &hidden, &restricted); err != nil {
-			rows.Close()
-			return err
-		}
-		sk.k.MaxConcurrency = toInt(mc)
-		sk.k.CooldownUntil, sk.k.QuotaRemaining = toTime(cd), toInt(qr)
-		sk.hidden, sk.k.Restricted = hidden != 0, restricted != 0
-		all = append(all, sk)
-		if ownFP[sk.sid] == nil {
-			ownFP[sk.sid] = map[string]bool{}
-		}
-		ownFP[sk.sid][sk.fp] = true
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	// Services that use another's keys, by source.
 	borrowers := map[int64][]*Service{}
 	for _, sv := range svcs {
 		if sv.KeySourceID != nil && *sv.KeySourceID != sv.ID {
 			borrowers[*sv.KeySourceID] = append(borrowers[*sv.KeySourceID], sv)
 		}
+	}
+	var only []any // the services whose keys count, when few
+	if len(byID) <= fillStatsByIDMax {
+		seen := map[int64]bool{}
+		for _, sv := range svcs {
+			for _, id := range []int64{sv.ID, sourceOf(sv)} {
+				if id != 0 && !seen[id] {
+					seen[id] = true
+					only = append(only, id)
+				}
+			}
+		}
+	}
+	q := `SELECT id, service_id, status, tier, cooldown_until, quota_remaining, max_concurrency, secret_fp, hidden, restricted FROM keys WHERE deleted_at IS NULL`
+	if !includeHidden {
+		q += ` AND hidden=0`
+	}
+	if only != nil {
+		q += ` AND service_id IN (` + placeholders(len(only)) + `)`
+	}
+	rows, err := s.r.QueryContext(ctx, q, only...)
+	if err != nil {
+		return err
 	}
 	t := time.Now()
 	count := func(sv *Service, k *Key, shared bool) {
@@ -219,17 +210,48 @@ func (s *Store) FillStats(ctx context.Context, svcs []*Service, includeHidden bo
 			c.Disabled++
 		}
 	}
-	for i := range all {
-		sk := &all[i]
-		if sv := byID[sk.sid]; sv != nil {
-			count(sv, &sk.k, false)
+	type lentKey struct {
+		k   Key
+		sid int64
+		fp  string
+	}
+	var lent []lentKey
+	ownFP := map[int64]map[string]bool{} // borrowers' own secrets
+	var (
+		id, sid            int64
+		status, tier, fp   string
+		cd, qr, mc         sql.NullInt64
+		hidden, restricted int
+	)
+	for rows.Next() {
+		if err := rows.Scan(&id, &sid, &status, &tier, &cd, &qr, &mc, &fp, &hidden, &restricted); err != nil {
+			rows.Close()
+			return err
 		}
-		if sk.hidden || sk.k.Restricted {
-			continue
+		k := Key{ID: id, Status: status, Tier: tier, MaxConcurrency: toInt(mc), CooldownUntil: toTime(cd), QuotaRemaining: toInt(qr), Restricted: restricted != 0}
+		if sv := byID[sid]; sv != nil {
+			count(sv, &k, false)
+			if sourceOf(sv) != 0 {
+				if ownFP[sid] == nil {
+					ownFP[sid] = map[string]bool{}
+				}
+				ownFP[sid][fp] = true
+			}
 		}
-		for _, b := range borrowers[sk.sid] {
-			if !ownFP[b.ID][sk.fp] {
-				count(b, &sk.k, true)
+		if hidden == 0 && !k.Restricted && len(borrowers[sid]) > 0 {
+			lent = append(lent, lentKey{k: k, sid: sid, fp: fp})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for i := range lent {
+		lk := &lent[i]
+		for _, b := range borrowers[lk.sid] {
+			if !ownFP[b.ID][lk.fp] {
+				count(b, &lk.k, true)
 			}
 		}
 	}
@@ -237,7 +259,15 @@ func (s *Store) FillStats(ctx context.Context, svcs []*Service, includeHidden bo
 	if !includeHidden {
 		rq += notHidden
 	}
-	rows2, err := s.r.QueryContext(ctx, rq+` GROUP BY e.service_id`, time.Now().Add(-24*time.Hour).Unix())
+	// For a few services, only theirs: a range of events_service each.
+	args := []any{time.Now().Add(-24 * time.Hour).Unix()}
+	if only != nil {
+		rq += ` AND e.service_id IN (` + placeholders(len(svcs)) + `)`
+		for _, sv := range svcs {
+			args = append(args, sv.ID)
+		}
+	}
+	rows2, err := s.r.QueryContext(ctx, rq+` GROUP BY e.service_id`, args...)
 	if err != nil {
 		return err
 	}
@@ -253,6 +283,18 @@ func (s *Store) FillStats(ctx context.Context, svcs []*Service, includeHidden bo
 		}
 	}
 	return rows2.Err()
+}
+
+// fillStatsByIDMax is the most services FillStats reads the keys of by id;
+// for more it reads every key, which is cheaper than a long IN list.
+var fillStatsByIDMax = 50
+
+// sourceOf is the service whose keys sv also uses, 0 for none.
+func sourceOf(sv *Service) int64 {
+	if sv.KeySourceID != nil && *sv.KeySourceID != sv.ID {
+		return *sv.KeySourceID
+	}
+	return 0
 }
 
 func (s *Store) SetServiceLogo(ctx context.Context, id int64, data []byte, mime string) error {

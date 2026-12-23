@@ -1,8 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -48,40 +51,87 @@ type KeyTwin struct {
 
 // FillTwins sets Twins on each key that has the same secret in another
 // service. Hidden twins are listed only when includeHidden is set.
+//
+// secret_fp has no index of its own, so joining keys to keys on it read
+// every key once per key asked about: the Keys page took seconds with a few
+// thousand keys. This reads the keys table once instead, and matches the
+// secrets here: for a few keys, only the keys holding their secrets; for
+// many (more than twinsByIDMax), every live key.
 func (s *Store) FillTwins(ctx context.Context, keys []*Key, includeHidden bool) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	byID := map[int64]*Key{}
-	args := []any{}
+	byID := make(map[int64]*Key, len(keys))
 	for _, k := range keys {
 		byID[k.ID] = k
-		args = append(args, k.ID)
 	}
-	q := `SELECT k.id, t.id, t.label, sv.id, sv.slug, sv.name FROM keys k
-		JOIN ` + liveKeys + ` t ON t.secret_fp=k.secret_fp AND t.service_id<>k.service_id
-		JOIN ` + liveServices + ` sv ON sv.id=t.service_id
-		WHERE k.id IN (` + placeholders(len(args)) + `)`
-	if !includeHidden {
-		q += ` AND t.hidden=0`
+	q := `SELECT k.id, k.service_id, k.secret_fp, k.label, k.hidden, k.deleted_at IS NULL, sv.id IS NOT NULL, COALESCE(sv.slug,''), COALESCE(sv.name,'')
+		FROM keys k LEFT JOIN services sv ON sv.id=k.service_id AND sv.deleted_at IS NULL WHERE `
+	var args []any
+	if len(byID) <= twinsByIDMax {
+		ids := make([]any, 0, len(byID))
+		for id := range byID {
+			ids = append(ids, id)
+		}
+		ph := placeholders(len(ids))
+		q += `(k.deleted_at IS NULL OR k.id IN (` + ph + `)) AND k.secret_fp IN (SELECT secret_fp FROM keys WHERE id IN (` + ph + `))`
+		args = append(append(args, ids...), ids...)
+	} else {
+		q += `k.deleted_at IS NULL`
 	}
-	rows, err := s.r.QueryContext(ctx, q+` ORDER BY sv.name, t.id`, args...)
+	rows, err := s.r.QueryContext(ctx, q, args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
+	type twinRow struct {
+		t    KeyTwin
+		fp   string
+		ok   bool // live, in a live service, and visible
+		mine bool // one of keys
+	}
+	all := []twinRow{}
+	holders := map[string][]*Key{}
 	for rows.Next() {
-		var id int64
-		var t KeyTwin
-		if err := rows.Scan(&id, &t.KeyID, &t.Label, &t.ServiceID, &t.ServiceSlug, &t.ServiceName); err != nil {
+		var r twinRow
+		var hidden int
+		var liveKey, liveSvc bool
+		if err := rows.Scan(&r.t.KeyID, &r.t.ServiceID, &r.fp, &r.t.Label, &hidden, &liveKey, &liveSvc, &r.t.ServiceSlug, &r.t.ServiceName); err != nil {
 			return err
 		}
-		if k := byID[id]; k != nil {
-			k.Twins = append(k.Twins, t)
+		r.ok = liveKey && liveSvc && (hidden == 0 || includeHidden)
+		if k := byID[r.t.KeyID]; k != nil {
+			holders[r.fp] = append(holders[r.fp], k)
+		}
+		all = append(all, r)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	twins := all[:0]
+	for _, r := range all {
+		if r.ok && len(holders[r.fp]) > 0 {
+			twins = append(twins, r)
 		}
 	}
-	return rows.Err()
+	// Each key's twins by service name, then key id.
+	slices.SortFunc(twins, func(a, b twinRow) int {
+		return cmp.Or(strings.Compare(a.t.ServiceName, b.t.ServiceName), cmp.Compare(a.t.KeyID, b.t.KeyID))
+	})
+	for _, r := range twins {
+		for _, k := range holders[r.fp] {
+			if k.ServiceID != r.t.ServiceID {
+				k.Twins = append(k.Twins, r.t)
+			}
+		}
+	}
+	return nil
 }
+
+// twinsByIDMax is the most keys FillTwins looks up by id; more read every
+// live key, which is cheaper than a long IN list and stays within SQLite's
+// bound parameter limit.
+var twinsByIDMax = 400
 
 // DuplicateKeyGroups lists secrets stored in more than one service, as the
 // keys that hold them. Hidden keys are left out.
@@ -117,33 +167,82 @@ func (s *Store) DistinctKeyStats(ctx context.Context, serviceIDs []int64, includ
 	if len(serviceIDs) == 0 {
 		return 0, 0, nil
 	}
-	args := make([]any, 0, len(serviceIDs))
-	for _, id := range serviceIDs {
-		args = append(args, id)
-	}
-	q := `SELECT secret_fp, status, cooldown_until, quota_remaining FROM keys WHERE deleted_at IS NULL AND service_id IN (` + placeholders(len(args)) + `)`
-	if !includeHidden {
-		q += ` AND hidden=0`
-	}
-	rows, err := s.r.QueryContext(ctx, q, args...)
+	totals, avail, err := s.DistinctKeyStatsGroups(ctx, [][]int64{serviceIDs}, includeHidden)
 	if err != nil {
 		return 0, 0, err
 	}
+	return totals[0], avail[0], nil
+}
+
+// DistinctKeyStatsGroups is DistinctKeyStats for several groups of services
+// at once (the service list's families), in one query. A service may be in
+// more than one group.
+func (s *Store) DistinctKeyStatsGroups(ctx context.Context, groups [][]int64, includeHidden bool) (totals, available []int, err error) {
+	totals, available = make([]int, len(groups)), make([]int, len(groups))
+	in := map[int64][]int{} // service id: the groups it is in
+	args := []any{}
+	for g, ids := range groups {
+		for _, id := range ids {
+			if _, ok := in[id]; !ok {
+				args = append(args, id)
+			}
+			if gs := in[id]; len(gs) == 0 || gs[len(gs)-1] != g {
+				in[id] = append(gs, g)
+			}
+		}
+	}
+	if len(args) == 0 {
+		return totals, available, nil
+	}
+	q := `SELECT service_id, secret_fp, status, cooldown_until, quota_remaining FROM keys WHERE deleted_at IS NULL`
+	if !includeHidden {
+		q += ` AND hidden=0`
+	}
+	// A long IN list costs more than reading every key and skipping here.
+	if len(args) <= distinctByIDMax {
+		q += ` AND service_id IN (` + placeholders(len(args)) + `)`
+	} else {
+		args = nil
+	}
+	rows, err := s.r.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer rows.Close()
-	seen, free := map[string]bool{}, map[string]bool{}
+	seen, free := make([]map[string]bool, len(groups)), make([]map[string]bool, len(groups))
+	for g := range groups {
+		seen[g], free[g] = map[string]bool{}, map[string]bool{}
+	}
 	t := time.Now()
 	for rows.Next() {
+		var sid int64
 		var fp string
 		var k Key
 		var cd, qr sql.NullInt64
-		if err := rows.Scan(&fp, &k.Status, &cd, &qr); err != nil {
-			return 0, 0, err
+		if err := rows.Scan(&sid, &fp, &k.Status, &cd, &qr); err != nil {
+			return nil, nil, err
+		}
+		gs := in[sid]
+		if len(gs) == 0 {
+			continue
 		}
 		k.CooldownUntil, k.QuotaRemaining = toTime(cd), toInt(qr)
-		seen[fp] = true
-		if k.Available(t) {
-			free[fp] = true
+		ok := k.Available(t)
+		for _, g := range gs {
+			seen[g][fp] = true
+			if ok {
+				free[g][fp] = true
+			}
 		}
 	}
-	return len(seen), len(free), rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	for g := range groups {
+		totals[g], available[g] = len(seen[g]), len(free[g])
+	}
+	return totals, available, nil
 }
+
+// distinctByIDMax is the most services DistinctKeyStatsGroups selects by id.
+var distinctByIDMax = 50

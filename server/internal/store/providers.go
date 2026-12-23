@@ -81,8 +81,61 @@ func scanProvider(row interface{ Scan(...any) error }) (*Provider, error) {
 	return &p, nil
 }
 
+// providerListCols is providerCols without the two counts, which
+// ListProviders makes in one pass over services and keys rather than two
+// subqueries per provider.
+const providerListCols = `p.slug, p.name, p.category, p.description, p.website, p.docs_url, p.color, p.status, p.builtin, p.source,
+p.version, p.spec, p.created_at, p.updated_at, p.logo IS NOT NULL, p.logo_rev, 0, 0`
+
+// ListProviders reads every provider with its counts, in one snapshot of
+// the read pool.
 func (s *Store) ListProviders(ctx context.Context) ([]*Provider, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+providerCols+` FROM providers p ORDER BY p.builtin DESC, p.name`)
+	tx, err := s.rd.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// The counts first: services and visible keys by provider, as
+	// providerCols counts them.
+	provOf := map[int64]string{}
+	svcs, keys := map[string]int{}, map[string]int{}
+	rows, err := tx.QueryContext(ctx, `SELECT id, provider FROM services WHERE deleted_at IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id int64
+		var prov string
+		if err := rows.Scan(&id, &prov); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		provOf[id] = prov
+		svcs[prov]++
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT service_id FROM keys WHERE hidden=0 AND deleted_at IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var sid int64
+		if err := rows.Scan(&sid); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if prov, ok := provOf[sid]; ok {
+			keys[prov]++
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT `+providerListCols+` FROM providers p ORDER BY p.builtin DESC, p.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +146,7 @@ func (s *Store) ListProviders(ctx context.Context) ([]*Provider, error) {
 		if err != nil {
 			return nil, err
 		}
+		p.ServicesCount, p.KeysCount = svcs[p.Slug], keys[p.Slug]
 		out = append(out, p)
 	}
 	return out, rows.Err()
