@@ -6,10 +6,11 @@
 //
 //  1. Known secrets. Every pool key (plus per call extras such as a builder
 //     run's test keys or a chat thread's vault, passed in the context with
-//     WithSecrets) is replaced, raw and URL escaped, by "[key ...c21e]". The
-//     pool can hold thousands of keys, so the decrypted set is loaded once
-//     into a strings.Replacer (a trie: one pass over the text, whatever the
-//     number of keys) and rebuilt only after Invalidate, which the store
+//     WithSecrets) is replaced, raw, URL escaped and JSON escaped, by
+//     "[key ...c21e]". The pool can hold thousands of keys, so the
+//     decrypted set is loaded once into a strings.Replacer (a trie: one pass
+//     over the text, whatever the number of keys) and rebuilt only after
+//     Invalidate, which the store
 //     calls whenever a key is created, replaced or deleted. Secrets shorter
 //     than MinKnown are skipped: an exact match on a 5 character value would
 //     rewrite ordinary words and numbers.
@@ -29,7 +30,9 @@
 package redact
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/url"
 	"sort"
 	"strings"
@@ -203,7 +206,7 @@ func replacer(secrets []string) *strings.Replacer {
 		seen[s] = true
 		ph := Placeholder(s)
 		pairs = append(pairs, pair{s, ph})
-		for _, esc := range []string{url.QueryEscape(s), url.PathEscape(s)} {
+		for _, esc := range []string{url.QueryEscape(s), url.PathEscape(s), jsonEscape(s, true), jsonEscape(s, false)} {
 			if esc != s && !seen[esc] {
 				seen[esc] = true
 				pairs = append(pairs, pair{esc, ph})
@@ -219,6 +222,20 @@ func replacer(secrets []string) *strings.Replacer {
 		args = append(args, p.old, p.new)
 	}
 	return strings.NewReplacer(args...)
+}
+
+// jsonEscape is s as it appears inside a JSON string, with or without
+// HTML characters escaped: an upstream that echoes a request body quotes a
+// key holding a quote, a backslash or < > & that way.
+func jsonEscape(s string, html bool) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(html)
+	if enc.Encode(s) != nil {
+		return s
+	}
+	out := strings.TrimSuffix(b.String(), "\n")
+	return out[1 : len(out)-1]
 }
 
 type ctxKey struct{}
