@@ -23,7 +23,7 @@ import { api, ApiError, errorMessage } from "../../lib/api";
 import { can } from "../../lib/perms";
 import { STRATEGY_LABEL, compact, num } from "../../lib/format";
 import type { Key } from "../../lib/types";
-import { useNow } from "../../hooks/useNow";
+import { LiveClockProvider, liveClock, useClockFlips } from "../../hooks/useNow";
 import { usePoll } from "../../hooks/usePoll";
 import { isBusy } from "../../components/StatusPill";
 import { providerGivesReset } from "../../components/KeyBits";
@@ -60,6 +60,8 @@ import { KeyRingArt, LostPathArt, PulseArt } from "@/components/foundations/illu
 type Tab = "keys" | "mcp" | "activity" | "integrate" | "settings";
 
 const EMPTY_KEYS: Key[] = [];
+/** Ticks every second; the times on screen read it themselves (hooks/useNow.ts). */
+const CLOCK = liveClock(1000);
 
 export function ServicePage() {
   const id = Number(useParams().id);
@@ -73,7 +75,11 @@ export function ServicePage() {
   const { apps, fetch: fetchApps } = useApps();
   const events = useEvents((s) => s.byService[id]);
   const fetchEvents = useEvents((s) => s.fetchForService);
-  const now = useNow(1000);
+  // The page's own use of the clock is a cooldown that ends (liveStatus): it
+  // renders again when the clock passes one. The times in the key rows and
+  // events tick by themselves.
+  const flips = useMemo(() => keys.flatMap((k) => (k.cooldown_until ? [Date.parse(k.cooldown_until)] : [])), [keys]);
+  const now = useClockFlips(CLOCK, flips);
   useTitle(service?.name ?? "Service");
   const ensureProviders = useProviders((s) => s.ensure);
   const providersLoaded = useProviders((s) => s.loaded);
@@ -238,270 +244,272 @@ export function ServicePage() {
   );
 
   return (
-    <div>
-      <Breadcrumb className="mb-3">
-        <BreadcrumbItem href="/">Catalog</BreadcrumbItem>
-        <BreadcrumbItem current>{service.name}</BreadcrumbItem>
-      </Breadcrumb>
-      <PageHeader
-        leading={
-          <>
-            <ServiceLogo service={service} size="md" className="mt-0.5 sm:hidden" />
-            <ServiceLogo service={service} size="lg" className="hidden sm:flex" />
-          </>
-        }
-        title={service.name}
-        meta={
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <span>{service.slug}</span>
-            <span aria-hidden="true">·</span>
-            <RouterLink
-              to={`/providers/${shown?.slug ?? service.provider}`}
-              className="rounded-sm underline-offset-2 outline-none hover:text-text-primary hover:underline focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-            >
-              {shown?.name ?? docSlug}
-            </RouterLink>
-            {service.peer_link_id && (
-              <>
-                <span aria-hidden="true">·</span>
-                <RouterLink
-                  to="/sharing"
-                  className="rounded-sm underline-offset-2 outline-none hover:text-text-primary hover:underline focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-                >
-                  via {service.peer_name || "another server"}
-                </RouterLink>
-              </>
-            )}
-            <span aria-hidden="true">·</span>
-            <span>{STRATEGY_LABEL[service.strategy]}</span>
-            {service.max_concurrency > 0 && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{service.max_concurrency} per key</span>
-              </>
-            )}
-            <span aria-hidden="true">·</span>
-            <span className="wrap-anywhere min-w-0 max-w-full" dir="ltr">
-              {service.mcp_url || service.base_url}
-            </span>
-          </div>
-        }
-        actions={
-          <>
-            <ActionIcon icon={RiRefreshLine} label="Reload" size="medium" busy={refreshing} disabled={refreshing} onClick={() => void refresh()} />
-            <LlmBriefButton service={service} />
-            {/* Icon only until the header has room, so its actions keep one row. */}
-            <span className="2xl:hidden">
-              <ActionIcon icon={RiSparkling2Line} label="Ask AI" size="medium" onClick={() => setChatting(true)} />
-            </span>
-            <Button variant="secondary" leadingIcon={RiSparkling2Line} onClick={() => setChatting(true)} className="max-2xl:hidden">
-              Ask AI
-            </Button>
-            {perms.manage && keys.length > 0 && hasHealthCheck && (
-              <Button
-                variant="secondary"
-                leadingIcon={checking ? ButtonSpinner : RiPulseLine}
-                disabled={checking}
-                onClick={() => void checkAll()}
-                className="flex-1 sm:flex-none"
+    <LiveClockProvider clock={CLOCK}>
+      <div>
+        <Breadcrumb className="mb-3">
+          <BreadcrumbItem href="/">Catalog</BreadcrumbItem>
+          <BreadcrumbItem current>{service.name}</BreadcrumbItem>
+        </Breadcrumb>
+        <PageHeader
+          leading={
+            <>
+              <ServiceLogo service={service} size="md" className="mt-0.5 sm:hidden" />
+              <ServiceLogo service={service} size="lg" className="hidden sm:flex" />
+            </>
+          }
+          title={service.name}
+          meta={
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span>{service.slug}</span>
+              <span aria-hidden="true">·</span>
+              <RouterLink
+                to={`/providers/${shown?.slug ?? service.provider}`}
+                className="rounded-sm underline-offset-2 outline-none hover:text-text-primary hover:underline focus-visible:ring-2 focus-visible:ring-border-focus-ring"
               >
-                {checking ? "Checking" : "Check all"}
+                {shown?.name ?? docSlug}
+              </RouterLink>
+              {service.peer_link_id && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <RouterLink
+                    to="/sharing"
+                    className="rounded-sm underline-offset-2 outline-none hover:text-text-primary hover:underline focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                  >
+                    via {service.peer_name || "another server"}
+                  </RouterLink>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span>{STRATEGY_LABEL[service.strategy]}</span>
+              {service.max_concurrency > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{service.max_concurrency} per key</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className="wrap-anywhere min-w-0 max-w-full" dir="ltr">
+                {service.mcp_url || service.base_url}
+              </span>
+            </div>
+          }
+          actions={
+            <>
+              <ActionIcon icon={RiRefreshLine} label="Reload" size="medium" busy={refreshing} disabled={refreshing} onClick={() => void refresh()} />
+              <LlmBriefButton service={service} />
+              {/* Icon only until the header has room, so its actions keep one row. */}
+              <span className="2xl:hidden">
+                <ActionIcon icon={RiSparkling2Line} label="Ask AI" size="medium" onClick={() => setChatting(true)} />
+              </span>
+              <Button variant="secondary" leadingIcon={RiSparkling2Line} onClick={() => setChatting(true)} className="max-2xl:hidden">
+                Ask AI
               </Button>
-            )}
-            {perms.manage && service.auth_type === "oauth2" && <OAuthConnectButton onClick={() => setTab("keys")} className="flex-1 sm:flex-none" />}
-            {perms.manage && service.auth_type !== "oauth2" && !service.peer_link_id && (
-              <Button variant="primary" leadingIcon={RiAddLine} onClick={() => setAdding(true)} className="flex-1 sm:flex-none">
-                Add keys
-              </Button>
-            )}
-          </>
-        }
-        className="mb-0"
-      />
-      {service.description && <p className="mt-4 max-w-2xl text-body-2-regular text-text-secondary">{service.description}</p>}
-      {perms.manage && keys.length > 0 && provider && !hasHealthCheck && (
-        <p className="mt-3 flex items-start gap-1.5 text-body-2-regular text-text-secondary">
-          <RiInformationLine className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          This provider has no health check. Validity comes from real requests.
-        </p>
-      )}
-
-      {/* Phones: two columns, and the tiles that read 0 for momentary states drop out to keep the keys close. */}
-      <div className="mt-6 grid grid-cols-2 gap-2.5 sm:mt-8 sm:grid-cols-4 lg:grid-cols-7" role="group" aria-label="Key pool summary">
-        <StatTile
-          label="Available"
-          value={num(counts.available)}
-          tone={counts.available > 0 ? "success" : counts.busy > 0 ? undefined : "error"}
-          sub={counts.backup ? `${counts.backup} backup` : undefined}
+              {perms.manage && keys.length > 0 && hasHealthCheck && (
+                <Button
+                  variant="secondary"
+                  leadingIcon={checking ? ButtonSpinner : RiPulseLine}
+                  disabled={checking}
+                  onClick={() => void checkAll()}
+                  className="flex-1 sm:flex-none"
+                >
+                  {checking ? "Checking" : "Check all"}
+                </Button>
+              )}
+              {perms.manage && service.auth_type === "oauth2" && <OAuthConnectButton onClick={() => setTab("keys")} className="flex-1 sm:flex-none" />}
+              {perms.manage && service.auth_type !== "oauth2" && !service.peer_link_id && (
+                <Button variant="primary" leadingIcon={RiAddLine} onClick={() => setAdding(true)} className="flex-1 sm:flex-none">
+                  Add keys
+                </Button>
+              )}
+            </>
+          }
+          className="mb-0"
         />
-        <StatTile
-          className={cx(!counts.busy && "max-sm:hidden")}
-          label="Busy"
-          value={num(counts.busy)}
-          tone={counts.busy ? "accent" : undefined}
-          sub="at their concurrency limit"
-        />
-        <StatTile
-          className={cx(!counts.cooling && "max-sm:hidden")}
-          label="Cooling"
-          value={num(counts.cooling)}
-          tone={counts.cooling ? "warning" : undefined}
-        />
-        <StatTile label="Out of quota" value={num(counts.exhausted)} tone={counts.exhausted ? "warning" : undefined} />
-        {/* Banned keys count as invalid here; the sub line splits them out. */}
-        <StatTile
-          label="Invalid"
-          value={num(counts.invalid + counts.banned)}
-          tone={counts.invalid + counts.banned ? "error" : undefined}
-          sub={counts.banned ? `${counts.banned} banned` : undefined}
-        />
-        <StatTile
-          className={cx(!counts.inUse && "max-sm:hidden")}
-          label="In use"
-          value={num(counts.inUse)}
-          tone={counts.inUse > 0 ? "accent" : undefined}
-          sub="requests running now"
-        />
-        <StatTile label="Requests, 24h" value={compact(service.requests_24h)} />
-      </div>
-
-      {service.peer_link_id && perms.manage && <PeerProviderNote service={service} canPull={perms.hidden} className="mt-4" />}
-      <OffersBlock
-        spec={shown?.spec}
-        className="mt-4"
-        showEmpty={perms.super && !!shown && !service.peer_link_id}
-        checked={shown ? <OfferCheckedLine provider={shown} /> : undefined}
-        action={
-          perms.super && shown && !service.peer_link_id ? (
-            <OfferCheckButton provider={shown} onDone={() => void fetchProviders().catch(() => undefined)} />
-          ) : undefined
-        }
-      />
-
-      <ApisBlock spec={shown?.spec} service={service.slug} className="mt-4" />
-
-      <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as Tab)} className="mt-10 gap-6">
-        <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden">
-          <TabList aria-label="Service sections" className="min-w-max">
-            {tabs.map((t) => (
-              <TabItem key={t.id} id={t.id} count={t.count}>
-                {t.label}
-              </TabItem>
-            ))}
-          </TabList>
-        </div>
-
-        {/* Only the selected panel mounts, so each switch settles in with fade-up instead of swapping in place. */}
-        <TabPanel id="keys" className="fade-up">
-          {service.auth_type === "oauth2" && <OAuthAccountsPanel service={service} canManage={perms.manage} onChange={() => void fetchKeys(service.id).catch(() => undefined)} />}
-          <KeySourcePanel
-            service={service}
-            shared={sharedKeys}
-            manage={perms.manage}
-            className="mb-4"
-            onChange={() => {
-              void fetchOne(service.id).catch(() => undefined);
-              void fetchKeys(service.id).catch(() => undefined);
-            }}
-          />
-          {!keysLoaded ? (
-            rowSkeleton("Loading keys")
-          ) : keys.length === 0 && (service.key_source_id || service.auth_type === "oauth2") ? null : keys.length === 0 ? (
-            <EmptyState
-              art={KeyRingArt}
-              as="h2"
-              icon={AcnKeyPool}
-              title="No keys in this pool yet"
-              body={
-                service.peer_link_id
-                  ? "Keys here come from the other server."
-                  : perms.manage
-                    ? "Paste a key from each account you own. Acnologia rotates through them and rests any key that hits a limit."
-                    : "No keys here yet. Ask an admin to add some."
-              }
-              action={
-                perms.manage && !service.peer_link_id ? (
-                  <Button variant="primary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>
-                    Add keys
-                  </Button>
-                ) : undefined
-              }
-            />
-          ) : (
-            <KeysTable
-              keys={keys}
-              apps={apps}
-              now={now}
-              perms={perms}
-              serviceMax={service.max_concurrency ?? 0}
-              quotaUnit={provider?.spec?.quota?.unit}
-              resetExact={providerGivesReset(provider)}
-              strategy={service.strategy}
-              onOpen={setOpenKey}
-              onEdit={setEditing}
-              onReveal={setRevealing}
-            />
-          )}
-        </TabPanel>
-
-        {hasMcp && (
-          <TabPanel id="mcp" className="fade-up">
-            <ServiceMcpPanel service={service} canManage={perms.manage} onCount={setMcpToolCount} />
-          </TabPanel>
+        {service.description && <p className="mt-4 max-w-2xl text-body-2-regular text-text-secondary">{service.description}</p>}
+        {perms.manage && keys.length > 0 && provider && !hasHealthCheck && (
+          <p className="mt-3 flex items-start gap-1.5 text-body-2-regular text-text-secondary">
+            <RiInformationLine className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            This provider has no health check. Validity comes from real requests.
+          </p>
         )}
 
-        <TabPanel id="activity" className="fade-up">
-          {events === undefined ? (
-            rowSkeleton("Loading activity")
-          ) : events.length === 0 ? (
-            <EmptyState
-              art={PulseArt}
-              as="h2"
-              icon={RiFileList3Line}
-              title="No activity yet"
-              body="Requests, rate limits and health checks for this service show up here. Send a test request from the Integrate tab."
-              action={
-                <Button variant="secondary" onClick={() => setTab("integrate")}>
-                  Show integration code
-                </Button>
-              }
-            />
-          ) : (
-            <EventsList events={events} now={now} showService={false} />
-          )}
-        </TabPanel>
+        {/* Phones: two columns, and the tiles that read 0 for momentary states drop out to keep the keys close. */}
+        <div className="mt-6 grid grid-cols-2 gap-2.5 sm:mt-8 sm:grid-cols-4 lg:grid-cols-7" role="group" aria-label="Key pool summary">
+          <StatTile
+            label="Available"
+            value={num(counts.available)}
+            tone={counts.available > 0 ? "success" : counts.busy > 0 ? undefined : "error"}
+            sub={counts.backup ? `${counts.backup} backup` : undefined}
+          />
+          <StatTile
+            className={cx(!counts.busy && "max-sm:hidden")}
+            label="Busy"
+            value={num(counts.busy)}
+            tone={counts.busy ? "accent" : undefined}
+            sub="at their concurrency limit"
+          />
+          <StatTile
+            className={cx(!counts.cooling && "max-sm:hidden")}
+            label="Cooling"
+            value={num(counts.cooling)}
+            tone={counts.cooling ? "warning" : undefined}
+          />
+          <StatTile label="Out of quota" value={num(counts.exhausted)} tone={counts.exhausted ? "warning" : undefined} />
+          {/* Banned keys count as invalid here; the sub line splits them out. */}
+          <StatTile
+            label="Invalid"
+            value={num(counts.invalid + counts.banned)}
+            tone={counts.invalid + counts.banned ? "error" : undefined}
+            sub={counts.banned ? `${counts.banned} banned` : undefined}
+          />
+          <StatTile
+            className={cx(!counts.inUse && "max-sm:hidden")}
+            label="In use"
+            value={num(counts.inUse)}
+            tone={counts.inUse > 0 ? "accent" : undefined}
+            sub="requests running now"
+          />
+          <StatTile label="Requests, 24h" value={compact(service.requests_24h)} />
+        </div>
 
-        <TabPanel id="integrate" className="fade-up">
-          {perms.manage && <TryItPanel service={service} />}
-          <IntegratePanel service={service} />
-        </TabPanel>
-
-        <TabPanel id="settings" className="fade-up">
-          <ServiceSettings service={service} canManage={perms.manage} />
-        </TabPanel>
-      </Tabs>
-
-      {perms.manage && (
-        <AddKeysModal
-          open={adding}
-          onClose={() => setAdding(false)}
-          service={service}
-          apps={apps}
-          existingCount={keys.length}
-          canHidden={perms.hidden}
+        {service.peer_link_id && perms.manage && <PeerProviderNote service={service} canPull={perms.hidden} className="mt-4" />}
+        <OffersBlock
+          spec={shown?.spec}
+          className="mt-4"
+          showEmpty={perms.super && !!shown && !service.peer_link_id}
+          checked={shown ? <OfferCheckedLine provider={shown} /> : undefined}
+          action={
+            perms.super && shown && !service.peer_link_id ? (
+              <OfferCheckButton provider={shown} onDone={() => void fetchProviders().catch(() => undefined)} />
+            ) : undefined
+          }
         />
-      )}
-      <KeyEditModal
-        k={editingKey}
-        apps={apps}
-        canHidden={perms.hidden}
-        serviceMax={service.max_concurrency ?? 0}
-        onClose={() => setEditing(null)}
-      />
-      <RevealModal k={revealing} onClose={() => setRevealing(null)} />
-      <KeyDrawer keyId={openKey?.id ?? null} seed={openKey} onClose={() => setOpenKey(null)} />
-      <ServiceChat service={service} open={chatting} onClose={() => setChatting(false)} />
-    </div>
+
+        <ApisBlock spec={shown?.spec} service={service.slug} className="mt-4" />
+
+        <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as Tab)} className="mt-10 gap-6">
+          <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden">
+            <TabList aria-label="Service sections" className="min-w-max">
+              {tabs.map((t) => (
+                <TabItem key={t.id} id={t.id} count={t.count}>
+                  {t.label}
+                </TabItem>
+              ))}
+            </TabList>
+          </div>
+
+          {/* Only the selected panel mounts, so each switch settles in with fade-up instead of swapping in place. */}
+          <TabPanel id="keys" className="fade-up">
+            {service.auth_type === "oauth2" && <OAuthAccountsPanel service={service} canManage={perms.manage} onChange={() => void fetchKeys(service.id).catch(() => undefined)} />}
+            <KeySourcePanel
+              service={service}
+              shared={sharedKeys}
+              manage={perms.manage}
+              className="mb-4"
+              onChange={() => {
+                void fetchOne(service.id).catch(() => undefined);
+                void fetchKeys(service.id).catch(() => undefined);
+              }}
+            />
+            {!keysLoaded ? (
+              rowSkeleton("Loading keys")
+            ) : keys.length === 0 && (service.key_source_id || service.auth_type === "oauth2") ? null : keys.length === 0 ? (
+              <EmptyState
+                art={KeyRingArt}
+                as="h2"
+                icon={AcnKeyPool}
+                title="No keys in this pool yet"
+                body={
+                  service.peer_link_id
+                    ? "Keys here come from the other server."
+                    : perms.manage
+                      ? "Paste a key from each account you own. Acnologia rotates through them and rests any key that hits a limit."
+                      : "No keys here yet. Ask an admin to add some."
+                }
+                action={
+                  perms.manage && !service.peer_link_id ? (
+                    <Button variant="primary" leadingIcon={RiAddLine} onClick={() => setAdding(true)}>
+                      Add keys
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              <KeysTable
+                keys={keys}
+                apps={apps}
+                now={now}
+                perms={perms}
+                serviceMax={service.max_concurrency ?? 0}
+                quotaUnit={provider?.spec?.quota?.unit}
+                resetExact={providerGivesReset(provider)}
+                strategy={service.strategy}
+                onOpen={setOpenKey}
+                onEdit={setEditing}
+                onReveal={setRevealing}
+              />
+            )}
+          </TabPanel>
+
+          {hasMcp && (
+            <TabPanel id="mcp" className="fade-up">
+              <ServiceMcpPanel service={service} canManage={perms.manage} onCount={setMcpToolCount} />
+            </TabPanel>
+          )}
+
+          <TabPanel id="activity" className="fade-up">
+            {events === undefined ? (
+              rowSkeleton("Loading activity")
+            ) : events.length === 0 ? (
+              <EmptyState
+                art={PulseArt}
+                as="h2"
+                icon={RiFileList3Line}
+                title="No activity yet"
+                body="Requests, rate limits and health checks for this service show up here. Send a test request from the Integrate tab."
+                action={
+                  <Button variant="secondary" onClick={() => setTab("integrate")}>
+                    Show integration code
+                  </Button>
+                }
+              />
+            ) : (
+              <EventsList events={events} now={now} showService={false} />
+            )}
+          </TabPanel>
+
+          <TabPanel id="integrate" className="fade-up">
+            {perms.manage && <TryItPanel service={service} />}
+            <IntegratePanel service={service} />
+          </TabPanel>
+
+          <TabPanel id="settings" className="fade-up">
+            <ServiceSettings service={service} canManage={perms.manage} />
+          </TabPanel>
+        </Tabs>
+
+        {perms.manage && (
+          <AddKeysModal
+            open={adding}
+            onClose={() => setAdding(false)}
+            service={service}
+            apps={apps}
+            existingCount={keys.length}
+            canHidden={perms.hidden}
+          />
+        )}
+        <KeyEditModal
+          k={editingKey}
+          apps={apps}
+          canHidden={perms.hidden}
+          serviceMax={service.max_concurrency ?? 0}
+          onClose={() => setEditing(null)}
+        />
+        <RevealModal k={revealing} onClose={() => setRevealing(null)} />
+        <KeyDrawer keyId={openKey?.id ?? null} seed={openKey} onClose={() => setOpenKey(null)} />
+        <ServiceChat service={service} open={chatting} onClose={() => setChatting(false)} />
+      </div>
+    </LiveClockProvider>
   );
 }
 

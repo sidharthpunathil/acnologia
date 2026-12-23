@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { RiEditLine, RiEyeLine, RiEyeOffLine, RiPulseLine, RiRestartLine } from "@remixicon/react";
 import type { Key } from "../../lib/types";
@@ -10,7 +10,7 @@ import { useApps } from "../../stores/apps";
 import { useKeys } from "../../stores/keys";
 import { useInsights } from "../../stores/insights";
 import { toast } from "../../stores/toast";
-import { useNow } from "../../hooks/useNow";
+import { LiveClockProvider, NowText, liveClock, useClockFlips } from "../../hooks/useNow";
 import { useSheetLayout } from "../../components/Modal";
 import { EntityLogo, ServiceLogo } from "../../components/EntityLogo";
 import { StatusPill } from "../../components/StatusPill";
@@ -47,8 +47,15 @@ function Fact({ label, children, sub, wide }: { label: string; children: ReactNo
 /** Relative time as the value, exact time underneath so it is readable on touch screens too. */
 function When({ iso, now, never = "Never" }: { iso: string | null | undefined; now: number; never?: string }) {
   if (!iso) return <span className="text-text-secondary">{never}</span>;
-  return <time dateTime={iso}>{relTime(iso, now)}</time>;
+  return (
+    <time dateTime={iso}>
+      <NowText now={now} text={(n) => relTime(iso, n)} />
+    </time>
+  );
 }
+
+/** Ticks every second; the times in the drawer read it themselves (hooks/useNow.ts). */
+const CLOCK = liveClock(1000);
 
 const NO_HEALTH = "This provider has no health check, so Acnologia learns whether the key works from real requests.";
 
@@ -62,10 +69,11 @@ export function KeyDrawer({ keyId, seed, onClose }: { keyId: number | null; seed
   const perms = { manage: can.manage(role), hidden: can.hidden(role), reveal: can.reveal(role) };
   const insight = useInsights((s) => (keyId ? s.byId[keyId] : undefined));
   const fetchInsight = useInsights((s) => s.fetchInsight);
-  const { check, reset } = useKeys();
+  // Selectors, not the whole store, so the service page's key polling does not render the drawer.
+  const check = useKeys((s) => s.check);
+  const reset = useKeys((s) => s.reset);
   const { apps, loaded: appsLoaded, fetch: fetchApps } = useApps();
   const services = useServices((s) => s.services);
-  const now = useNow(1000);
   useLoadHandovers();
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<"check" | "reset" | null>(null);
@@ -97,6 +105,10 @@ export function KeyDrawer({ keyId, seed, onClose }: { keyId: number | null; seed
   }, [keyId, perms.manage, appsLoaded, fetchApps]);
 
   const raw = insight?.key ?? (seed && seed.id === keyId ? seed : null);
+  // The drawer's own use of the clock is the cooldown ending (liveStatus): it
+  // renders again then. The times it shows tick by themselves.
+  const flips = useMemo(() => (raw?.cooldown_until ? [Date.parse(raw.cooldown_until)] : []), [raw?.cooldown_until]);
+  const now = useClockFlips(CLOCK, flips);
   const k = raw ? withLiveStatus(raw, now) : null;
   const svc = insight?.service;
   const service = services.find((s) => s.id === (svc?.id ?? k?.service_id));
@@ -156,7 +168,7 @@ export function KeyDrawer({ keyId, seed, onClose }: { keyId: number | null; seed
     : [];
 
   return (
-    <>
+    <LiveClockProvider clock={CLOCK}>
       <Drawer
         isOpen={keyId !== null}
         onOpenChange={(o) => !o && onClose()}
@@ -232,7 +244,9 @@ export function KeyDrawer({ keyId, seed, onClose }: { keyId: number | null; seed
                 <span className="text-body-2-medium text-text-primary">
                   {k.validity === "valid" ? "Works. " : k.validity === "invalid" ? "Not working. " : "Not known yet. "}
                 </span>
-                <span className="wrap-anywhere">{validityText(k, now).replace(/\.$/, "")}.</span>
+                <span className="wrap-anywhere">
+                  <NowText now={now} text={(n) => `${validityText(k, n).replace(/\.$/, "")}.`} />
+                </span>
               </p>
 
               <section aria-labelledby="key-facts">
@@ -260,7 +274,7 @@ export function KeyDrawer({ keyId, seed, onClose }: { keyId: number | null; seed
                   </Fact>
                   {k.effective_status === "cooling" && k.cooldown_until && (
                     <Fact label="Cooling down" sub={dateTime(k.cooldown_until)} wide>
-                      <span className="font-mono tabular-nums">Back in {countdown(k.cooldown_until, now)}</span>
+                      <span className="font-mono tabular-nums">Back in <NowText now={now} text={(n) => countdown(k.cooldown_until, n)} /></span>
                     </Fact>
                   )}
                   <Fact label="Quota" wide>
@@ -321,7 +335,7 @@ export function KeyDrawer({ keyId, seed, onClose }: { keyId: number | null; seed
                             </div>
                           </div>
                           <time dateTime={e.ts} title={dateTime(e.ts)} className="shrink-0 font-mono text-caption-1-regular text-text-tertiary">
-                            {relTime(e.ts, now)}
+                            <NowText now={now} text={(n) => relTime(e.ts, n)} />
                           </time>
                         </li>
                       ))}
@@ -398,6 +412,6 @@ export function KeyDrawer({ keyId, seed, onClose }: { keyId: number | null; seed
       )}
       {/* A snapshot, so background refreshes never trigger a second (audited) reveal. */}
       <RevealModal k={revealing} onClose={() => setRevealing(null)} />
-    </>
+    </LiveClockProvider>
   );
 }

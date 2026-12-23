@@ -5,6 +5,7 @@ import { compact as short, dateTime, num, plural, relTime } from "../lib/format"
 import { Chip, type ChipColor } from "@/components/base/badges/chip";
 import { Meter, type MeterTone } from "@/components/base/meter/meter";
 import { cx } from "@/utils/cx";
+import { NowText, useNowText } from "../hooks/useNow";
 
 const VALIDITY: Record<Validity, { label: string; icon: typeof RiCheckboxCircleLine; color: ChipColor; iconCls: string }> = {
   valid: { label: "valid", icon: RiCheckboxCircleLine, color: "lime", iconCls: "text-notification-success-foreground" },
@@ -68,7 +69,7 @@ export function ValidityLine({
 }) {
   const v = VALIDITY[k.validity ?? "unknown"] ?? VALIDITY.unknown;
   const I = v.icon;
-  const text = validityText(k, now);
+  const text = useNowText((n) => validityText(k, n), now);
   return (
     <div className={cx("flex min-w-0 items-start gap-1.5 text-caption-1-regular text-text-secondary", className)} title={clamp ? text : undefined}>
       <I className={cx("mt-px size-3.5 shrink-0", v.iconCls)} aria-hidden />
@@ -138,7 +139,7 @@ export function TimeAgo({ iso, now, never = "never", className }: { iso: string 
   if (!iso) return <span className={className}>{never}</span>;
   return (
     <time dateTime={iso} title={dateTime(iso)} className={className}>
-      {relTime(iso, now)}
+      <NowText now={now} text={(n) => relTime(iso, n)} />
     </time>
   );
 }
@@ -206,11 +207,16 @@ export function QuotaMeter({
       )}
       {!Number.isNaN(reset) && (
         <div className="mt-1 font-mono text-caption-1-regular text-text-secondary" title={dateTime(k.quota_reset_at)}>
-          {reset <= now
-            ? "reset due now"
-            : exhausted && resetExact !== true
-              ? `resets ${relTime(k.quota_reset_at, now).replace(/^in /, "in about ")}${resetExact === false ? " (estimate)" : ""}`
-              : `resets ${relTime(k.quota_reset_at, now)}`}
+          <NowText
+            now={now}
+            text={(n) =>
+              reset <= n
+                ? "reset due now"
+                : exhausted && resetExact !== true
+                  ? `resets ${relTime(k.quota_reset_at, n).replace(/^in /, "in about ")}${resetExact === false ? " (estimate)" : ""}`
+                  : `resets ${relTime(k.quota_reset_at, n)}`
+            }
+          />
         </div>
       )}
     </div>

@@ -6,7 +6,7 @@ import { useServices } from "../stores/services";
 import { toast } from "../stores/toast";
 import { errorMessage } from "../lib/api";
 import { EVENT_KINDS, type EventKind } from "../lib/types";
-import { useNow } from "../hooks/useNow";
+import { LiveClockProvider, liveClock } from "../hooks/useNow";
 import { EventsList } from "../components/EventsList";
 import { Button } from "@/components/base/buttons/button";
 import { Pagination } from "@/components/base/pagination/pagination";
@@ -21,30 +21,37 @@ const REFRESH_MS = 10000;
 const ALL = "all";
 /** Events per page. The feed holds the newest 200, so this is at most four pages. */
 const PAGE_SIZE = 50;
+/** Every 5s, the times in the list read it themselves (hooks/useNow.ts); the page does not render on a tick. */
+const CLOCK = liveClock(5000);
 
 export function ActivityPage() {
   useTitle("Activity");
-  const { feed, feedLoaded, fetchFeed } = useEvents();
+  const feed = useEvents((s) => s.feed);
+  const feedLoaded = useEvents((s) => s.feedLoaded);
+  const fetchFeed = useEvents((s) => s.fetchFeed);
+  const pollFeed = useEvents((s) => s.pollFeed);
   const { services, loaded: servicesLoaded, fetch: fetchServices } = useServices();
   const [serviceId, setServiceId] = useState<string>("");
   const [kind, setKind] = useState<EventKind | "">("");
   const [live, setLive] = useState(true);
   const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(1);
-  const now = useNow(5000);
 
+  // A quiet load is the live refresh: only events newer than the feed's
+  // newest, with a full read now and then (stores/events.ts).
   const load = useCallback(
     async (quiet: boolean) => {
       if (!quiet) setLoading(true);
       try {
-        await fetchFeed({ service_id: serviceId ? Number(serviceId) : undefined, limit: 200 });
+        const params = { service_id: serviceId ? Number(serviceId) : undefined };
+        await (quiet ? pollFeed(params) : fetchFeed(params));
       } catch (e) {
         if (!quiet) toast.error(errorMessage(e));
       } finally {
         if (!quiet) setLoading(false);
       }
     },
-    [fetchFeed, serviceId],
+    [fetchFeed, pollFeed, serviceId],
   );
 
   useEffect(() => {
@@ -163,7 +170,9 @@ export function ActivityPage() {
       ) : (
         <div className="flex flex-col gap-4">
           {/* Keyed by page so a new page renders still instead of every row entering as a fresh event. */}
-          <EventsList key={current} events={pageEvents} now={now} serviceIdBySlug={idBySlug} />
+          <LiveClockProvider clock={CLOCK}>
+            <EventsList key={current} events={pageEvents} now={CLOCK.read()} serviceIdBySlug={idBySlug} />
+          </LiveClockProvider>
           <Pagination page={current} totalPages={pageCount} onChange={goTo} aria-label="Activity pages" />
         </div>
       )}
