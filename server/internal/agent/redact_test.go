@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/redact"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
@@ -75,17 +74,7 @@ func TestBuilderNeverSendsOrLogsTheTestKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got *store.AgentRun
-	for i := 0; i < 500; i++ {
-		got, _ = a.Store.GetRun(ctx, run.ID)
-		if got.Status == "failed" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got.Status != "failed" {
-		t.Fatalf("run status %s", got.Status)
-	}
+	got := waitRun(t, a, run.ID, func(r *store.AgentRun) bool { return r.Status == "failed" })
 	secrets := []string{runTestKey, runOtherKey, pastedAnt, "9Qm2Xr7Lp4Vb8Nc1", "Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe"}
 	sent := f.all()
 	if !strings.Contains(sent, "live_check") || !strings.Contains(sent, "[key ...8Nc1]") {
@@ -147,14 +136,7 @@ func TestSubmitScrubsTestKeysFromURLsAndNaming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got *store.AgentRun
-	for i := 0; i < 500; i++ {
-		got, _ = a.Store.GetRun(ctx, run.ID)
-		if got.Status == "failed" && got.Description != "" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	got := waitRun(t, a, run.ID, func(r *store.AgentRun) bool { return r.Status == "failed" && r.Description != "" })
 	in, _ := json.Marshal(got.Input)
 	if !strings.Contains(string(in), "[key ...6161]") {
 		t.Fatalf("run input: %s", in)
