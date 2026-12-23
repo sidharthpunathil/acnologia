@@ -409,7 +409,17 @@ type AdmissionLimits struct {
 
 // GetAdmissionLimits reads the limits a request of app appID made with
 // token tokenID (0 for none) is admitted under.
+// The answer is cached until the next write to apps or app_tokens
+// (authcache.go); a read error, such as limits stored as bad JSON, is not,
+// so admission fails closed on every request that meets it.
 func (s *Store) GetAdmissionLimits(ctx context.Context, appID, tokenID int64) (AdmissionLimits, error) {
+	return cached(s.watch, watchApps, &s.caches.admission, [2]int64{appID, tokenID}, AdmissionLimits.clone, func() (AdmissionLimits, int64, error) {
+		in, err := s.readAdmissionLimits(ctx, appID, tokenID)
+		return in, 0, err
+	})
+}
+
+func (s *Store) readAdmissionLimits(ctx context.Context, appID, tokenID int64) (AdmissionLimits, error) {
 	var out AdmissionLimits
 	var dr, mr sql.NullInt64
 	var db, mb sql.NullFloat64

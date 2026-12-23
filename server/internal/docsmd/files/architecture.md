@@ -464,6 +464,45 @@ obvious:
   goes, so it no longer sorts every event of the range. The Getting
   started checklist asks only whether there was a request in 90 days and
   stops at the first.
+
+  pool of `query_only` connections, one per CPU the process may use and at
+  least four, so a slow Usage or overview query never holds up the requests
+  behind it. In WAL mode a read sees every commit made before it starts, so
+  a revoked token, paused share or disabled key is refused on the very next
+  request. Hot queries keep their prepared statements per pool.
+- **Cached hot reads, kept exact by the writer.** Every request reads its
+  app token (with the app), its admission limits and its service. Those
+  rows rarely change, so the store keeps them in memory
+  (`internal/store/authcache.go`). Nothing in the cache expires on a timer:
+  SQLite tells the store what the writer changes (`watch.go`). Its
+  pre-update hook sees every row any statement, trigger or cascade inserts,
+  updates or deletes. When a transaction that touched `apps`, `app_tokens`
+  or `users` commits, the generation of the token and admission entries
+  moves on; `services` or `peer_links` do the same for the service entries.
+  The generation moves after the commit and before the write returns, and
+  an entry keeps the generation taken before its read. So a request that
+  starts after a revoke, a disable, a trash or a limit change reads the
+  database again, whichever code path made the change. Callers get copies,
+  unknown tokens are never cached, and an app's token count, which changes
+  as its tokens expire, is kept only until the next expiry.
+- **Group commit.** The small writes each request makes (the key's use
+  count, its event, the app's usage counters, the key's OK mark, the token's
+  last use, a lease's row and the claim of its outcome) queue for the
+  writer: those that arrive while a commit runs share the next transaction,
+  each under its own `SAVEPOINT`. The writes of one request that belong
+  together are one job, committed or rolled back as a whole: a proxied
+  request's event and the key's OK mark, and a lease's row, exclusive mark,
+  usage and event. A lease report's claim is a compare and set: when it
+  changes no row the job fails and the report gets 409. Every caller waits
+  for the commit that holds its write, so nothing is buffered in memory and
+  a crash loses no counted usage. A served request is counted even when its
+  client has hung up. Rate limits, bans and other key status changes are
+  written directly.
+- **Picks read keys outside the service lock.** A pick reads its candidate
+  keys before taking the service's lock, so picks on one service do not
+  queue behind each other's reads; slots, pacing and the choice still run
+  under it. `least_used` orders by stored usage and still reads under the
+  lock.
 - **Housekeeping writes in batches.** The prune deletes old events and leases
   1000 rows at a time, so requests get the writer between batches, then runs
   `PRAGMA optimize` to keep planner statistics current.

@@ -109,12 +109,21 @@ func (s *Store) DeleteService(ctx context.Context, id int64) error {
 	return err
 }
 
+// GetService and GetServiceBySlug are cached until the next write to
+// services or peer_links (authcache.go): a changed, trashed or deleted
+// service is read again on the very next request.
 func (s *Store) GetService(ctx context.Context, id int64) (*Service, error) {
-	return scanService(s.r.QueryRowContext(ctx, `SELECT `+serviceCols+` FROM services WHERE id=? AND deleted_at IS NULL`, id))
+	return cached(s.watch, watchServices, &s.caches.services, id, (*Service).clone, func() (*Service, int64, error) {
+		sv, err := scanService(s.r.QueryRowContext(ctx, `SELECT `+serviceCols+` FROM services WHERE id=? AND deleted_at IS NULL`, id))
+		return sv, 0, err
+	})
 }
 
 func (s *Store) GetServiceBySlug(ctx context.Context, slug string) (*Service, error) {
-	return scanService(s.r.QueryRowContext(ctx, `SELECT `+serviceCols+` FROM services WHERE slug=? AND deleted_at IS NULL`, slug))
+	return cached(s.watch, watchServices, &s.caches.slugs, slug, (*Service).clone, func() (*Service, int64, error) {
+		sv, err := scanService(s.r.QueryRowContext(ctx, `SELECT `+serviceCols+` FROM services WHERE slug=? AND deleted_at IS NULL`, slug))
+		return sv, 0, err
+	})
 }
 
 func (s *Store) ListServices(ctx context.Context) ([]*Service, error) {

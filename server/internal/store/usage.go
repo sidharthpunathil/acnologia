@@ -110,6 +110,23 @@ func (s *Store) SetAppLimits(ctx context.Context, appID int64, l AppLimits) erro
 // (SetUsageTags) toward each tag value, in the same commit. A settle set on
 // the request (SetUsageSettle) runs the write.
 func (s *Store) RecordAppUsage(ctx context.Context, appID int64, cost float64, cacheHit bool) error {
+	return s.settledWrite(ctx, usageStmts(ctx, appID, cost, cacheHit))
+}
+
+// settledWrite commits stmts in one group commit job, through the settle
+// set on the request (SetUsageSettle) when there is one, so the request's
+// admission reservation is dropped as its usage lands.
+func (s *Store) settledWrite(ctx context.Context, stmts []wstmt) error {
+	write := func() error { return s.gw.write(stmts...) }
+	if settle := takeUsageSettle(ctx); settle != nil {
+		return settle(write)
+	}
+	return write()
+}
+
+// usageStmts are the writes RecordAppUsage makes, for a caller that commits
+// them in one job with other writes.
+func usageStmts(ctx context.Context, appID int64, cost float64, cacheHit bool) []wstmt {
 	req, hit := 1, 0
 	if cacheHit {
 		req, hit, cost = 0, 1, 0
@@ -121,11 +138,7 @@ func (s *Store) RecordAppUsage(ctx context.Context, appID int64, cost float64, c
 	if !cacheHit {
 		stmts = append(stmts, scopeStmts(ctx, appID, day, cost)...)
 	}
-	write := func() error { return s.gw.write(stmts...) }
-	if settle := takeUsageSettle(ctx); settle != nil {
-		return settle(write)
-	}
-	return write()
+	return stmts
 }
 
 // ServerSpendToday is every app's recorded spend for the UTC day of at.

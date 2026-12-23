@@ -39,7 +39,13 @@ type wstmt struct {
 
 type wjob struct {
 	stmts []wstmt
-	err   error
+	// claim makes the job's first statement a claim: when it changes no
+	// row, the job fails with errNothingClaimed and none of it is kept.
+	claim bool
+	// settled, when set, runs once the job has committed or failed, right
+	// after its transaction ends and before any caller wakes.
+	settled func()
+	err     error
 	// done is closed when the job has committed (or failed), or when the job
 	// is handed the lead to run the next batch, which lead then says.
 	done chan struct{}
@@ -64,12 +70,29 @@ func newGroupWriter(db *sql.DB, c *stmtCache) *groupWriter {
 	return g
 }
 
+// errNothingClaimed is a claim job's error when its first statement
+// changed no row.
+var errNothingClaimed = errors.New("nothing to claim")
+
 // write runs stmts as one job and returns once it has committed.
 func (g *groupWriter) write(stmts ...wstmt) error {
-	j := &wjob{stmts: stmts, done: make(chan struct{})}
+	return g.submit(&wjob{stmts: stmts, done: make(chan struct{})})
+}
+
+// writeClaim is write for a job whose first statement must change a row
+// (a compare and set, such as claiming a lease's outcome): when it changes
+// none, the job is rolled back and fails with errNothingClaimed.
+func (g *groupWriter) writeClaim(stmts ...wstmt) error {
+	return g.submit(&wjob{stmts: stmts, claim: true, done: make(chan struct{})})
+}
+
+func (g *groupWriter) submit(j *wjob) error {
 	g.mu.Lock()
 	if g.closed {
 		g.mu.Unlock()
+		if j.settled != nil {
+			j.settled()
+		}
 		return errStoreClosed
 	}
 	g.queue = append(g.queue, j)
@@ -99,6 +122,11 @@ func (g *groupWriter) runNext() {
 	g.mu.Unlock()
 
 	g.run(batch)
+	for _, j := range batch {
+		if j.settled != nil {
+			j.settled()
+		}
+	}
 
 	g.mu.Lock()
 	g.pending -= len(batch)
@@ -148,7 +176,7 @@ func (g *groupWriter) run(batch []*wjob) {
 		return
 	}
 	stmts := map[string]*sql.Stmt{}
-	exec := func(q string, args ...any) error {
+	execRes := func(q string, args ...any) (sql.Result, error) {
 		st, ok := stmts[q]
 		if !ok {
 			if p := g.c.peek(q); p != nil {
@@ -156,12 +184,13 @@ func (g *groupWriter) run(batch []*wjob) {
 			}
 			stmts[q] = st
 		}
-		var err error
 		if st != nil {
-			_, err = st.ExecContext(ctx, args...)
-		} else {
-			_, err = tx.ExecContext(ctx, q, args...)
+			return st.ExecContext(ctx, args...)
 		}
+		return tx.ExecContext(ctx, q, args...)
+	}
+	exec := func(q string, args ...any) error {
+		_, err := execRes(q, args...)
 		return err
 	}
 	for i, j := range batch {
@@ -169,8 +198,9 @@ func (g *groupWriter) run(batch []*wjob) {
 			j.err = err
 			continue
 		}
-		for _, st := range j.stmts {
-			if j.err = exec(st.q, st.args...); j.err != nil {
+		for n, st := range j.stmts {
+			res, err := execRes(st.q, st.args...)
+			if j.err = claimed(j, n, res, err); j.err != nil {
 				break
 			}
 		}
@@ -220,8 +250,8 @@ func (g *groupWriter) abandon(ctx context.Context, tx *sql.Tx, ran, rest []*wjob
 // too, as it is under its savepoint in a batch.
 func (g *groupWriter) direct(ctx context.Context, j *wjob) error {
 	if len(j.stmts) == 1 {
-		_, err := g.c.ExecContext(ctx, j.stmts[0].q, j.stmts[0].args...)
-		return err
+		res, err := g.c.ExecContext(ctx, j.stmts[0].q, j.stmts[0].args...)
+		return claimed(j, 0, res, err)
 	}
 	// Prepare first, as run does: inside the transaction the pool has no
 	// connection to prepare on.
@@ -232,19 +262,34 @@ func (g *groupWriter) direct(ctx context.Context, j *wjob) error {
 	if err != nil {
 		return err
 	}
-	for _, st := range j.stmts {
+	for n, st := range j.stmts {
+		var res sql.Result
 		var err error
 		if p := g.c.peek(st.q); p != nil {
-			_, err = tx.StmtContext(ctx, p).ExecContext(ctx, st.args...)
+			res, err = tx.StmtContext(ctx, p).ExecContext(ctx, st.args...)
 		} else {
-			_, err = tx.ExecContext(ctx, st.q, st.args...)
+			res, err = tx.ExecContext(ctx, st.q, st.args...)
 		}
-		if err != nil {
+		if err = claimed(j, n, res, err); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// claimed is the error of statement n of job j that ran with res and err:
+// err itself, or errNothingClaimed when n is a claim that changed no row.
+func claimed(j *wjob, n int, res sql.Result, err error) error {
+	if err != nil || !j.claim || n != 0 {
+		return err
+	}
+	if c, err := res.RowsAffected(); err != nil {
+		return err
+	} else if c == 0 {
+		return errNothingClaimed
+	}
+	return nil
 }
 
 // close refuses new writes and waits until every queued one has committed.

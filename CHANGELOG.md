@@ -588,6 +588,28 @@ request, median of three interleaved runs):
   outcome outside the known set classifies as `error`, and a negative price
   counts as 0.
 
+### Faster
+
+**proxy**
+
+- A proxied request or lease no longer reads its app token, admission
+  limits or service from SQLite each time. They are cached in memory, and
+  any write to the apps, app_tokens, users, services or peer_links tables
+  makes the next request read them again, so a revoked token or disabled
+  app is still refused on the very next request.
+- A key's use count and a lease report's claim are group committed instead
+  of holding the writer connection. A successful proxied request commits
+  its event with the key's OK mark, and a lease commits its row, usage and
+  event in one job.
+- Picks read candidate keys before taking the service lock, and the read
+  pool has one connection per CPU (at least four).
+- A proxied request now makes 1 SQLite read and 3 commits instead of 4 and
+  4, and a lease with its report 4 reads and 4 commits instead of 9 and 6.
+  In process, with 80 concurrent callers, CPU per proxied request fell
+  from about 310-370 to 210-240 µs and per lease cycle from about 515-585
+  to 300-345 µs. `BenchmarkPerfProxySeq/Par` and
+  `BenchmarkPerfLeaseSeq/Par` measure throughput, latency and CPU per call.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`
