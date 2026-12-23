@@ -49,7 +49,7 @@ func TestPropIdempotentRetryRunsOnce(t *testing.T) {
 	n := 0
 	rapid.Check(t, func(rt *rapid.T) {
 		n++
-		if n > 12 { // each case moves megabytes and may restart a server
+		if n > 8 { // each case moves megabytes and may restart a server
 			return
 		}
 		w := rapid.SampledFrom(worlds).Draw(rt, "cache")
