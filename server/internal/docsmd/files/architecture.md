@@ -454,6 +454,16 @@ obvious:
   loses no counted usage. A served request is counted even when its client
   has hung up. Rate limits, bans and other key status changes are written
   directly.
+- **Range reads come from the index.** `events_ts` holds every column the
+  aggregates over a time range read (time, kind, key, service, app, cost),
+  and `events_app` what a share's per service counts and an app's hidden
+  key usage read. The overview's 24 hour counts and spend, each service's
+  last day of requests, the usage report and the spend explanation read
+  the index instead of looking up each event in the table. The usage
+  report reads its range once and sums by day, service and app as it
+  goes, so it no longer sorts every event of the range. The Getting
+  started checklist asks only whether there was a request in 90 days and
+  stops at the first.
 - **Housekeeping writes in batches.** The prune deletes old events and leases
   1000 rows at a time, so requests get the writer between batches, then runs
   `PRAGMA optimize` to keep planner statistics current.

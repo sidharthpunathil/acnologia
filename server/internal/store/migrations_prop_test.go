@@ -26,6 +26,7 @@ var shippedMigrations = []string{
 	"peer paused keys",
 	"repair steps an older numbering skipped",
 	"event ids never reused",
+	"covering event indexes",
 }
 
 func TestMigrationsKeepShippedOrder(t *testing.T) {
