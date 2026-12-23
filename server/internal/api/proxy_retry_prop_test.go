@@ -64,6 +64,9 @@ func TestPropGetKeepsLastUpstreamAnswer(t *testing.T) {
 		var sv store.Service
 		e.do(e.super, "POST", "/api/admin/services", map[string]any{"provider": "generic", "slug": slug, "name": slug, "base_url": ts.URL,
 			"auth_type": "header", "auth_name": "X-Key", "max_attempts": 5}, 201, &sv)
+		// A new generic service on the same base URL may borrow the keys
+		// of the earlier ones (one account), so every key keeps its
+		// behaviour for the whole run.
 		plan := map[string]string{}
 		var keys []map[string]any
 		for j := range rapid.IntRange(2, 4).Draw(t, "keys") {
@@ -73,7 +76,13 @@ func TestPropGetKeepsLastUpstreamAnswer(t *testing.T) {
 		}
 		e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/keys", sv.ID), map[string]any{"keys": keys}, 201, nil)
 		up.mu.Lock()
-		up.plan, up.log = plan, nil
+		if up.plan == nil {
+			up.plan = map[string]string{}
+		}
+		for k, v := range plan {
+			up.plan[k] = v
+		}
+		up.log = nil
 		up.mu.Unlock()
 		r, body := call(e.t, e, "GET", "/proxy/"+slug+"/thing", tok)
 		up.mu.Lock()

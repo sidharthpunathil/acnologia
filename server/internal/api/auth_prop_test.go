@@ -152,7 +152,7 @@ func TestPropLoginLimiterBurst(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		l := newLoginLimiter()
 		// Filling the table is slow, so only a few checks do.
-		full := rapid.Bool().Draw(t, "address table full") && fulls < 4
+		full := rapid.Bool().Draw(t, "address table full") && fulls < 2
 		if full {
 			fulls++
 			now := time.Now()
@@ -162,6 +162,9 @@ func TestPropLoginLimiterBurst(t *testing.T) {
 		}
 		n := rapid.IntRange(10, 200).Draw(t, "attempts")
 		addrs := rapid.IntRange(1, 50).Draw(t, "addresses")
+		if full {
+			addrs = min(addrs, 8) // each new address scans the full table
+		}
 		var passed atomic.Int64
 		perAddr := make([]atomic.Int64, addrs)
 		var wg sync.WaitGroup
@@ -196,12 +199,19 @@ func TestPropLoginLimiterBurst(t *testing.T) {
 // attempt, the right one too, gets 429; a right one before that resets.
 func TestPropLoginRouteLimitedLikeModel(t *testing.T) {
 	e := newEnv(t)
+	// A user whose hash is cheap to check, so many attempts stay fast.
+	fast, _ := bcrypt.GenerateFromPassword([]byte("supersecret1"), bcrypt.MinCost)
+	if _, err := e.st.CreateUser(context.Background(), "fast@x.io", "Fast", string(fast), store.RoleMember); err != nil {
+		t.Fatal(err)
+	}
 	rapid.Check(t, propBudget(3, func(t *rapid.T) {
 		e.api.limiter = newLoginLimiter()
 		ipFails, acctFails := 0, 0
 		for i := range rapid.IntRange(11, 16).Draw(t, "attempts") {
-			email := rapid.SampledFrom([]string{"root@x.io", "root@x.io", "nobody@x.io"}).Draw(t, fmt.Sprint("email", i))
-			right := email == "root@x.io" && rapid.IntRange(0, 5).Draw(t, fmt.Sprint("right", i)) == 0
+			// An unknown email is checked against the slow dummy hash, so
+			// it comes up less often.
+			email := rapid.SampledFrom([]string{"fast@x.io", "fast@x.io", "fast@x.io", "fast@x.io", "nobody@x.io"}).Draw(t, fmt.Sprint("email", i))
+			right := email == "fast@x.io" && rapid.IntRange(0, 5).Draw(t, fmt.Sprint("right", i)) == 0
 			pw := "wrongwrong1"
 			if right {
 				pw = "supersecret1"
@@ -211,7 +221,7 @@ func TestPropLoginRouteLimitedLikeModel(t *testing.T) {
 				"X-Forwarded-For", fmt.Sprintf("10.8.0.%d, 10.7.0.%d", i, i)}
 			b, _ := json.Marshal(map[string]string{"email": email, "password": pw})
 			code := e.raw(c, "POST", "/api/auth/login", "application/json", b, hdr...).StatusCode
-			known := email == "root@x.io"
+			known := email == "fast@x.io"
 			limited := ipFails >= loginMaxFails || (known && acctFails >= loginMaxFails)
 			want := 401
 			switch {

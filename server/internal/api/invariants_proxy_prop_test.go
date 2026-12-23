@@ -187,7 +187,13 @@ func TestPropSlotsReleasedAfterEveryRequest(t *testing.T) {
 		}
 		e.do(e.super, "POST", fmt.Sprintf("/api/admin/services/%d/keys", sv.ID), map[string]any{"keys": keys}, 201, nil)
 		up.mu.Lock()
-		up.plan, up.log = plan, nil
+		if up.plan == nil {
+			up.plan = map[string]string{}
+		}
+		for k, v := range plan {
+			up.plan[k] = v
+		}
+		up.log = nil
 		up.mu.Unlock()
 		path := rapid.SampledFrom([]string{"/thing", "/thing", "/slow"}).Draw(t, "path")
 		method := rapid.SampledFrom([]string{"GET", "POST"}).Draw(t, "method")
