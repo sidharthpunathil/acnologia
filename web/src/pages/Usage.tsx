@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { RiBarChartBoxLine, RiRefreshLine, RiSparkling2Line } from "@remixicon/react";
 import { AcnProxy } from "@/components/foundations/icons/acn";
 import type { Key } from "react-aria-components";
@@ -13,9 +13,17 @@ import { errorMessage } from "../lib/api";
 import { compact, num, plural } from "../lib/format";
 import { fetchUsage, usd, type AiUsageRow, type ProviderUsageRow, type UsageReport } from "../lib/usage";
 import { Callout, EmptyState, PageHeader, Section, StatTile } from "@/components/acn";
-import { SpendChartCard, dayLabel } from "./usage/SpendChartCard";
+import { dayLabel } from "./usage/dayLabel";
 import { SpendWhyCard } from "./usage/SpendWhyCard";
 import { UnpluggedArt } from "@/components/foundations/illustrations";
+
+// The chart (recharts, about 90KB gzipped) is its own chunk. Its fetch starts
+// when this page's code loads, alongside the usage request, so the tiles and
+// tables never wait on it.
+// A failed fetch surfaces when the card renders (the chunk error boundary).
+const chartModule = import("./usage/SpendChartCard");
+chartModule.catch(() => undefined);
+const SpendChartCard = lazy(() => chartModule.then((m) => ({ default: m.SpendChartCard })));
 
 type Range = "7" | "30" | "90";
 const RANGES: { id: Range; label: string }[] = [
@@ -129,7 +137,9 @@ export function UsagePage() {
               spend is kept for the whole range.
             </Callout>
           )}
-          <SpendChartCard data={data} />
+          <Suspense fallback={<Skeleton className="h-[372px] rounded-3xl" />}>
+            <SpendChartCard data={data} />
+          </Suspense>
           <SpendWhyCard data={data} />
           <Windows data={data} />
           <AiSection data={data} />

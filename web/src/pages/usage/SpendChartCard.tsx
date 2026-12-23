@@ -8,6 +8,7 @@ import { useCountUp } from "@/hooks/use-count-up";
 import { plural } from "@/lib/format";
 import { usd, usdAxis, type UsageReport } from "@/lib/usage";
 import { cx } from "@/utils/cx";
+import { dayLabel } from "./dayLabel";
 
 /**
  * Spend Chart Card: BoardUI's orders chart card, changed to one stacked bar
@@ -21,17 +22,6 @@ export interface DayPoint {
   day: string;
   ai: number;
   prov: number;
-}
-
-/** "Oct 4", or "Sat, Oct 4" with the weekday, for a UTC YYYY-MM-DD day. */
-export function dayLabel(day: string, withWeekday = false): string {
-  const d = new Date(day + "T00:00:00Z");
-  return d.toLocaleDateString("en-US", {
-    timeZone: "UTC",
-    month: "short",
-    day: "numeric",
-    ...(withWeekday ? { weekday: "short" } : {}),
-  });
 }
 
 /** Rounds up to 1, 2 or 5 times a power of ten so ticks land on clean numbers. */

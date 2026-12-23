@@ -7,7 +7,7 @@ import { cx } from "@/utils/cx";
 import { errorMessage } from "../../lib/api";
 import { num } from "../../lib/format";
 import { fetchSpendExplanation, usd, type SpendExplanation, type SpendReason, type UsageReport } from "../../lib/usage";
-import { dayLabel } from "./SpendChartCard";
+import { dayLabel } from "./dayLabel";
 
 const WHOLE = "range";
 
