@@ -49,7 +49,7 @@ var historicMigrations = [][]string{
 	{"oauth client tenant", "oauth grant usage", "elevenlabs one key at a time"},
 	{"oauth client tenant", "oauth grant usage", "elevenlabs one key at a time", "hidden key late events"},
 	{"oauth client tenant", "oauth grant usage", "elevenlabs one key at a time", "hidden key late events", "idempotency by app"}, // 40a86fa, on stage
-	{"oauth client tenant", "oauth grant usage", "elevenlabs one key at a time", "idempotency by app"}, // 20d4a63
+	{"oauth client tenant", "oauth grant usage", "elevenlabs one key at a time", "idempotency by app"},                           // 20d4a63
 	shippedMigrations,
 }
 
