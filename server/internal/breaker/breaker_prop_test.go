@@ -94,3 +94,80 @@ func TestPropBreakerFailuresWithinThreshold(t *testing.T) {
 		}
 	})
 }
+
+// TestPropBreakerProbeLiveness (BR1): with requests from several apps racing
+// on one service, each doing Allow and, when allowed, exactly one of
+// Success, Failure, Abort or a panic its caller recovers from with Abort,
+// under a clock that moves on, the breaker is never left stuck: once every
+// request has reported and the reset time has passed, the next Allow is
+// let through (run with -race).
+func TestPropBreakerProbeLiveness(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		s := New()
+		s.Spacing = 0
+		var clockMu sync.Mutex
+		clock := time.Unix(1_700_000_000, 0)
+		s.now = func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return clock
+		}
+		advance := func(d time.Duration) {
+			clockMu.Lock()
+			clock = clock.Add(d)
+			clockMu.Unlock()
+		}
+		cfg := Settings{Threshold: rapid.IntRange(1, 3).Draw(t, "threshold"), Window: time.Hour, Reset: 10 * time.Second}
+		type op struct {
+			app, report int
+			wait        time.Duration
+		}
+		gen := rapid.Custom(func(t *rapid.T) op {
+			return op{rapid.IntRange(1, 3).Draw(t, "app"), rapid.IntRange(0, 3).Draw(t, "report"),
+				time.Duration(rapid.SampledFrom([]int{0, 0, 1, 11}).Draw(t, "wait")) * time.Second}
+		})
+		workers := rapid.SliceOfN(rapid.SliceOfN(gen, 1, 10), 1, 5).Draw(t, "workers")
+		var wg sync.WaitGroup
+		for _, ops := range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for _, o := range ops {
+					advance(o.wait)
+					ok, _ := s.Allow(1, int64(o.app), cfg)
+					if !ok {
+						continue
+					}
+					runtime.Gosched()
+					switch o.report {
+					case 0:
+						s.Success(1)
+					case 1:
+						s.Failure(1, int64(o.app), cfg, "503")
+					case 2:
+						s.Abort(1, int64(o.app))
+					case 3: // the request panics; its caller gives the slot back
+						func() {
+							defer func() {
+								if recover() != nil {
+									s.Abort(1, int64(o.app))
+								}
+							}()
+							panic("handler")
+						}()
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		advance(cfg.Reset + time.Second)
+		for app := int64(1); app <= 3; app++ {
+			ok, wait := s.Allow(1, app, cfg)
+			if !ok {
+				st := s.Status(1, cfg)
+				t.Fatalf("app %d refused for %s after every request reported: %+v", app, wait, st)
+			}
+			s.Abort(1, app)
+		}
+	})
+}
