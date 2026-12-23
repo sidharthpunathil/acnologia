@@ -294,6 +294,7 @@ func (s *Store) LastRefreshRun(ctx context.Context, trigger string) (*RefreshRun
 }
 
 func (s *Store) FinishRefreshRun(ctx context.Context, id int64, status, stopReason string) error {
+	stopReason = s.Scrub(ctx, stopReason)
 	_, err := s.DB.ExecContext(ctx, `UPDATE refresh_runs SET status=?, stop_reason=?, finished_at=? WHERE id=?`, status, stopReason, now(), id)
 	if err != nil {
 		return err
@@ -383,7 +384,7 @@ func (s *Store) FinishRefreshItem(ctx context.Context, id int64, r ItemResult) e
 		diff = string(b)
 	}
 	_, err := s.DB.ExecContext(ctx, `UPDATE refresh_items SET status=?, detail=?, diff=?, version=?, review_id=?, cost_usd=?, progress='', finished_at=? WHERE id=?`,
-		r.Status, s.Scrub(ctx, TruncateUTF8(r.Detail, 4000)), diff, nz(r.Version), nz(r.ReviewID), r.CostUSD, now(), id)
+		r.Status, TruncateUTF8(s.Scrub(ctx, r.Detail), 4000), diff, nz(r.Version), nz(r.ReviewID), r.CostUSD, now(), id)
 	return err
 }
 
@@ -392,6 +393,9 @@ func (s *Store) FinishRefreshItem(ctx context.Context, id int64, r ItemResult) e
 // CreateRefreshReview stores a proposal and supersedes any older pending
 // proposal for the same provider.
 func (s *Store) CreateRefreshReview(ctx context.Context, r *RefreshReview) (int64, error) {
+	// Scrubbed before the cut, so no part of a secret survives it, and
+	// before the transaction (see Scrub).
+	summary := TruncateUTF8(s.Scrub(ctx, r.Summary), 4000)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -403,7 +407,7 @@ func (s *Store) CreateRefreshReview(ctx context.Context, r *RefreshReview) (int6
 		return 0, err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO refresh_reviews(slug,run_id,status,base_version,offers,diff,summary,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		r.Slug, r.RunID, ReviewPending, r.BaseVersion, string(r.Offers), string(r.Diff), s.Scrub(ctx, TruncateUTF8(r.Summary, 4000)), r.Reason, t)
+		r.Slug, r.RunID, ReviewPending, r.BaseVersion, string(r.Offers), string(r.Diff), summary, r.Reason, t)
 	if err != nil {
 		return 0, err
 	}

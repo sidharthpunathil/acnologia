@@ -316,27 +316,33 @@ func (a Auth) SecretHint(secret string) string {
 
 // SecretVariants are the forms of a stored secret that can appear on the
 // wire or in a paste: the secret, its parts, and the Basic base64 value.
-// The redactor scrubs them all. Parts shorter than 8 characters are left
-// out, since they would match ordinary text.
+// The redactor and the proxy's key scrub replace them all, so every value
+// Apply writes for any auth type must be here. Parts shorter than 8
+// characters are left out, since they would match ordinary text.
+//
+// A stored Basic secret always holds a colon (NormalizeSecret), whatever
+// else it holds: "://" in a password, or a login that starts with "{".
 func SecretVariants(secret string) []string {
 	out := []string{secret}
+	isJSON := false
 	if strings.HasPrefix(secret, "{") {
 		var m map[string]any
 		if json.Unmarshal([]byte(secret), &m) == nil {
+			isJSON = true
 			for _, v := range m {
 				if s, ok := v.(string); ok && len(s) >= 8 {
 					out = append(out, s)
 				}
 			}
 		}
-		return out
 	}
-	if login, password, ok := strings.Cut(secret, ":"); ok && password != "" && !strings.Contains(secret, "://") {
+	if _, password, ok := strings.Cut(secret, ":"); ok {
 		out = append(out, base64.StdEncoding.EncodeToString([]byte(secret)))
-		if len(password) >= 8 {
+		// A login alone is not secret; the password is, unless the colon
+		// is a JSON one and the parts were added above.
+		if !isJSON && len(password) >= 8 {
 			out = append(out, password)
 		}
-		_ = login // a login alone is not secret
 	}
 	return out
 }

@@ -46,10 +46,15 @@ type Loader func(ctx context.Context) ([]string, error)
 // Redactor replaces secrets in text. The zero value and a nil *Redactor are
 // usable: they apply the context extras and the patterns only.
 type Redactor struct {
-	load  Loader
-	mu    sync.Mutex // serializes reloads
-	stale atomic.Bool
-	set   atomic.Pointer[known]
+	load Loader
+	mu   sync.Mutex // serializes reloads
+	// gen counts Invalidate calls; loaded is the gen the current set was
+	// read at. A scrub that finds loaded behind gen waits for a load that
+	// started after the change, so it never uses a set older than a change
+	// made before it began.
+	gen    atomic.Uint64
+	loaded atomic.Uint64
+	set    atomic.Pointer[known]
 	// static are secrets from the configuration (the access password), known
 	// for the life of the process on top of what load returns.
 	static []string
@@ -63,7 +68,7 @@ type known struct {
 // New returns a Redactor that loads its known secrets lazily from load.
 func New(load Loader) *Redactor {
 	r := &Redactor{load: load}
-	r.stale.Store(true)
+	r.gen.Store(1)
 	return r
 }
 
@@ -80,13 +85,13 @@ func (r *Redactor) AlsoKnow(secrets ...string) {
 		}
 	}
 	r.mu.Unlock()
-	r.stale.Store(true)
+	r.gen.Add(1)
 }
 
 // Invalidate marks the known set out of date; the next use reloads it.
 func (r *Redactor) Invalidate() {
 	if r != nil {
-		r.stale.Store(true)
+		r.gen.Add(1)
 	}
 }
 
@@ -97,19 +102,39 @@ func (r *Redactor) Refresh(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stale.Store(false)
+	return r.reload(ctx)
+}
+
+// reload loads the set; r.mu is held. The gen is read before the load, so
+// a change made while it runs leaves the set stale for the next use.
+func (r *Redactor) reload(ctx context.Context) error {
+	g := r.gen.Load()
 	var secrets []string
 	if r.load != nil {
 		var err error
 		secrets, err = r.load(context.WithoutCancel(ctx))
 		if err != nil {
-			r.stale.Store(true)
 			return err
 		}
 	}
 	secrets = append(secrets, r.static...)
 	r.set.Store(&known{r: replacer(secrets), n: len(secrets)})
+	r.loaded.Store(g)
 	return nil
+}
+
+// fresh reloads the set unless a load that began after the last change has
+// already finished. A caller that arrives while another loads waits for it.
+func (r *Redactor) fresh(ctx context.Context) {
+	if r.loaded.Load() >= r.gen.Load() {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.loaded.Load() >= r.gen.Load() {
+		return
+	}
+	_ = r.reload(ctx) // on error the previous set (or none) stays in use
 }
 
 // Size is how many known secrets are loaded.
@@ -127,9 +152,7 @@ func (r *Redactor) current(ctx context.Context) *strings.Replacer {
 	if r == nil {
 		return nil
 	}
-	if r.stale.Load() {
-		_ = r.Refresh(ctx) // on error the previous set (or none) stays in use
-	}
+	r.fresh(ctx)
 	if k := r.set.Load(); k != nil {
 		return k.r
 	}

@@ -267,7 +267,10 @@ caller's:
   of a peer or handover service) gets bodies with every spelling of the injected key
   (raw, query escaped, path escaped) replaced by `[key]`, whether streamed,
   buffered, cached, replayed or relayed as an error. Response headers are
-  scrubbed for every caller. An app that may lease the key gets the body as is.
+  scrubbed for every caller, and a header whose name holds the key is
+  dropped. An app that may lease the key gets the body as is, except on an
+  `Idempotency-Key` replay: a stored answer never holds the key, since the
+  app's mode can change before the replay, so it comes back as `[key]`.
 - **No key ids for shares.** Share and person tokens get no
   `X-Acnologia-Key-Id` or `X-Acnologia-Attempts`, and the MCP
   `acnologia_proxy_request` tool leaves `key_id` out for them.
@@ -477,7 +480,13 @@ the key replaced.
 
 The same redactor runs where text is stored or sent: agent steps and run
 errors, run notes, events, the audit log, key `last_error`, webhook payloads
-and delivery errors, and every log line (a wrapping `slog` handler).
+and delivery errors, provider refresh notes, egress check and MCP sync
+errors, and every log line (a wrapping `slog` handler). Text is scrubbed
+before it is cut to its stored length, so no piece of a key survives the
+cut, and JSON (notification data, job results) is scrubbed value by value,
+keys included, so a secret with characters JSON escapes is still caught and
+the result stays valid JSON. A key added or changed is in the redactor's
+list for any text scrubbed after the change returns.
 
 Limits: a short key with no prefix and no `key=` in front of it (a bare 12
 character token in a sentence) is caught only if it is already a pool key or

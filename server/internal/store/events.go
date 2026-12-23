@@ -42,8 +42,12 @@ func (s *Store) AddEvent(ctx context.Context, e NewEvent) {
 	}
 	data := ""
 	if len(e.Data) > 0 {
-		if b, err := json.Marshal(e.Data); err == nil && len(b) <= maxEventData {
-			data = s.Scrub(ctx, string(b))
+		// Scrubbed by value, not as text: json.Marshal writes a secret's <,
+		// > and & as \u003c escapes that a text scrub would not match.
+		if b, err := json.Marshal(e.Data); err == nil {
+			if b = s.Redactor().JSON(ctx, b); len(b) <= maxEventData {
+				data = string(b)
+			}
 		}
 	}
 	// Group committed, and kept even when the client has hung up.
