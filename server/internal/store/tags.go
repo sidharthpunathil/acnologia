@@ -458,6 +458,7 @@ type usageScope struct {
 	mu      sync.Mutex
 	grantID string
 	tags    map[string]string
+	settle  func(write func() error) error
 }
 
 func scopeFrom(ctx context.Context) *usageScope {
@@ -483,6 +484,32 @@ func SetUsageGrant(ctx context.Context, grantID string) {
 		sc.grantID = grantID
 		sc.mu.Unlock()
 	}
+}
+
+// SetUsageSettle sets how the next usage recorded for the request ctx
+// belongs to is written: settle runs the write, so admission can drop the
+// request's reservation in the same step as its usage lands, and a limit
+// check never sees the request both recorded and still reserved. It is
+// used once.
+func SetUsageSettle(ctx context.Context, settle func(write func() error) error) {
+	if sc := scopeFrom(ctx); sc != nil {
+		sc.mu.Lock()
+		sc.settle = settle
+		sc.mu.Unlock()
+	}
+}
+
+// takeUsageSettle returns and clears the settle set on ctx's request.
+func takeUsageSettle(ctx context.Context) func(write func() error) error {
+	sc := scopeFrom(ctx)
+	if sc == nil {
+		return nil
+	}
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	f := sc.settle
+	sc.settle = nil
+	return f
 }
 
 // UsageTags returns the caller tags set on ctx's request, or nil.

@@ -107,7 +107,8 @@ func (s *Store) SetAppLimits(ctx context.Context, appID int64, l AppLimits) erro
 // so a client hanging up must not keep it out of the app's limits. It has
 // committed when RecordAppUsage returns. A request made with a token (see
 // WithAppToken) also counts toward the token, and one with caller tags
-// (SetUsageTags) toward each tag value, in the same commit.
+// (SetUsageTags) toward each tag value, in the same commit. A settle set on
+// the request (SetUsageSettle) runs the write.
 func (s *Store) RecordAppUsage(ctx context.Context, appID int64, cost float64, cacheHit bool) error {
 	req, hit := 1, 0
 	if cacheHit {
@@ -120,7 +121,11 @@ func (s *Store) RecordAppUsage(ctx context.Context, appID int64, cost float64, c
 	if !cacheHit {
 		stmts = append(stmts, scopeStmts(ctx, appID, day, cost)...)
 	}
-	return s.gw.write(stmts...)
+	write := func() error { return s.gw.write(stmts...) }
+	if settle := takeUsageSettle(ctx); settle != nil {
+		return settle(write)
+	}
+	return write()
 }
 
 // ServerSpendToday is every app's recorded spend for the UTC day of at.

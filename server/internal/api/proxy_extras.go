@@ -263,10 +263,15 @@ func (p *pending) onto(u store.AppUsage) store.AppUsage {
 // mu also makes check and reserve one step per app. The server's own
 // admission (serverAdmitKey) uses reqs and cost for the spend ceiling.
 type admission struct {
-	mu   sync.Mutex
-	reqs int64
-	cost float64
-	tok  map[int64]*pending
+	mu sync.Mutex
+	// settle is held shared while an admitted request's usage is written
+	// and its reservation dropped, and exclusively by a limit check, so a
+	// check never counts a request both in usage and as reserved. Taken
+	// before mu.
+	settle sync.RWMutex
+	reqs   int64
+	cost   float64
+	tok    map[int64]*pending
 	// grant is per OAuth grant, for requests made with an OAuth access
 	// token, which the app's per-token default caps like a token.
 	grant map[string]*pending
@@ -374,6 +379,8 @@ func (s *Server) admit(ctx context.Context, a *store.App, est float64) (*store.L
 	// then lands on top of the new limit.
 	v, _ := s.admitted.LoadOrStore(a.ID, &admission{})
 	ad := v.(*admission)
+	ad.settle.Lock()
+	defer ad.settle.Unlock()
 	ad.mu.Lock()
 	defer ad.mu.Unlock()
 	now := time.Now()
@@ -450,7 +457,7 @@ func (s *Server) admit(ctx context.Context, a *store.App, est float64) (*store.L
 	}
 	tokID := a.TokenID
 	var once sync.Once
-	return nil, func() {
+	release := func() {
 		once.Do(func() {
 			ad.mu.Lock()
 			// Snap the float sum back to 0 when nothing is held, so
@@ -498,7 +505,18 @@ func (s *Server) admit(ctx context.Context, a *store.App, est float64) (*store.L
 				server.mu.Unlock()
 			}
 		})
-	}, nil
+	}
+	// Recording the request's usage drops its reservation in the same
+	// step: released only after, a check in between would count the
+	// request twice and refuse one that fits.
+	store.SetUsageSettle(ctx, func(write func() error) error {
+		ad.settle.RLock()
+		defer ad.settle.RUnlock()
+		err := write()
+		release()
+		return err
+	})
+	return nil, release, nil
 }
 
 // checkLimits is the first limit of the app, the token (or the OAuth grant
