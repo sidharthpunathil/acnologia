@@ -54,7 +54,9 @@ func TestPropPasswordAcceptedIsUsable(t *testing.T) {
 		if bcrypt.CompareHashAndPassword(h, []byte(p)) != nil {
 			t.Fatalf("a %d byte password does not match its own hash", len(p))
 		}
-		if bcrypt.CompareHashAndPassword(h, []byte(p+"x")) == nil {
+		// No other password the server would take matches its hash (bcrypt
+		// reads 72 bytes, so only a longer p+"x" may still match).
+		if len(p) < 72 && bcrypt.CompareHashAndPassword(h, []byte(p+"x")) == nil {
 			t.Fatalf("a %d byte password was cut: a longer one matches its hash", len(p))
 		}
 		// The handler's own hash, at the server's cost, for a few draws.
