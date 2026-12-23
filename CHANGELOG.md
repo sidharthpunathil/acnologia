@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Faster
+
+**api-handlers**
+
+Measured on a pool of 340 services, 4,000 keys and 40,000 events (CPU per
+request, median of three interleaved runs):
+
+- The Keys page reads every key in one query and finds twins in one pass
+  over the keys, instead of a round of queries per service that joined keys
+  to keys on an unindexed column: 1 s down to 56 ms.
+- The shared keys report picks each keyless service's source from the list
+  it already has, instead of listing and counting every service again for
+  each one: 1 s down to 34 ms, and 488 MB down to 3.6 MB allocated.
+- Key counts are made as the keys are read, and for one service only its
+  own keys and its source's are read: a service page 19 ms down to 0.2 ms,
+  the overview 27 ms down to 17 ms (its four day totals are now one query),
+  the service list 36 ms down to 25 ms (one query for every family's
+  distinct keys).
+- `GET /api/v1/services` and the MCP `list_services`, `pool_status` and
+  `whoami` count keys only for the services the app may use; `pool_status`
+  only for the one asked about: 20 ms down to 5 ms.
+- `GET /api/openapi.json` is encoded once per process and serves in 0.2 ms
+  instead of 11 ms. The provider list counts services and keys in one pass
+  and decodes a spec only when it changed: 11 ms down to 5 ms.
+- Two regular expressions compiled on every call (offer currency checks,
+  catalog host labels) are compiled once, and `llms-full.txt` is copied once
+  per request instead of three times.
+
 ### Where the money went
 
 - The Usage page explains spend: each line is one app calling one endpoint
