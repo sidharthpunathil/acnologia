@@ -93,9 +93,11 @@ func TestPropIDsNeverReused(t *testing.T) {
 				k := rapid.IntRange(2, 4).Draw(rt, "writers")
 				ids := make(chan int64, k)
 				errs := make(chan error, k)
+				n++
+				batch := n
 				for i := range k {
 					go func() {
-						a, err := s.CreateApp(ctx, &App{Name: fmt.Sprintf("par%d-%d", n, i), Mode: "both", Active: true, TokenPrefix: "acn_p"}, fmt.Sprintf("hash-par-%d-%d", n, i))
+						a, err := s.CreateApp(ctx, &App{Name: fmt.Sprintf("par%d-%d", batch, i), Mode: "both", Active: true, TokenPrefix: "acn_p"}, fmt.Sprintf("hash-par-%d-%d", batch, i))
 						if err != nil {
 							errs <- err
 							return
@@ -103,7 +105,6 @@ func TestPropIDsNeverReused(t *testing.T) {
 						ids <- a.ID
 					}()
 				}
-				n++
 				var got []int64
 				for range k {
 					select {
