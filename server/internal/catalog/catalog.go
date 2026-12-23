@@ -483,14 +483,35 @@ func ServiceDefaults(p *store.Provider) (*store.Service, error) {
 func ValidSlug(s string) bool { return slugRe.MatchString(s) }
 
 // UniqueServiceSlug returns base, or base-2, base-3... if taken. A slug is
-// taken by a service or a group: both answer at /proxy/{slug}.
+// taken by a service, a group or a capability: all answer at /proxy/{slug}.
+// A long base is shortened so the numbered slug stays within the 48
+// characters ValidSlug allows.
 func UniqueServiceSlug(ctx context.Context, st *store.Store, base string) string {
-	slug := base
-	for i := 2; i < 100; i++ {
-		if taken, err := st.SlugTaken(ctx, slug); err == nil && !taken {
+	free := func(slug string) bool {
+		taken, err := st.SlugTaken(ctx, slug)
+		return err == nil && !taken
+	}
+	numbered := func(n int64) string {
+		sfx := fmt.Sprintf("-%d", n)
+		b := base
+		if len(b)+len(sfx) > 48 && len(sfx) < 48 {
+			b = strings.TrimRight(b[:48-len(sfx)], "-")
+		}
+		return b + sfx
+	}
+	if free(base) {
+		return base
+	}
+	for i := int64(2); i < 100; i++ {
+		if slug := numbered(i); free(slug) {
 			return slug
 		}
-		slug = fmt.Sprintf("%s-%d", base, i)
 	}
-	return fmt.Sprintf("%s-%d", base, time.Now().Unix())
+	n := time.Now().Unix()
+	for i := range int64(100) {
+		if slug := numbered(n + i); free(slug) {
+			return slug
+		}
+	}
+	return numbered(n + 100)
 }
