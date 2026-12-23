@@ -30,3 +30,14 @@ export function safeAppPath(p: string | null | undefined): string | undefined {
   const u = new URL(href);
   return u.origin === origin ? u.pathname + u.search + u.hash : undefined;
 }
+
+/**
+ * A logo URL with the logo version as v=, so a changed logo is fetched
+ * again. Inlined (data:) and local (blob:) images never change and a query
+ * would corrupt them, so they are used as they are, as is any URL when v is
+ * 0.
+ */
+export function withLogoVersion(url: string, v: number): string {
+  if (!v || /^(data|blob):/i.test(url)) return url;
+  return url + (url.includes("?") ? "&" : "?") + `v=${v}`;
+}
