@@ -93,12 +93,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openTestStore(t)
 	box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 	up := &fakeSerp{hits: map[string]int{}, bad: map[string]string{}}
 	ups := httptest.NewServer(up)

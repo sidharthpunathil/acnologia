@@ -93,11 +93,7 @@ func newHPEnvWith(tb testing.TB, upstream http.Handler, secrets ...string) *hpEn
 	hpLogging()
 	tb.Cleanup(func() { slog.SetDefault(prev) })
 	e := &hpEnv{}
-	st, err := store.Open(tb.TempDir())
-	if err != nil {
-		tb.Fatal(err)
-	}
-	tb.Cleanup(func() { st.Close() })
+	st := openTestStore(tb)
 	box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 	e.up = httptest.NewUnstartedServer(upstream)
 	e.up.Config.ConnState = func(_ net.Conn, s http.ConnState) {

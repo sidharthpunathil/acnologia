@@ -60,11 +60,7 @@ func (s *scripted) hitsFor(k string) int {
 // newFeatureEnv is newEnv with the response cache on and no default service.
 func newFeatureEnv(t *testing.T) (*env, *Server) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openTestStore(t)
 	box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 	cat := &catalog.Catalog{Store: st}
 	if err := cat.Boot(context.Background()); err != nil {

@@ -21,11 +21,7 @@ import (
 // name, so setup refuses it and takes a loopback Host or the public URL's.
 func TestSetupRefusesForeignHostWhenLoopbackOnly(t *testing.T) {
 	newServer := func(addr, public string) (*Server, *store.Store) {
-		st, err := store.Open(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { st.Close() })
+		st := openTestStore(t)
 		box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 		cat := &catalog.Catalog{Store: st}
 		if err := cat.Boot(context.Background()); err != nil {

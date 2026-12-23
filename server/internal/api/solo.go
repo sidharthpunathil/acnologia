@@ -36,7 +36,7 @@ func (s *Server) soloOwner(ctx context.Context) (*store.User, error) {
 	if len(users) > 0 {
 		return nil, store.ErrNotFound
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(crypto.RandomToken("", 32)), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(crypto.RandomToken("", 32)), passwordCost)
 	if err != nil {
 		return nil, err
 	}

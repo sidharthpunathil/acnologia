@@ -25,11 +25,7 @@ import (
 // memory (cache, claims, slots) carries over.
 func newIdemEnv(t *testing.T, cacheBytes int64) (*env, func() *env) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openTestStore(t)
 	start := func() *env {
 		box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
 		cat := &catalog.Catalog{Store: st}
