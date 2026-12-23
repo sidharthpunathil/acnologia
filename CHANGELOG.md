@@ -360,6 +360,33 @@
   after an app that could read the key became proxy only. Response headers
   whose name holds the key are dropped.
 
+**accounts-auth**
+
+- OAuth token and revoke, invites, claim links and revoke pushes count a
+  guess before the secret is looked up and give it back when it was right.
+  A parallel burst from one address used to get every guess checked past
+  `allow`; it now gets no more lookups than its budget.
+- The last active superadmin can no longer be removed by a delete that read
+  its target before a promotion and a demotion landed. The store refuses a
+  role change, disable or delete that would leave no active superadmin in
+  the write's own transaction (400 `last_superadmin`), and `DELETE
+  /users/{id}` reads its target under the user lock.
+- A sign in with the old password that was still running when the password
+  changed no longer gets a session: the session is created only while the
+  password hash it checked is still the user's, else 401
+  `bad_credentials`.
+- A token an admin adds to an app, or an MCP connection an admin approves,
+  clears `lease_hidden` in the same transaction as the token or the
+  redeemed code, so a superadmin turning it on in the meantime cannot leave
+  it on with an admin's credential.
+- A running Assistant turn checks before each tool call that its session or
+  token still lets the user in. A user who is disabled, deleted or signed
+  out mid turn gets no further calls and the turn stops; after a demotion,
+  tools above the new role are refused.
+- An admin write repeated with the same `Idempotency-Key` still returns the
+  token the first answer minted (so a retry never mints a second one); the
+  docs now say so, instead of only "shown once".
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

@@ -852,18 +852,26 @@ func tokenForm(w http.ResponseWriter, r *http.Request) (url.Values, string, bool
 
 func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 	o := s.oauthSt()
-	key := clientKey(r)
-	if !o.misses.allow(key, time.Now()) {
+	// The guess is counted before any lookup and given back unless bad
+	// is called, so only misses spend the budget.
+	g, ok := o.misses.reserve(clientKey(r), time.Now())
+	if !ok {
 		w.Header().Set("Retry-After", "60")
 		oauthErr(w, http.StatusTooManyRequests, "slow_down", "too many failed token requests from this address")
 		return
 	}
+	missed := false
+	defer func() {
+		if !missed {
+			o.misses.refund(g)
+		}
+	}()
 	f, clientID, ok := tokenForm(w, r)
 	if !ok {
 		return
 	}
 	bad := func(code, desc string) {
-		o.misses.take(key, time.Now())
+		missed = true
 		oauthErr(w, 400, code, desc)
 	}
 	if clientID == "" {
@@ -1065,23 +1073,24 @@ const controlTarget = "control MCP"
 // The answer is 200 whether or not the token was known.
 func (s *Server) oauthRevoke(w http.ResponseWriter, r *http.Request) {
 	o := s.oauthSt()
-	key := clientKey(r)
-	if !o.misses.allow(key, time.Now()) {
+	g, ok := o.misses.reserve(clientKey(r), time.Now())
+	if !ok {
 		w.Header().Set("Retry-After", "60")
 		oauthErr(w, http.StatusTooManyRequests, "slow_down", "too many failed requests from this address")
 		return
 	}
 	f, clientID, ok := tokenForm(w, r)
 	if !ok {
+		o.misses.refund(g)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	ti, err := s.Store.OAuthTokenByHash(r.Context(), crypto.SHA256(f.Get("token")))
 	if err != nil || f.Get("token") == "" {
-		o.misses.take(key, time.Now())
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	o.misses.refund(g)
 	if clientID != "" && clientID != ti.Grant.ClientID {
 		oauthErr(w, 401, "invalid_client", "this token belongs to another client")
 		return

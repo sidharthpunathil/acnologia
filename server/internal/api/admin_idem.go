@@ -12,8 +12,13 @@ package api
 // idempotency_key_reused; and while the first request runs, a retry gets
 // 409 idempotency_in_progress with Retry-After. Answers live in their own
 // table (store/admin_idem.go), encrypted with the master key, since some
-// hold a secret shown once (a new app or API token). A key reveal and a
-// backup are never kept: every reveal is audited, and a backup is a file.
+// hold a new app or API token. Such a token is shown once per key: a retry
+// with the same key and scope gets the same token back (that is the point,
+// a client that lost the answer must not mint a second credential), no
+// other key or scope ever does, and its plaintext lives only in that
+// encrypted answer, for 24 hours or until the user is deleted. Every other
+// copy of a credential is its SHA-256. A key reveal and a backup are never
+// kept: every reveal is audited, and a backup is a file.
 
 import (
 	"bytes"

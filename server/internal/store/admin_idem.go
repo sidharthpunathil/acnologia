@@ -4,7 +4,9 @@ package store
 // caller scope (user and token) and key: "running" while the first request
 // with the key runs, then "done" with the answer, kept AdminIdemTTL. The
 // body is stored encrypted by the caller: answers such as a new app token
-// are shown once and are secrets. The proxy keeps its own replays
+// are secrets, shown once per key and scope (a replay to that same caller
+// is the one exception to tokens being kept only as hashes). The proxy
+// keeps its own replays
 // elsewhere; the two never share a table.
 
 import (

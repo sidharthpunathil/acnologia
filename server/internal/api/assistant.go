@@ -207,6 +207,9 @@ type chatSession struct {
 	newIDs   map[string]bool // items created this turn
 	// compactFailed stops retrying a failed summary within the turn.
 	compactFailed bool
+	// signedOut is set once the credential the turn started with stopped
+	// letting the user in; the turn ends after the current reply.
+	signedOut bool
 }
 
 // turnState is what GET thread reports while a turn runs.
@@ -1001,6 +1004,12 @@ func (cs *chatSession) loop(ctx context.Context) error {
 			}
 		}
 		cs.data.Messages = append(cs.data.Messages, msg)
+		if cs.signedOut {
+			// Answer the calls so the history stays valid, and make no
+			// further model call for a user who is no longer let in.
+			cs.data.Messages = append(cs.data.Messages, chatMsg{Role: "user", Blocks: results})
+			return errors.New("The assistant stopped: your sign in ended, or your access was removed.")
+		}
 		if cs.halt {
 			// ask_user: the answer comes back as the user's next message.
 			cs.data.Messages = append(cs.data.Messages, chatMsg{Role: "user", Blocks: results})
@@ -1091,7 +1100,13 @@ When your final reply of a turn leaves obvious next steps, end it with one last 
 // call runs one tool call from the model and records it in the transcript.
 func (cs *chatSession) call(name string, raw json.RawMessage) toolOut {
 	t := chatToolByName(name)
-	if t == nil || !cs.user.Role.AtLeast(t.Role) {
+	u := cs.signedIn()
+	if u == nil {
+		out := toolOut{Model: "Not run: the user's sign in ended (signed out, disabled, deleted, or the token was revoked)."}
+		cs.addItem(chatItem{Kind: "tool", Tool: name, Input: cs.redactRaw(raw), Summary: out.Model})
+		return out
+	}
+	if t == nil || !u.Role.AtLeast(t.Role) {
 		out := toolOut{Model: "unknown or not allowed tool " + name}
 		cs.addItem(chatItem{Kind: "tool", Tool: name, Input: raw, Summary: out.Model})
 		return out
@@ -1131,6 +1146,26 @@ func (cs *chatSession) runTool(t *chatTool, in map[string]any, raw json.RawMessa
 	}
 	_ = cs.save()
 	return out
+}
+
+// signedIn reads again, before each tool call, who the turn acts as, the
+// way the request that started it was let in (streamUser): a turn runs up
+// to chatTurnTimeout, long after a superadmin may have disabled, deleted
+// or demoted the user, or the session or token ended. Nil, and the turn
+// ends, once the credential no longer lets that user in.
+func (cs *chatSession) signedIn() *store.User {
+	if cs.signedOut {
+		return nil
+	}
+	if cs.r == nil {
+		return cs.user // a session built in process by a test
+	}
+	u := cs.s.streamUser(cs.ctx, cs.r)
+	if u == nil || u.ID != cs.user.ID {
+		cs.signedOut = true
+		return nil
+	}
+	return u
 }
 
 // ask records a destructive action for the user to confirm.

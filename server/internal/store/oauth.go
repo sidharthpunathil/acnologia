@@ -345,6 +345,15 @@ func (s *Store) RedeemOAuthCode(ctx context.Context, codeHash string, g *OAuthGr
 	if err := s.insertPair(ctx, tx, g.ID, p); err != nil {
 		return err
 	}
+	// The approver holds this connection: unless they are a superadmin,
+	// the app loses hidden keys in the same transaction, even if a
+	// superadmin turned lease_hidden on after the code was approved.
+	if g.AppID != 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE apps SET lease_hidden=0 WHERE id=?
+			AND NOT EXISTS (SELECT 1 FROM users WHERE id=? AND role='superadmin' AND disabled=0)`, g.AppID, g.UserID); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 

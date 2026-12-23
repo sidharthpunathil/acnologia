@@ -48,8 +48,8 @@ func newClientLimit(perMin, perDay, allMin, allDay int) *clientLimit {
 }
 
 // allow reports whether key still has budget of its own, without counting.
-// Use it before a lookup, so a source that spent its budget is refused
-// unseen whatever it sends.
+// A lookup that runs outside the limiter's lock takes reserve instead, or a
+// parallel burst all passes this check before any miss is counted.
 func (c *clientLimit) allow(key string, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -112,6 +112,51 @@ func (c *clientLimit) takeOwn(key string, now time.Time) bool {
 	}
 	c.count(key, cw, now)
 	return true
+}
+
+// guess is one secret guess reserve counted, so refund can give it back.
+type guess struct {
+	key string
+	// all is whether the global window had room and counted it too.
+	all bool
+	// The window starts the hit was counted in: a window that has moved on
+	// since keeps its count.
+	since, daySince, allSince, allDaySince time.Time
+}
+
+// reserve counts a secret guess from key before the secret is looked up.
+// It is refused, uncounted, when key's own budget is spent; otherwise the
+// check and the count happen under one lock, so a parallel burst cannot
+// all pass the check while none of its misses is counted yet. A full
+// global window does not refuse it (a flood from elsewhere must not lock
+// out the holder of a real secret): g.all says whether there was room,
+// and a miss past it answers 429. Hand a right guess back with refund.
+func (c *clientLimit) reserve(key string, now time.Time) (g guess, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cw := c.clients[key]
+	if cw != nil && !cw.ok(now) {
+		return guess{}, false
+	}
+	g = guess{key: key, all: c.allOK(now)}
+	c.count(key, cw, now)
+	cw = c.clients[key]
+	g.since, g.daySince = cw.since, cw.daySince
+	g.allSince, g.allDaySince = c.all.since, c.all.daySince
+	return g, true
+}
+
+// refund gives back a guess that turned out right: only misses spend a
+// budget.
+func (c *clientLimit) refund(g guess) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cw := c.clients[g.key]; cw != nil {
+		cw.untake(g.since, g.daySince)
+	}
+	if g.all && c.all.perMin > 0 {
+		c.all.untake(g.allSince, g.allDaySince)
+	}
 }
 
 // count adds one hit for key (cw, nil when new) and one for everyone while

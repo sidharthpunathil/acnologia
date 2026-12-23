@@ -122,6 +122,17 @@ func (l *windowLimit) ok(now time.Time) bool {
 	return l.n < l.perMin && (l.perDay <= 0 || l.day < l.perDay)
 }
 
+// untake gives back a hit counted in the windows that started at since and
+// daySince; a window that has started again since keeps its count.
+func (l *windowLimit) untake(since, daySince time.Time) {
+	if l.since.Equal(since) && l.n > 0 {
+		l.n--
+	}
+	if l.daySince.Equal(daySince) && l.day > 0 {
+		l.day--
+	}
+}
+
 // wait is how long until the exhausted window resets, 0 when none is.
 // Call it after ok.
 func (l *windowLimit) wait(now time.Time) time.Duration {

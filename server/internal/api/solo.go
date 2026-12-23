@@ -65,7 +65,7 @@ func (s *Server) soloSignIn(w http.ResponseWriter, r *http.Request) (*store.User
 	}
 	tok := crypto.RandomToken("", 32)
 	h := crypto.SHA256(tok)
-	if err := s.Store.CreateSession(r.Context(), h, u.ID, sessionTTL); err != nil {
+	if err := s.Store.CreateSession(r.Context(), h, u.ID, u.PasswordHash, sessionTTL); err != nil {
 		return nil, ""
 	}
 	http.SetCookie(w, &http.Cookie{

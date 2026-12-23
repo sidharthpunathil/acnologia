@@ -441,18 +441,20 @@ func (s *Server) pushRevoke(ctx context.Context, sh *store.Share, selfURL string
 // signed revoke needs.
 func (s *Server) peerRevoke(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !s.revokeLimit.allow(r) {
+	g, ok := s.revokeLimit.reserve(r)
+	if !ok {
 		writeRateLimited(w, "revoke")
 		return
 	}
 	var in peer.RevokeRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
 	if !decode(w, r, &in) {
-		s.revokeLimit.miss(r)
 		return
 	}
 	n, err := s.peers.HandleRevoke(r.Context(), in, time.Now())
-	if err != nil && !s.revokeLimit.miss(r) {
+	if err == nil {
+		s.revokeLimit.refund(g)
+	} else if !g.all {
 		writeRateLimited(w, "revoke")
 		return
 	}

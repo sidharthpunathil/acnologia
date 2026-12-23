@@ -207,7 +207,10 @@ func (s *Server) oauthApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	// As with a new app token: whoever creates a credential holds it, so an
 	// app keeps access to hidden keys only when a superadmin connects it.
-	if a.LeaseHidden && !isSuper(r) {
+	// Cleared whatever a.LeaseHidden said when it was read, and again when
+	// the code is redeemed (Store.RedeemOAuthCode), in case a superadmin
+	// turned it on while the code waited.
+	if !isSuper(r) {
 		if err := s.Store.ClearLeaseHidden(ctx, a.ID); err != nil {
 			writeStoreErr(w, err)
 			return

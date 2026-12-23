@@ -41,14 +41,15 @@ func newSecretLimit() *secretLimit {
 	return &secretLimit{newClientLimit(secretClientLimit, secretClientDaily, peerInviteLimit, peerInviteDaily)}
 }
 
-// allow reports whether r's address may try at all. Checked before the
-// lookup, so an address that spent its budget is refused unseen, even with
-// a valid secret.
-func (l *secretLimit) allow(r *http.Request) bool { return l.c.allow(clientKey(r), time.Now()) }
+// reserve counts a guess from r's address before the secret is looked up
+// (clientLimit.reserve), so a parallel burst gets no more lookups than the
+// budget. false means answer 429 unseen, even to a valid secret; a miss
+// answers 429 when g.all is false. refund gives a right guess back.
+func (l *secretLimit) reserve(r *http.Request) (guess, bool) {
+	return l.c.reserve(clientKey(r), time.Now())
+}
 
-// miss counts a failed secret from r's address and reports whether it was
-// within the limits; false means answer 429.
-func (l *secretLimit) miss(r *http.Request) bool { return l.c.take(clientKey(r), time.Now()) }
+func (l *secretLimit) refund(g guess) { l.c.refund(g) }
 
 func writeRateLimited(w http.ResponseWriter, what string) {
 	w.Header().Set("Retry-After", "60")
@@ -123,12 +124,13 @@ func (s *Server) shareGate(ctx context.Context, shareID string) *authFail {
 // inviteShare finds the pending share an invite secret opens, writing the
 // error when there is none. It never burns the invite.
 func (s *Server) inviteShare(w http.ResponseWriter, r *http.Request, shareID, secret string) (*store.Share, bool) {
-	if !s.peerLimit.allow(r) {
+	g, ok := s.peerLimit.reserve(r)
+	if !ok {
 		writeRateLimited(w, "invite")
 		return nil, false
 	}
 	fail := func(status int, code, msg string) (*store.Share, bool) {
-		if !s.peerLimit.miss(r) {
+		if !g.all {
 			writeRateLimited(w, "invite")
 		} else {
 			writeErr(w, status, code, msg)
@@ -148,6 +150,7 @@ func (s *Server) inviteShare(w http.ResponseWriter, r *http.Request, shareID, se
 	if sh.InviteExpires != nil && !sh.InviteExpires.After(time.Now()) {
 		return fail(410, "invite_expired", "that invite expired; ask for a new one")
 	}
+	s.peerLimit.refund(g)
 	return sh, true
 }
 
