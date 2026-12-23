@@ -66,6 +66,7 @@ func (e *env) newChat(c *http.Client) int64 {
 }
 
 func TestAssistantAddsKeysWithAccountsAndForgetsSecrets(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{replies: []string{
 		toolUse("tu_1", "add_keys", `{"service":"serpapi","keys":[{"secret":"SK_ALPHA_111","account_email":"alice@x.io","label":"alice"},{"secret":"SK_BRAVO_222","account_phone":"+15550001"}]}`),
@@ -111,6 +112,7 @@ func TestAssistantAddsKeysWithAccountsAndForgetsSecrets(t *testing.T) {
 }
 
 func TestAssistantDestructiveActionsNeedConfirm(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ks := e.addKeys(map[string]any{"secret": "k1"}, map[string]any{"secret": "k2"})
 	f := &fakeClaude{replies: []string{
@@ -146,6 +148,7 @@ func TestAssistantDestructiveActionsNeedConfirm(t *testing.T) {
 }
 
 func TestAssistantRespectsRolesAndOwnership(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1", "account_email": "owner@x.io"})
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "m@x.io", "password": "memberpass1", "role": "member"}, 201, nil)
@@ -177,6 +180,7 @@ func TestAssistantRespectsRolesAndOwnership(t *testing.T) {
 }
 
 func TestAssistantAppTokenGoesToUserOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{replies: []string{
 		toolUse("tu_1", "create_app", `{"name":"site","mode":"proxy"}`),
@@ -253,6 +257,7 @@ func TestAssistantReadToolsReachTheirRoutes(t *testing.T) {
 }
 
 func TestAssistantMCPSettingsMergeAndManageNeedsConfirm(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, _ := e.app(map[string]any{"name": "agent"})
 	a := itoa(int(appID))

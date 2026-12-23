@@ -11,6 +11,7 @@ import (
 // purpose, and every hand written description names a real route, so the
 // spec cannot drift from the server.
 func TestOpenAPICoversEveryRoute(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ops, missing := e.api.routeOps()
 	if len(missing) > 0 {
@@ -34,6 +35,7 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 }
 
 func TestOpenAPIServed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var spec map[string]any
 	// Open, like the docs: no session or token.
@@ -71,6 +73,7 @@ func TestOpenAPIServed(t *testing.T) {
 
 // list_routes gives each route's body schema from the same descriptions.
 func TestListRoutesHasBodies(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := &ctlClient{e: e, tok: adminToken(e, "admin")}
 	sc, text, isErr := c.tool("list_routes", map[string]any{"contains": "/capabilities"})

@@ -51,6 +51,7 @@ func TestAssistantUpdatesAProvider(t *testing.T) {
 }
 
 func TestMergePatch(t *testing.T) {
+	t.Parallel()
 	got := asJSON(mergePatch(map[string]any{"a": 1.0, "b": map[string]any{"c": 2.0, "d": 3.0}, "e": []any{1.0}},
 		map[string]any{"b": map[string]any{"c": nil, "x": 4.0}, "e": []any{2.0, 3.0}, "f": "new"}))
 	if got != `{"a":1,"b":{"d":3,"x":4},"e":[2,3],"f":"new"}` {
@@ -60,6 +61,7 @@ func TestMergePatch(t *testing.T) {
 
 // The Assistant builds a capability and tests it for real, as its own app.
 func TestAssistantBuildsAndTriesACapability(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "capkey01"})
 	f := &fakeClaude{replies: []string{
@@ -100,6 +102,7 @@ func TestAssistantBuildsAndTriesACapability(t *testing.T) {
 
 // A spec patch that moves where keys go asks first; one that does not runs.
 func TestProviderChangeNeedsConfirm(t *testing.T) {
+	t.Parallel()
 	for patch, want := range map[string]bool{
 		`{"mcp":{"url":"https://x.example/mcp"}}`: true,
 		`{"base_url":"https://x.example"}`:        true,

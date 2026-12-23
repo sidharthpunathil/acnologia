@@ -44,6 +44,7 @@ func (e *env) serviceSlugs(c *http.Client) []string {
 }
 
 func TestTrashKeyRestoreThroughProxy(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	keys := e.addKeys(map[string]any{"secret": "trashkey1"})
 	_, tok := e.app(map[string]any{"name": "caller"})
@@ -94,6 +95,7 @@ func TestTrashKeyRestoreThroughProxy(t *testing.T) {
 }
 
 func TestTrashServiceInvisibleEverywhere(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "svckey01"}, map[string]any{"secret": "svckey02"})
 	_, tok := e.app(map[string]any{"name": "caller"})
@@ -143,6 +145,7 @@ func TestTrashServiceInvisibleEverywhere(t *testing.T) {
 }
 
 func TestTrashAppTokensStopAndReturn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "appkey01"})
 	id, tok := e.app(map[string]any{"name": "gone"})
@@ -163,6 +166,7 @@ func TestTrashAppTokensStopAndReturn(t *testing.T) {
 }
 
 func TestTrashHiddenAndPurge(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	keys := e.addKeys(map[string]any{"secret": "plainkey"}, map[string]any{"secret": "hiddenk1", "hidden": true})
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "ad@x.io", "password": "adminpass12", "role": "admin"}, 201, nil)
@@ -210,6 +214,7 @@ func TestTrashHiddenAndPurge(t *testing.T) {
 }
 
 func TestAdminIdempotencyKey(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	create := func(body map[string]any, want int, key string) (map[string]any, *http.Response) {
 		var out map[string]any
@@ -255,6 +260,7 @@ func TestAdminIdempotencyKey(t *testing.T) {
 }
 
 func TestAdminIdempotencyInFlight(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	scope := "u1|session|superadmin"
@@ -275,6 +281,7 @@ func TestAdminIdempotencyInFlight(t *testing.T) {
 }
 
 func TestDryRunChangesNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	keys := e.addKeys(map[string]any{"secret": "drykey01"})
 	appID, _ := e.app(map[string]any{"name": "dry"})
@@ -439,6 +446,7 @@ func TestVersionAndBackup(t *testing.T) {
 }
 
 func TestTrashControlTools(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	keys := e.addKeys(map[string]any{"secret": "ctltrash"})
 	c := &ctlClient{e: e, tok: adminToken(e, "admin"), path: "/mcp/control?groups=all"}

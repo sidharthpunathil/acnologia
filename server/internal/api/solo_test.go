@@ -14,6 +14,7 @@ func newSoloEnv(t *testing.T) *env {
 }
 
 func TestPasswordOnlySignsInAsOwner(t *testing.T) {
+	t.Parallel()
 	e := newSoloEnv(t)
 	c := client()
 	e.unlock(c)
@@ -38,6 +39,7 @@ func TestPasswordOnlySignsInAsOwner(t *testing.T) {
 }
 
 func TestPasswordOnlyNeedsTheGateCookie(t *testing.T) {
+	t.Parallel()
 	e := newSoloEnv(t)
 	// Locked: nothing.
 	e.do(client(), "GET", "/api/admin/me", nil, 401, nil)
@@ -52,6 +54,7 @@ func TestPasswordOnlyNeedsTheGateCookie(t *testing.T) {
 }
 
 func TestPasswordOnlyOffKeepsAccounts(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t) // AccessSignsIn false
 	c := client()
 	e.unlock(c)
@@ -65,6 +68,7 @@ func TestPasswordOnlyOffKeepsAccounts(t *testing.T) {
 }
 
 func TestPasswordOnlyCreatesOwnerOnEmptyDB(t *testing.T) {
+	t.Parallel()
 	e := newSoloEnv(t)
 	if _, err := e.api.Store.DB.Exec(`DELETE FROM sessions`); err != nil {
 		t.Fatal(err)

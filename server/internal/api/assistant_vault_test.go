@@ -70,6 +70,7 @@ func (e *env) chatData(id int64) *chatData {
 }
 
 func TestAssistantVaultKeeps300KeysAwayFromClaude(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeAnthropicHTTP{replies: []string{
 		toolUse("tu_1", "add_keys", `{"service":"serpapi","batch":"latest"}`),
@@ -147,6 +148,7 @@ func TestAssistantVaultKeeps300KeysAwayFromClaude(t *testing.T) {
 }
 
 func TestAssistantSmallPasteGetsInlinePlaceholders(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{replies: []string{text("Which service?")}}
 	e.api.chatModel = f.converse
@@ -234,6 +236,7 @@ func TestAssistantFollowsBuildAndAddsKeys(t *testing.T) {
 }
 
 func TestAssistantAskUserNamesThenContinues(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{replies: []string{
 		toolUse("tu_1", "ask_user", `{"kind":"names","question":"What should I call these keys?","batch":"latest","suggestions":{"k1":"work"}}`),
@@ -276,6 +279,7 @@ func TestAssistantAskUserNamesThenContinues(t *testing.T) {
 }
 
 func TestAssistantLongTurnRunsInBackground(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.api.chatWaitFor = 20 * time.Millisecond
 	f := &fakeAnthropicHTTP{delay: 300 * time.Millisecond, replies: []string{text("Slow answer.")}}
@@ -304,6 +308,7 @@ func TestAssistantLongTurnRunsInBackground(t *testing.T) {
 }
 
 func TestCreateKeysFromText(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var out struct {
 		Keys    []store.Key
@@ -335,6 +340,7 @@ func TestCreateKeysFromText(t *testing.T) {
 }
 
 func TestCreateKeys5000InOneRequest(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip()
 	}
@@ -356,6 +362,7 @@ func TestCreateKeys5000InOneRequest(t *testing.T) {
 // they sit: a key named JSON field holding hex or a UUID, and a key in a URL
 // path after a version segment. Names, words and docs paths are left alone.
 func TestFindKeysCatchesJSONFieldAndURLPathKeys(t *testing.T) {
+	t.Parallel()
 	const hexKey = "9aa3d95b3bc440fa88ea12eaa4456161"
 	const uuid = "0b5f3c4e-2d1a-4c8e-9f00-123456789abc"
 	for _, c := range []struct{ text, secret string }{
@@ -381,6 +388,7 @@ func TestFindKeysCatchesJSONFieldAndURLPathKeys(t *testing.T) {
 }
 
 func TestAssistantVaultsURLPathKey(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f := &fakeClaude{replies: []string{text("ok")}}
 	e.api.chatModel = f.converse

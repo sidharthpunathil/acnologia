@@ -10,6 +10,7 @@ import (
 // X-Real-IP and leftmost X-Forwarded-For on every attempt still lands in
 // one limiter bucket: the proxy appended the same address each time.
 func TestLoginLimiterIgnoresSpoofedHeadersWhenTrusted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.api.Cfg.TrustProxyHeaders = true
 	e.api.Cfg.TrustedProxyHops = 1

@@ -15,6 +15,7 @@ import (
 // logs its method and path, so the evidence fold can count it against that
 // endpoint. The key stays scrubbed.
 func TestProxyTransportFailureNamesTheCall(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	dead := httptest.NewServer(http.NotFoundHandler())
 	url := dead.URL

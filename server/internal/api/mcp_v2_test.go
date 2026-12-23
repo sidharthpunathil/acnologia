@@ -54,6 +54,7 @@ func has(list []string, v string) bool {
 }
 
 func TestMCPv2ToolSetsAndServiceTools(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "mcpkey01"}, map[string]any{"secret": "mcpkey02"}, map[string]any{"secret": "hiddenk1", "hidden": true})
 	appID, tok := e.app(map[string]any{"name": "agent"})
@@ -145,6 +146,7 @@ func mapKeys(m map[string]any) []string {
 }
 
 func TestExclusiveLeases(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "exkey001"}, map[string]any{"secret": "exkey002"})
 	_, tok := e.app(map[string]any{"name": "agent"})
@@ -195,6 +197,7 @@ func TestExclusiveLeases(t *testing.T) {
 // Rotating an exclusive lease hands over an exclusive key, so the caller keeps
 // owning its key outright across rotations.
 func TestRotatedExclusiveLeaseStaysExclusive(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "rotkey001"}, map[string]any{"secret": "rotkey002"}, map[string]any{"secret": "rotkey003"})
 	_, tok := e.app(map[string]any{"name": "agent"})
@@ -231,6 +234,7 @@ func TestRotatedExclusiveLeaseStaysExclusive(t *testing.T) {
 // a key restricted to another app stays out of list_keys, key_details,
 // check_keys and set_key_status.
 func TestMCPManageRespectsKeyRestriction(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ownerID, ownerTok := e.app(map[string]any{"name": "billing"})
 	otherID, otherTok := e.app(map[string]any{"name": "agent"})

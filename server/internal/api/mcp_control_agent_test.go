@@ -10,6 +10,7 @@ import (
 // usage by tag, deny rules (delete asks first), a token's own limits and
 // pinned tags, and the server spend ceiling.
 func TestControlMCPAccessControls(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := &ctlClient{e: e, tok: adminToken(e, "admin")}
 	appID, _ := e.app(map[string]any{"name": "billing"})
@@ -91,6 +92,7 @@ func asMap(v any) map[string]any {
 // Slow checks take async and answer with a job; get_job and list_jobs read
 // it. list_events and list_audit take cursors and filters.
 func TestControlMCPJobsAndCursors(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "jobkey01"})
 	c := &ctlClient{e: e, tok: adminToken(e, "admin"), path: "/mcp/control?groups=all"}
@@ -170,6 +172,7 @@ func TestControlMCPJobsAndCursors(t *testing.T) {
 
 // Demo data and Try it have control tools too.
 func TestControlMCPDemoAndTry(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "trykey01"})
 	c := &ctlClient{e: e, tok: adminToken(e, "admin")}

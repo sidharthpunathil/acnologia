@@ -12,6 +12,7 @@ import (
 // An OAuth call has no app token id; its audit rows name the grant in the
 // client instead, so they can be told apart and found.
 func TestOAuthAuditNamesTheGrant(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, _ := e.app(map[string]any{"name": "claude"})
 	e.do(e.super, "PUT", "/api/admin/apps/"+itoa(int(appID))+"/mcp", map[string]any{"core": true, "manage": true}, 200, nil)
@@ -58,6 +59,7 @@ func TestOAuthAuditNamesTheGrant(t *testing.T) {
 // The acn CLI names itself in its User-Agent (acn/<version>); a call that
 // sends only that is still recorded as the CLI, with the version.
 func TestCLIUserAgentAttribution(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tok := adminToken(e, "admin")
 	e.do(http.DefaultClient, "POST", "/api/admin/apps", map[string]any{"name": "from acn"}, 201, nil,

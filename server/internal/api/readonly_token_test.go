@@ -14,6 +14,7 @@ import (
 // must not renew, report or rotate one: a rotation hands back a raw key, and
 // a refused renewal used to end the sibling's lease.
 func TestReadOnlyTokenCannotTouchSiblingLease(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"}, map[string]any{"secret": "k2"})
 	id, full := e.app(map[string]any{"name": "site"})
@@ -83,6 +84,7 @@ func (e *env) connectStatus(tok, authority string) string {
 // token is for reads through known services, so it is refused like a
 // share's token.
 func TestReadOnlyTokenGetsNoPassthrough(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "k1"})
 	e.api.Cfg.ForwardPassthrough = true

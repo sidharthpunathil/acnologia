@@ -88,3 +88,16 @@ func openTestStore(tb testing.TB) *store.Store {
 	tb.Cleanup(func() { st.Close() })
 	return st
 }
+
+// testCatalog returns the catalog for a store openTestStore made. The
+// template database was booted already, so Boot would only read every
+// built-in provider back and find nothing to add: loading the providers
+// into the registry, the last step of Boot, is all that is left to do.
+func testCatalog(tb testing.TB, st *store.Store) *catalog.Catalog {
+	tb.Helper()
+	cat := &catalog.Catalog{Store: st}
+	if err := cat.LoadAll(context.Background()); err != nil {
+		tb.Fatal(err)
+	}
+	return cat
+}

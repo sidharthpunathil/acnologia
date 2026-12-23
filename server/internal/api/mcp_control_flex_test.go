@@ -7,6 +7,7 @@ import (
 )
 
 func TestControlMCPShaping(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "shapekey1", "label": "alpha"}, map[string]any{"secret": "shapekey2", "label": "beta"}, map[string]any{"secret": "shapekey3", "label": "alphabet"})
 	c := &ctlClient{e: e, tok: adminToken(e, "write")}
@@ -63,6 +64,7 @@ func TestControlMCPShaping(t *testing.T) {
 }
 
 func TestControlMCPSearch(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "searchsecret1", "label": "Marketing team key"})
 	read := &ctlClient{e: e, tok: adminToken(e, "read")}
@@ -92,6 +94,7 @@ func TestControlMCPSearch(t *testing.T) {
 }
 
 func TestControlMCPBatch(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := &ctlClient{e: e, tok: adminToken(e, "write")}
 	sc, text, isErr := c.tool("batch", map[string]any{"calls": []any{
@@ -148,6 +151,7 @@ func TestControlMCPBatch(t *testing.T) {
 }
 
 func TestControlMCPRoutesAndHealth(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := &ctlClient{e: e, tok: adminToken(e, "admin")}
 	sc, text, isErr := c.tool("list_routes", map[string]any{"contains": "health"})

@@ -9,7 +9,6 @@ import (
 	"testing/fstest"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/agent"
-	"github.com/sidharthpunathil/acnologia/server/internal/catalog"
 	"github.com/sidharthpunathil/acnologia/server/internal/config"
 	"github.com/sidharthpunathil/acnologia/server/internal/crypto"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
@@ -20,13 +19,11 @@ import (
 // to 127.0.0.1 is same origin with the server, but its Host is still its own
 // name, so setup refuses it and takes a loopback Host or the public URL's.
 func TestSetupRefusesForeignHostWhenLoopbackOnly(t *testing.T) {
+	t.Parallel()
 	newServer := func(addr, public string) (*Server, *store.Store) {
 		st := openTestStore(t)
 		box, _ := crypto.New(bytes.Repeat([]byte{7}, 32))
-		cat := &catalog.Catalog{Store: st}
-		if err := cat.Boot(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		cat := testCatalog(t, st)
 		s := New(config.Config{Version: "test", MaxBodyBytes: 1 << 20, Addr: addr, PublicURL: public}, st, testPool(st, box), cat,
 			agent.New(agent.Config{}, st, cat, box), fstest.MapFS{"index.html": {Data: []byte("ui")}}, []byte("# Acnologia"))
 		return s, st

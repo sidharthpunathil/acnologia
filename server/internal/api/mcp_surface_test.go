@@ -69,18 +69,27 @@ func TestMCPSearchIgnoresSharedBoilerplate(t *testing.T) {
 // A generated tool rejects arguments its schema does not have, before
 // anything is sent, and lists the ones it takes; extra_query still works.
 func TestMCPServiceToolRejectsUnknownArguments(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "strictkey01"})
+	// Adding the key checks it in the background; let that call land
+	// before the upstream's hits are counted.
+	waitCreationChecks(t, e, 1, 1)
 	_, tok := e.app(map[string]any{"name": "agent"})
 	m := &mcpClient{e: e, tok: tok}
 
+	e.up.mu.Lock()
 	before := e.up.hits["strictkey01"]
+	e.up.mu.Unlock()
 	out, isErr := m.tool("serpapi_google_search", map[string]any{"q": "x", "nmu": 10})
 	text, _ := out["text"].(string)
 	if !isErr || !strings.Contains(text, `"nmu"`) || !strings.Contains(text, "extra_query") || !strings.Contains(text, "q") {
 		t.Fatalf("unknown argument: %v", out)
 	}
-	if e.up.hits["strictkey01"] != before {
+	e.up.mu.Lock()
+	after := e.up.hits["strictkey01"]
+	e.up.mu.Unlock()
+	if after != before {
 		t.Fatal("a rejected call must not reach the provider")
 	}
 	out, isErr = m.tool("serpapi_google_search", map[string]any{"q": "tea", "extra_query": map[string]any{"hl": "en"}})
@@ -97,6 +106,7 @@ func TestMCPServiceToolRejectsUnknownArguments(t *testing.T) {
 // An unknown tool name gets up to three close names back: a protocol error
 // from tools/call, a tool error from call_tool.
 func TestMCPUnknownToolSuggestsCloseNames(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	_, tok := e.app(map[string]any{"name": "agent"})
 	m := &mcpClient{e: e, tok: tok}
@@ -120,6 +130,7 @@ func TestMCPUnknownToolSuggestsCloseNames(t *testing.T) {
 // how long to wait, and whether the cache answered; a cut body is marked,
 // with the whole body's size.
 func TestMCPProxyResultFactsAndTruncation(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, _ := e.upstream("big", nil, "b1")
 	var posts atomic.Int32
@@ -277,6 +288,7 @@ func TestMCPCapabilitiesInSearchAndReadOnly(t *testing.T) {
 // An admin decides whether an upstream tool counts as read-only, whatever
 // its server says, and the choice survives a re-sync.
 func TestUpstreamMCPToolAccessOverride(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	goodTok := "77b1c0ffee0d15ea5e0000000000000000000000beefcafe"
 	upstream := newMockMCPServer(t, goodTok, "limited-x", "bad-x", nil)

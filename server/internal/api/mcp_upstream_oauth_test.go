@@ -134,6 +134,7 @@ func TestUpstreamMCPRefreshesOAuthTokens(t *testing.T) {
 // A JSON-RPC auth error on HTTP 200 marks an API key like a 401 and the
 // call moves to the next key.
 func TestUpstreamMCPRPCAuthErrorRotates(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	good, bad := "good-upstream-mcp-token-0001", "revoked-upstream-mcp-token-02"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,6 +191,7 @@ func TestUpstreamMCPRPCAuthErrorRotates(t *testing.T) {
 }
 
 func TestMCPAuthRPCError(t *testing.T) {
+	t.Parallel()
 	for msg, want := range map[string]bool{
 		"Unauthorized":                            true,
 		"Authentication required":                 true,

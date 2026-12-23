@@ -103,6 +103,7 @@ func noEncoding(t *testing.T, what string, h http.Header, body string, secret st
 // handover's sealed keys) are never compressed, whatever the client
 // accepts.
 func TestSecretResponsesNeverCompressed(t *testing.T) {
+	t.Parallel()
 	ae := []string{"Accept-Encoding", "gzip, deflate, br, zstd"}
 	e := newEnv(t)
 	keys := e.addKeys(map[string]any{"secret": "gzipguard-reveal1"}, map[string]any{"secret": "gzipguard-reveal2"})

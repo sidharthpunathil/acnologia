@@ -44,6 +44,7 @@ func TestShareFollowsTheSharedService(t *testing.T) {
 // renamed and another one takes its slug, neither may hand over or show the
 // other service's keys, hidden ones included.
 func TestHandoverAndRevealFollowTheSharedService(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "shared-handover-key"})
 	sh := a.newShare(map[string]any{"name": "Keys", "services": []string{"serpapi"}, "mode": "handover", "private_network": true, "include_hidden": true})

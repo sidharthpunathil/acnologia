@@ -19,6 +19,7 @@ func (e *env) newLinkShare(body map[string]any) (personShareResp, string) {
 }
 
 func TestLinkShareClaimedByMany(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "linkkey1"})
 	sh, code := e.newLinkShare(map[string]any{"name": "Team", "services": []string{"serpapi"}, "max_claims": 3})
@@ -93,6 +94,7 @@ func TestLinkShareClaimedByMany(t *testing.T) {
 }
 
 func TestLinkShareCapHoldsConcurrently(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "linkkey2"})
 	sh, code := e.newLinkShare(map[string]any{"name": "Race", "services": []string{"serpapi"}, "max_claims": 3})
@@ -120,6 +122,7 @@ func TestLinkShareCapHoldsConcurrently(t *testing.T) {
 }
 
 func TestLinkShareRefusals(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "linkkey3"})
 	for name, body := range map[string]map[string]any{

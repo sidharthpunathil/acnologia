@@ -13,6 +13,7 @@ import (
 // step before bcrypt, so a parallel burst of wrong passwords for one account
 // gets at most loginMaxFails password checks.
 func TestLoginLimitHoldsUnderBurst(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	const n = 50
 	codes := make([]int, n)
@@ -56,6 +57,7 @@ func TestLoginLimitHoldsUnderBurst(t *testing.T) {
 // entries, an account's counter still counts, and so does a known address
 // and a new one.
 func TestLoginLimiterNeverFailsOpen(t *testing.T) {
+	t.Parallel()
 	l := newLoginLimiter()
 	now := time.Unix(1_800_000_000, 0)
 	l.now = func() time.Time { return now }
@@ -97,6 +99,7 @@ func spendGlobal(l *secretLimit) {
 // TestInviteLimitSparesRealInvites: junk spending the whole global invite
 // budget does not stop a server from redeeming a real invite.
 func TestInviteLimitSparesRealInvites(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "invkey1"})
 	sh := a.newShare(map[string]any{"name": "Real", "services": []string{"serpapi"}})
@@ -113,6 +116,7 @@ func TestInviteLimitSparesRealInvites(t *testing.T) {
 }
 
 func TestClientKeyGroupsIPv6By64(t *testing.T) {
+	t.Parallel()
 	for addr, want := range map[string]string{
 		"203.0.113.9:4000":               "203.0.113.9",
 		"[2001:db8:1:2:aaaa::1]:4000":    "2001:db8:1:2::/64",
@@ -134,6 +138,7 @@ func TestClientKeyGroupsIPv6By64(t *testing.T) {
 // TestClientLimit: a client that spends its budget waits alone, the global
 // ceiling holds across clients, and the table stays bounded.
 func TestClientLimit(t *testing.T) {
+	t.Parallel()
 	c := newClientLimit(2, 3, 5, 0)
 	now := time.Unix(1_800_000_000, 0)
 	if !c.take("a", now) || !c.take("a", now) || c.take("a", now) {
@@ -177,6 +182,7 @@ func TestClientLimit(t *testing.T) {
 // still count and enforce the client's own, and an allMin of 0 means no
 // global ceiling at all.
 func TestClientLimitOwnBudget(t *testing.T) {
+	t.Parallel()
 	c := newClientLimit(2, 10, 1, 0)
 	now := time.Unix(1_800_000_000, 0)
 	if !c.take("flood", now) || c.take("other", now) {

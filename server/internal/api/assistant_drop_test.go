@@ -11,6 +11,7 @@ import (
 // blank line). Whatever its format, the keys in it must reach neither the
 // model nor the transcript nor the stored conversation.
 func TestAssistantDroppedFilesNeverReachTheModel(t *testing.T) {
+	t.Parallel()
 	// Every value below is fake and only shaped like the real thing.
 	cases := []struct {
 		name    string

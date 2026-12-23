@@ -8,6 +8,7 @@ import (
 // Bad methods and paths from an MCP client must come back as tool errors,
 // not panics turned into 500s by the recoverer.
 func TestMCPProxyRejectsBadInput(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "mcpkey01"})
 	_, tok := e.app(map[string]any{"name": "agent"})

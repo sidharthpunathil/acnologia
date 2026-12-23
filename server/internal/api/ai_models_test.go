@@ -45,6 +45,7 @@ func (e *env) useModelsAPI(list string) {
 }
 
 func TestAIModelsRolesValidationAndAudit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "ad@x.io", "password": "adminpass12", "role": "admin"}, 201, nil)
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "m@x.io", "password": "memberpass1", "role": "member"}, 201, nil)
@@ -124,6 +125,7 @@ func TestAIModelsRolesValidationAndAudit(t *testing.T) {
 }
 
 func TestCompactionFollowsTheAssistantModel(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.useModelsAPI(`{"data":[{"type":"model","id":"claude-small-1","display_name":"Claude Small 1","created_at":"2026-10-01T00:00:00Z",
 		"max_input_tokens":200000,"max_tokens":8000,"lifecycle":"active"}],"has_more":false}`)

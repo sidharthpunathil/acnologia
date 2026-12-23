@@ -11,6 +11,7 @@ import (
 // Events of a hidden key stay out of what admins see after the key is gone,
 // whether the key goes with its service or with a peer link's keys.
 func TestHiddenKeyEventsStayHiddenAfterKeyIsGone(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"delete service", "delete service keys"} {
 		t.Run(how, func(t *testing.T) {
 			e := newEnv(t)

@@ -10,6 +10,7 @@ import (
 // base URL and auth, so keys added here would follow it too. Neither the
 // add keys route nor the app MCP's add_keys takes keys for it.
 func TestHandoverServiceRefusesLocalKeys(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey-for-handover"})
 	sh := a.newShare(map[string]any{"name": "Keys", "services": []string{"serpapi"}, "mode": "handover", "private_network": true})

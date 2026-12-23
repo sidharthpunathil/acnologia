@@ -30,6 +30,7 @@ func endOpenLeases(e *env) {
 // holds its slot, whatever mix of leases, renewals, reports, access
 // changes that skip the admin handlers, sweeps and prunes runs.
 func TestPropLeaseRowsMatchSlots(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "sync0001"}, map[string]any{"secret": "sync0002"}, map[string]any{"secret": "sync0003"})
 	appID, _ := e.app(map[string]any{"name": "site", "mode": "both"})
@@ -111,6 +112,7 @@ func TestPropLeaseRowsMatchSlots(t *testing.T) {
 // (or the lease mode, or the service's trusted target) is refused and ends
 // the lease, and a renewal also needs the key not to be disabled.
 func TestPropLeaseReportNeedsLeaseAccess(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.do(e.super, "PATCH", "/api/admin/services/1", map[string]any{"target_trusted": true}, 200, nil)
@@ -181,6 +183,7 @@ func TestPropLeaseReportNeedsLeaseAccess(t *testing.T) {
 // them: what the app records never goes past the limit, or past what was
 // already recorded and in flight when the limit came.
 func TestPropAdmissionCountsInFlight(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	n := 0
@@ -240,6 +243,7 @@ func TestPropAdmissionCountsInFlight(t *testing.T) {
 // Every lease handed out is charged exactly once, and a lease whose charge
 // cannot be recorded is not handed out and holds nothing.
 func TestPropLeaseChargedOnce(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "charge001"}, map[string]any{"secret": "charge002"})
 	appID, _ := e.app(map[string]any{"name": "site", "mode": "both"})
@@ -298,6 +302,7 @@ func TestPropLeaseChargedOnce(t *testing.T) {
 // the lease handed out: an OAuth access token a refresh has replaced since,
 // or a login:password key's Basic value, raw or escaped.
 func TestPropLeaseReportScrubsWireSecret(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	osv, err := e.st.CreateService(ctx, &store.Service{Slug: "oauthsvc", Name: "OAuth", Provider: "generic", BaseURL: e.upURL, AuthType: providers.AuthOAuth2,

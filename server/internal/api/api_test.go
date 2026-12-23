@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/agent"
-	"github.com/sidharthpunathil/acnologia/server/internal/catalog"
 	"github.com/sidharthpunathil/acnologia/server/internal/config"
 	"github.com/sidharthpunathil/acnologia/server/internal/crypto"
 	"github.com/sidharthpunathil/acnologia/server/internal/pool"
@@ -98,10 +96,7 @@ func newEnv(t *testing.T) *env {
 	up := &fakeSerp{hits: map[string]int{}, bad: map[string]string{}}
 	ups := httptest.NewServer(up)
 	t.Cleanup(ups.Close)
-	cat := &catalog.Catalog{Store: st}
-	if err := cat.Boot(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	cat := testCatalog(t, st)
 	ag := agent.New(agent.Config{}, st, cat, box)
 	s := New(config.Config{Version: "test", MaxBodyBytes: 1 << 20}, st, testPool(st, box), cat, ag,
 		fstest.MapFS{"index.html": {Data: []byte("ui")}}, []byte("# Acnologia {{BASE_URL}}"))
@@ -174,6 +169,7 @@ func (e *env) app(body map[string]any) (int64, string) {
 }
 
 func TestProxyRotatesOnRateLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.up.bad["k1"] = "Your account has run out of searches."
 	e.up.bad["k2"] = "Your searches for the past hour have exceeded the limit."
@@ -239,6 +235,7 @@ func waitCreationChecks(t *testing.T, e *env, serviceID int64, n int) {
 }
 
 func TestNoKeyAvailable(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.up.bad["k1"] = "Your searches for the past hour have exceeded the limit."
 	e.addKeys(map[string]any{"secret": "k1"})
@@ -254,6 +251,7 @@ func TestNoKeyAvailable(t *testing.T) {
 }
 
 func TestLeaseReportRotate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "aaaa1111"}, map[string]any{"secret": "bbbb2222"})
 	_, tok := e.app(map[string]any{"name": "site", "mode": "lease"})
@@ -276,6 +274,7 @@ func TestLeaseReportRotate(t *testing.T) {
 }
 
 func TestBackupOnlyWhenPrimaryGone(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "primary1"}, map[string]any{"secret": "backup01", "tier": "backup"})
 	_, tok := e.app(map[string]any{"name": "site"})
@@ -297,6 +296,7 @@ func TestBackupOnlyWhenPrimaryGone(t *testing.T) {
 }
 
 func TestRestrictedKeys(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	vip, vipTok := e.app(map[string]any{"name": "vip"})
 	_, otherTok := e.app(map[string]any{"name": "other"})
@@ -310,6 +310,7 @@ func TestRestrictedKeys(t *testing.T) {
 }
 
 func TestHiddenKeysAndRoles(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "visible1"}, map[string]any{"secret": "hidden01", "hidden": true})
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "ad@x.io", "password": "adminpass12", "role": "admin"}, 201, nil)
@@ -390,6 +391,7 @@ func TestHiddenKeysAndRoles(t *testing.T) {
 // hidden key counts for an app a superadmin cleared for hidden keys, never
 // for one without the grant, through the API, MCP or whoami.
 func TestServiceAvailabilityHidesHiddenKeys(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "visible1"}, map[string]any{"secret": "hidden01", "hidden": true})
 	e.do(e.super, "PATCH", "/api/admin/keys/1", map[string]any{"status": "disabled"}, 200, nil)
@@ -427,6 +429,7 @@ func TestServiceAvailabilityHidesHiddenKeys(t *testing.T) {
 }
 
 func TestHealthCheckAndDuplicates(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.up.bad["badkey99"] = "Invalid API key. Your API key should be here"
 	ks := e.addKeys(map[string]any{"secret": "goodkey1"}, map[string]any{"secret": "badkey99"})
@@ -450,6 +453,7 @@ func TestHealthCheckAndDuplicates(t *testing.T) {
 }
 
 func TestMCP(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "mcpkey01"})
 	_, tok := e.app(map[string]any{"name": "agent"})
@@ -469,6 +473,7 @@ func TestMCP(t *testing.T) {
 }
 
 func TestCSRFGuard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	req, _ := http.NewRequest("POST", e.srv.URL+"/api/admin/apps", strings.NewReader(`{"name":"x"}`))
 	req.Header.Set("Content-Type", "text/plain")
@@ -482,6 +487,7 @@ func TestCSRFGuard(t *testing.T) {
 }
 
 func TestNoIndex(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	resp := e.do(http.DefaultClient, "GET", "/robots.txt", nil, 200, nil)
 	if !strings.Contains(resp.Header.Get("X-Robots-Tag"), "noindex") {
@@ -494,6 +500,7 @@ func TestNoIndex(t *testing.T) {
 }
 
 func TestKeyInsights(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.up.bad["badkey99"] = "Invalid API key. Your API key should be here"
 	e.addKeys(map[string]any{"secret": "goodkey1", "label": "good"}, map[string]any{"secret": "badkey99", "label": "bad"}, map[string]any{"secret": "freshkey", "label": "fresh", "status": "active"})
@@ -543,6 +550,7 @@ func TestKeyInsights(t *testing.T) {
 }
 
 func TestRoundRobinSpreadsBursts(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "rr_one_11"}, map[string]any{"secret": "rr_two_22"}, map[string]any{"secret": "rr_three_3"})
 	_, tok := e.app(map[string]any{"name": "site"})

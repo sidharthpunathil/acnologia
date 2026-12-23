@@ -74,6 +74,7 @@ func TestGateLocksDashboardRoutes(t *testing.T) {
 }
 
 func TestGateNavigationGetsShell(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	for _, p := range []string{"/", "/login", "/keys", "/docs", "/docs/api", "/dev/icons"} {
 		resp, err := http.Get(e.srv.URL + p)
@@ -94,6 +95,7 @@ func TestGateNavigationGetsShell(t *testing.T) {
 // with no gate cookie. The data the
 // dashboard reads stays locked.
 func TestGateServesLandingAndItsAssets(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.api.WebFS = fstest.MapFS{
 		"index.html":                    {Data: []byte("ui")},
@@ -157,6 +159,7 @@ func TestGateServesLandingAndItsAssets(t *testing.T) {
 }
 
 func TestGateOpenRoutes(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	e.unlock(e.super)
 	_, tok := e.app(map[string]any{"name": "site"})
@@ -183,6 +186,7 @@ func TestGateOpenRoutes(t *testing.T) {
 }
 
 func TestGateOpenPrefixCannotBeBorrowed(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	for _, p := range []string{"/proxy/../api/admin/me", "/api/v1/../admin/me", "/api/gate/../admin/me", "/proxy%2F..%2Fapi/admin/me"} {
 		req, _ := http.NewRequest("GET", e.srv.URL+"/x", nil)
@@ -206,6 +210,7 @@ func (e *env) unlock(c *http.Client) {
 }
 
 func TestGateUnlockSetsCookie(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	resp := e.do(e.super, "POST", "/api/gate/unlock", map[string]any{"password": testAccessPassword}, 200, nil)
 	c := gateCookieFrom(resp)
@@ -238,6 +243,7 @@ func TestGateUnlockSetsCookie(t *testing.T) {
 }
 
 func TestGateSecureCookieSetting(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	e.api.Cfg.SecureCookies = true
 	resp := e.do(client(), "POST", "/api/gate/unlock", map[string]any{"password": testAccessPassword}, 200, nil)
@@ -247,6 +253,7 @@ func TestGateSecureCookieSetting(t *testing.T) {
 }
 
 func TestGateRefusesTamperedAndExpiredCookies(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	g := e.api.gate
 	good := g.issue(time.Now())
@@ -290,6 +297,7 @@ func TestGateRefusesTamperedAndExpiredCookies(t *testing.T) {
 }
 
 func TestGateAccessHeader(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	e.do(e.super, "GET", "/api/admin/me", nil, 200, nil, accessHeader, testAccessPassword)
 	e.do(e.super, "GET", "/api/admin/me", nil, 401, nil, accessHeader, testAccessPassword+"x")
@@ -303,6 +311,7 @@ func TestGateAccessHeader(t *testing.T) {
 // TestGateAccessHeaderIsLimited: a wrong X-Acnologia-Access value is a
 // guess like a lock screen one, so the header is no way around the limit.
 func TestGateAccessHeaderIsLimited(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	now := time.Unix(1_800_000_000, 0)
 	e.api.gate.now = func() time.Time { return now }
@@ -334,6 +343,7 @@ func TestGateAccessHeaderIsLimited(t *testing.T) {
 // TestGateLimitPerClient: one address that spends its daily budget waits
 // alone, and many addresses together meet a ceiling of a minute, never a day.
 func TestGateLimitPerClient(t *testing.T) {
+	t.Parallel()
 	g := newAccessGate(testAccessPassword, nil)
 	now := time.Unix(1_800_000_000, 0)
 	g.now = func() time.Time { return now }
@@ -379,6 +389,7 @@ func TestGateLimitPerClient(t *testing.T) {
 // that carries an admin API token. Forged known cookies get nothing, and a
 // known client's own misses still count.
 func TestGateKnownClientSkipsGlobalCeiling(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	now := time.Unix(1_800_000_000, 0)
 	e.api.gate.now = func() time.Time { return now }
@@ -459,6 +470,7 @@ func TestGateKnownClientSkipsGlobalCeiling(t *testing.T) {
 // TestGateLimitIsAtomic: parallel wrong guesses from one address cannot all
 // slip past the check before any is counted.
 func TestGateLimitIsAtomic(t *testing.T) {
+	t.Parallel()
 	g := newAccessGate(testAccessPassword, nil)
 	var wg sync.WaitGroup
 	var seen atomic.Int32
@@ -478,6 +490,7 @@ func TestGateLimitIsAtomic(t *testing.T) {
 }
 
 func TestGateRateLimit(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	now := time.Unix(1_800_000_000, 0)
 	e.api.gate.now = func() time.Time { return now }
@@ -521,6 +534,7 @@ func TestGateRateLimit(t *testing.T) {
 }
 
 func TestGateOffChangesNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var st gateStateBody
 	e.do(client(), "GET", "/api/gate", nil, 200, &st)
@@ -532,6 +546,7 @@ func TestGateOffChangesNothing(t *testing.T) {
 }
 
 func TestRobotsAndNoIndexEverywhere(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	resp, err := http.Get(e.srv.URL + "/robots.txt")
 	if err != nil {
@@ -574,6 +589,7 @@ func TestRobotsAndNoIndexEverywhere(t *testing.T) {
 }
 
 func TestGateSecretsRedacted(t *testing.T) {
+	t.Parallel()
 	e := newGateEnv(t)
 	cookie := e.api.gate.issue(time.Now())
 	ctx := context.Background()
@@ -611,6 +627,7 @@ func TestGateUnlockNeverLogsPassword(t *testing.T) {
 // ACNOLOGIA_ACCESS_TTL sets how long an unlock lasts: the cookie's lifetime,
 // the server's own cutoff, and what /api/gate tells the lock screen.
 func TestGateCustomTTL(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.api.Cfg.AccessTTL = 7 * 24 * time.Hour
 	e.api.setAccessPassword(testAccessPassword)

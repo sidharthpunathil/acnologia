@@ -24,6 +24,7 @@ func getDoc(t *testing.T, url string) (*http.Response, string) {
 }
 
 func TestDocsMarkdownServesEverySlug(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, slug := range docSlugs {
 		resp, body := getDoc(t, e.srv.URL+"/docs/"+slug+".md")
@@ -85,6 +86,7 @@ func TestDocsLinksAreRewritten(t *testing.T) {
 }
 
 func TestDocsRewriteLeavesCodeAlone(t *testing.T) {
+	t.Parallel()
 	in := "See [a](flows.md#x).\n\n```md\n[b](flows.md)\n```\n\nInline `[c](flows.md)` and [d](../README.md).\n"
 	got := string(docsmd.Rewrite([]byte(in), "docs/security.md"))
 	want := "See [a](/docs/flows#x).\n\n```md\n[b](flows.md)\n```\n\nInline `[c](flows.md)` and [d](/docs/overview).\n"
@@ -94,6 +96,7 @@ func TestDocsRewriteLeavesCodeAlone(t *testing.T) {
 }
 
 func TestDocsUnknownSlug(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, p := range []string{"/docs/nope.md", "/docs/README.md", "/docs/assets/nope.png"} {
 		resp, _ := getDoc(t, e.srv.URL+p)

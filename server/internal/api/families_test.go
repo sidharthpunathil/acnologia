@@ -13,6 +13,7 @@ import (
 // Services one account's key serves show as one family, with each key
 // counted once, and one call links them all to the main service's keys.
 func TestServiceFamilies(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	_, maps := e.upstream("omkar-maps", map[string]any{"name": "Omkar Maps"}, "acct-key")
 	ctx := context.Background()

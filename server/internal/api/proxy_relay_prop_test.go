@@ -157,6 +157,7 @@ func dotResolve(wire string) []string {
 // A proxied path stays below the service's base path however an upstream
 // splits, decodes or cuts it, or is refused.
 func TestPropUpstreamPathStaysUnderBase(t *testing.T) {
+	t.Parallel()
 	const base = "https://api.example.com/v1/projects/123"
 	baseSegs := []string{"v1", "projects", "123"}
 	piece := rapid.SampledFrom([]string{".", "..", "%2F", "%2f", "%5C", "%5c", `\`, ";", "a", "b", "%2e", "%2E", "x;y"})
@@ -428,6 +429,7 @@ func stallStatus(r *http.Request) int {
 // message classified from it, never hold a piece of the key, wherever the
 // read limit or a stalled upstream cuts the body.
 func TestPropErrorBodyNeverLeaksKeyPart(t *testing.T) {
+	t.Parallel()
 	prov := providers.Get("generic")
 	rapid.Check(t, func(t *rapid.T) {
 		secret := rapid.StringMatching(`sk-[A-Za-z0-9/+]{16,40}`).Draw(t, "secret")

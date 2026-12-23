@@ -70,6 +70,7 @@ func sourceCodes(t *testing.T) map[string]string {
 }
 
 func TestErrorRegistryCoversEveryCode(t *testing.T) {
+	t.Parallel()
 	codes := sourceCodes(t)
 	if len(codes) < 100 {
 		t.Fatalf("found only %d codes: the patterns no longer match the source", len(codes))
@@ -111,6 +112,7 @@ func getEnvelope(t *testing.T, e *env, method, path string, body any, want int, 
 }
 
 func TestErrorEnvelope(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// No token: the original code and message, plus the new fields.
 	out, resp := getEnvelope(t, e, "GET", "/api/v1/services", nil, 401)
@@ -166,6 +168,7 @@ func TestErrorEnvelope(t *testing.T) {
 }
 
 func TestCloseSlugs(t *testing.T) {
+	t.Parallel()
 	slugs := []string{"serpapi", "brave-search", "elevenlabs", "openai"}
 	for _, c := range []struct {
 		in   string
@@ -179,6 +182,7 @@ func TestCloseSlugs(t *testing.T) {
 }
 
 func TestMCPToolErrorsAreStructured(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	_, tok := e.app(map[string]any{"name": "agent", "mode": "both"})
 	m := &mcpClient{e: e, tok: tok}
@@ -225,6 +229,7 @@ func TestMCPToolErrorsAreStructured(t *testing.T) {
 }
 
 func TestMeAndWhoami(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, tok := e.app(map[string]any{"name": "agent", "mode": "both"})
 	e.do(e.super, "PATCH", "/api/admin/apps/"+itoa(int(appID)), map[string]any{"limits": map[string]any{"daily_requests": 10}}, 200, nil)
@@ -268,6 +273,7 @@ func TestMeAndWhoami(t *testing.T) {
 }
 
 func TestAgentIndex(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var idx map[string]any
 	e.do(http.DefaultClient, "GET", "/api/v1", nil, 200, &idx)
@@ -298,6 +304,7 @@ func TestAgentIndex(t *testing.T) {
 }
 
 func TestDocsThroughTheGate(t *testing.T) {
+	t.Parallel()
 	docs := []string{"/llms.txt", "/llms-full.txt", "/docs/api.md", "/docs/errors.md", "/api/docs"}
 	// Open server: the docs need nothing.
 	e := newEnv(t)
@@ -343,6 +350,7 @@ func TestDocsThroughTheGate(t *testing.T) {
 
 // The errors doc is served like every other doc.
 func TestErrorsDocServed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	resp, err := http.Get(e.srv.URL + "/docs/errors.md")
 	if err != nil {

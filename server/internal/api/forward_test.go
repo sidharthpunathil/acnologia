@@ -52,6 +52,7 @@ func (e *env) proxyCA() *x509.CertPool {
 // A plain HTTP request to a service's own URL, through the proxy, gets a
 // pool key in place of whatever key the app sent.
 func TestForwardProxyPlainHTTP(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "poolkey1"})
 	_, tok := e.app(map[string]any{"name": "fwd", "mode": "proxy"})
@@ -92,6 +93,7 @@ func TestForwardProxyPlainHTTP(t *testing.T) {
 // HTTPS through CONNECT: the proxy opens the tunnel with a certificate from
 // its own CA and puts the pool key on the request.
 func TestForwardProxyHTTPS(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tlsUp := httptest.NewTLSServer(e.up)
 	t.Cleanup(tlsUp.Close)
@@ -146,6 +148,7 @@ func TestForwardProxyHTTPS(t *testing.T) {
 }
 
 func TestForwardRouteLongestPathAndHosts(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	a := &store.App{}
@@ -172,6 +175,7 @@ func TestForwardRouteLongestPathAndHosts(t *testing.T) {
 // The dedicated listener speaks plain HTTP and TLS on one port, so both
 // http:// and https:// proxy URLs work.
 func TestForwardProxyListenerSniffsTLS(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "poolkey2"})
 	_, tok := e.app(map[string]any{"name": "fwd", "mode": "proxy"})
@@ -200,6 +204,7 @@ func TestForwardProxyListenerSniffsTLS(t *testing.T) {
 
 // An http:// URL for a service on https maps to the same host on 443.
 func TestForwardPlainHTTPReachesHTTPSService(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tlsUp := httptest.NewTLSServer(e.up)
 	t.Cleanup(tlsUp.Close)
@@ -227,6 +232,7 @@ func TestForwardPlainHTTPReachesHTTPSService(t *testing.T) {
 // listener, so with proxy headers trusted a client there still cannot pick
 // its address: rotating X-Forwarded-For does not dodge the login limiter.
 func TestForwardListenerIgnoresClientIPHeaders(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.api.Cfg.TrustProxyHeaders = true
 	e.api.Cfg.TrustedProxyHops = 1
@@ -261,6 +267,7 @@ func TestForwardListenerIgnoresClientIPHeaders(t *testing.T) {
 // /proxy sees the address the CONNECT came from, not the inner
 // X-Forwarded-For.
 func TestForwardTunnelKeepsConnectAddress(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.api.Cfg.TrustProxyHeaders = true
 	e.api.Cfg.TrustedProxyHops = 1
@@ -310,6 +317,7 @@ func TestForwardTunnelKeepsConnectAddress(t *testing.T) {
 // An open passthrough tunnel ends once its checks fail (a revoked token, a
 // disabled app, a new deny rule) and once nothing crossed it for a while.
 func TestJoinTunnelEndsWhenNoLongerAllowedOrIdle(t *testing.T) {
+	t.Parallel()
 	open := func(allowed func() bool, idle time.Duration) (net.Conn, net.Conn, chan struct{}) {
 		app, client := net.Pipe()
 		up, far := net.Pipe()
@@ -349,6 +357,7 @@ func TestJoinTunnelEndsWhenNoLongerAllowedOrIdle(t *testing.T) {
 // The tunnel's checks run the CONNECT's again: the token, the app and the
 // deny rules, against the CONNECT host and the TLS server name.
 func TestTunnelAllowedChecksAgain(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, tok := e.app(map[string]any{"name": "fwd", "mode": "proxy"})
 	probe := httptest.NewRequest("CONNECT", "http://203.0.113.7:443", nil)
@@ -380,6 +389,7 @@ func TestTunnelAllowedChecksAgain(t *testing.T) {
 // The server name comes from the ClientHello, and every byte read is kept
 // for the upstream.
 func TestPeekServerName(t *testing.T) {
+	t.Parallel()
 	srv, cli := net.Pipe()
 	defer srv.Close()
 	go func() {

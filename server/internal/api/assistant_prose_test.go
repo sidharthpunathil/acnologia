@@ -68,6 +68,7 @@ func proseOnlyByRegexp(text string, keys []keyparse.Key) string {
 }
 
 func TestProseOnlyMatchesReference(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		text string
 		keys []keyparse.Key

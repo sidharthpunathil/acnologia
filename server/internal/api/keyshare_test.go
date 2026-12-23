@@ -12,6 +12,7 @@ import (
 // One account, several APIs: a second service on the same site with the same
 // auth placement uses the first one's keys without adding them again.
 func TestServiceUsesKeysOfTheSameAccount(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	up, maps := e.upstream("omkar-maps", nil, "acct-key")
 	ctx := context.Background()
@@ -80,6 +81,7 @@ func TestServiceUsesKeysOfTheSameAccount(t *testing.T) {
 }
 
 func TestSharedKeysReportAndLinkAll(t *testing.T) {
+	t.Parallel()
 	e, _ := newFeatureEnv(t)
 	_, maps := e.upstream("omkar-maps", nil, "acct-key")
 	// Made before sharing existed: a service with no keys and no source,

@@ -132,8 +132,12 @@ func hasAudit(t *testing.T, e *env, action string) bool {
 // calls the fake provider directly with it, and A's revoke push makes B
 // delete it at once.
 func TestHandoverEndToEndRevokePush(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1-handover"})
+	// Adding the key checks it in the background; let that call land
+	// before the upstream's hits are counted.
+	waitCreationChecks(t, a, 1, 1)
 	sh := a.newShare(map[string]any{"name": "Keys for B", "services": []string{"serpapi"}, "mode": "handover",
 		"lease": "6h", "private_network": true,
 		"limits": map[string]any{"daily_requests": nil, "monthly_requests": nil, "daily_budget": nil, "monthly_budget": nil}})
@@ -279,6 +283,7 @@ func (e *env) shareViewUsage(id string) int64 {
 // share is not marked private network, so the push refuses 127.0.0.1), and
 // B, cut off from A, deletes the key when its lease ends.
 func TestHandoverPushFailsLeaseWipes(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1-handover"})
 	sh := a.newShare(map[string]any{"name": "Keys for B", "services": []string{"serpapi"}, "mode": "handover", "lease": "1h"})
@@ -328,6 +333,7 @@ func TestHandoverPushFailsLeaseWipes(t *testing.T) {
 // TestHandoverPauseScopeAndDisconnectWipe covers the other wipes and that
 // resume hands the keys over again.
 func TestHandoverPauseScopeAndDisconnectWipe(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	ks := a.addKeys(map[string]any{"secret": "ownerkey1-handover"}, map[string]any{"secret": "ownerkey2-handover"})
 	sh := a.newShare(map[string]any{"name": "Keys", "services": []string{"serpapi"}, "mode": "handover"})
@@ -369,6 +375,7 @@ func TestHandoverPauseScopeAndDisconnectWipe(t *testing.T) {
 // TestHandoverDeliveryOnlyForActiveHandover: the keys route refuses a proxy
 // share and an inactive handover share.
 func TestHandoverDeliveryOnlyForActiveHandover(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1-handover"})
 	proxy := a.newShare(map[string]any{"name": "Proxy", "services": []string{"serpapi"}})
@@ -402,6 +409,7 @@ func TestHandoverDeliveryOnlyForActiveHandover(t *testing.T) {
 // TestHandoverLimitsRefused: request and budget limits cannot apply to a
 // handover share; timers and leases can.
 func TestHandoverLimitsRefused(t *testing.T) {
+	t.Parallel()
 	a := newEnv(t)
 	var e map[string]any
 	a.do(a.super, "POST", "/api/admin/shares", map[string]any{"name": "x", "services": []string{"serpapi"}, "mode": "handover",
@@ -427,6 +435,7 @@ func TestHandoverLimitsRefused(t *testing.T) {
 // TestShareTimers: the timer expires or revokes a share, and extend brings
 // an expired share back.
 func TestShareTimers(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1-handover"})
 	ends := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
@@ -471,6 +480,7 @@ func TestShareTimers(t *testing.T) {
 // TestRevokePushChecks: only a fresh push signed by the pinned owner key
 // wipes; bad signatures, stale timestamps and replays are refused.
 func TestRevokePushChecks(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1-handover"})
 	sh := a.newShare(map[string]any{"name": "Keys", "services": []string{"serpapi"}, "mode": "handover"})
@@ -539,6 +549,7 @@ func TestRevokePushChecks(t *testing.T) {
 // junk from one address is limited for that address only and an owner's
 // signed revoke still gets through.
 func TestRevokePushJunkDoesNotBlockOwner(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1-handover"})
 	sh := a.newShare(map[string]any{"name": "Keys", "services": []string{"serpapi"}, "mode": "handover"})
@@ -577,6 +588,7 @@ func TestRevokePushJunkDoesNotBlockOwner(t *testing.T) {
 // TestHandoverWebhooksCarryNoSecret checks the new event types exist and
 // the handover events name keys by label only.
 func TestHandoverWebhooksCarryNoSecret(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []string{notify.ShareExpired, notify.ShareHandover, notify.ShareHandoverWiped, notify.ShareRevokePush,
 		notify.PeerHandoverReceived, notify.PeerHandoverWiped} {
 		if !notify.ValidType(typ) {
@@ -623,8 +635,12 @@ func TestHandoverWebhooksCarryNoSecret(t *testing.T) {
 // sync, but its name now points at a private address (DNS rebinding). The
 // proxy and the health check refuse to connect there.
 func TestHandoverUntrustedLinkDialsPublicOnly(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	a.addKeys(map[string]any{"secret": "ownerkey1-handover"})
+	// Adding the key checks it in the background; let that call land
+	// before the upstream's hits are counted.
+	waitCreationChecks(t, a, 1, 1)
 	sh := a.newShare(map[string]any{"name": "Keys for B", "services": []string{"serpapi"}, "mode": "handover", "lease": "6h",
 		"limits": map[string]any{"daily_requests": nil, "monthly_requests": nil, "daily_budget": nil, "monthly_budget": nil}})
 	a.up.mu.Lock()
@@ -663,6 +679,7 @@ func TestHandoverUntrustedLinkDialsPublicOnly(t *testing.T) {
 // key could blank that text on the receiver. Such keys are refused, also
 // when an owner rotates a key it handed over into one.
 func TestHandoverRefusesPhraseSecrets(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	ks := a.addKeys(map[string]any{"secret": "ownerkey1-handover"}, map[string]any{"secret": "Handed over by"})
 	sh := a.newShare(map[string]any{"name": "Keys", "services": []string{"serpapi"}, "mode": "handover", "private_network": true})
@@ -694,6 +711,7 @@ func TestHandoverRefusesPhraseSecrets(t *testing.T) {
 // by the owner trashing one and restoring it; the owner frees the place by
 // deleting the key for good.
 func TestHandoverCountScopeSticky(t *testing.T) {
+	t.Parallel()
 	a, b := newEnv(t), newEnv(t)
 	ks := a.addKeys(map[string]any{"secret": "ownerkey1-handover", "priority": 1}, map[string]any{"secret": "ownerkey2-handover", "priority": 2})
 	sh := a.newShare(map[string]any{"name": "Keys", "services": []string{"serpapi"}, "mode": "handover", "private_network": true,

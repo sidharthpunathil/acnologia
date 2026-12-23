@@ -9,6 +9,7 @@ import (
 // The MCP servers answer with a protocol version they speak, never one a
 // client made up.
 func TestMCPNegotiatesProtocolVersion(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	_, tok := e.app(map[string]any{"name": "agent"})
 	m := &mcpClient{e: e, tok: tok}
@@ -29,6 +30,7 @@ func TestMCPNegotiatesProtocolVersion(t *testing.T) {
 // Every built in tool states each hint and has a top level title, so a
 // client never takes report_key or get_key for a destructive call.
 func TestMCPToolAnnotationsAreComplete(t *testing.T) {
+	t.Parallel()
 	for _, set := range [][]mcpTool{coreTools, insightTools, manageTools, discoveryTools} {
 		for _, tl := range set {
 			if tl.Title == "" {
@@ -55,6 +57,7 @@ func TestMCPToolAnnotationsAreComplete(t *testing.T) {
 }
 
 func TestMCPListsPageWithHasMore(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "pagekey01"}, map[string]any{"secret": "pagekey02"}, map[string]any{"secret": "pagekey03"})
 	appID, tok := e.app(map[string]any{"name": "agent"})
@@ -78,6 +81,7 @@ func TestMCPListsPageWithHasMore(t *testing.T) {
 }
 
 func TestMCPErrorsSayWhatToDoNext(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	_, tok := e.app(map[string]any{"name": "agent"})
 	m := &mcpClient{e: e, tok: tok}
@@ -94,6 +98,7 @@ func TestMCPErrorsSayWhatToDoNext(t *testing.T) {
 // Agents see the built in tools as acnologia_<name>, with an output schema;
 // the old names still call, and a hidden tool stays hidden in either form.
 func TestMCPPublicNamesAndOutputSchemas(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "pubkey01"})
 	appID, tok := e.app(map[string]any{"name": "agent"})
@@ -187,6 +192,7 @@ func conforms(schema map[string]any, v any, at string) []string {
 // Every built in tool's real result matches the output schema it declares:
 // clients reject a result that does not.
 func TestMCPResultsMatchOutputSchemas(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	keys := e.addKeys(map[string]any{"secret": "schemakey01"}, map[string]any{"secret": "schemakey02"})
 	appID, tok := e.app(map[string]any{"name": "agent"})
@@ -246,6 +252,7 @@ func TestMCPResultsMatchOutputSchemas(t *testing.T) {
 // The dashboard shows each tool by the name agents see, and keeps the
 // internal name for disabled_tools.
 func TestMCPViewShowsPublicNames(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, _ := e.app(map[string]any{"name": "agent"})
 	var view struct {

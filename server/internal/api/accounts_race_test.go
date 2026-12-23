@@ -37,6 +37,7 @@ func (e *env) send(c *http.Client, method, path string, body []byte) (int, strin
 // lock while the target was promoted and the only other superadmin demoted
 // must not remove the last active superadmin.
 func TestDeleteUserRereadsTargetUnderLock(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	var m store.User
@@ -78,6 +79,7 @@ func (e *env) leaseHiddenOf(id int64) bool {
 // connections approved by either and redeemed later, and an admin's token
 // raced against the superadmin's write, against a model.
 func TestPropLeaseHiddenOnlyWithSuperadminCredentials(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	admin := e.adminClient()
@@ -198,6 +200,7 @@ func TestPropLeaseHiddenOnlyWithSuperadminCredentials(t *testing.T) {
 // for call_service again and again, the revoking write lands before one of
 // its replies, and no call reaches the provider after that write.
 func TestPropAssistantStopsWhenAccessEnds(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	var mu sync.Mutex
@@ -338,6 +341,7 @@ func (e *env) sendIdem(c *http.Client, path, key string, body map[string]any, hd
 // and no other key or scope (another user, an API token, a lower role)
 // ever gets a token another one was shown.
 func TestPropMintedTokenShownOncePerIdempotencyKey(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	admin := e.adminClient()
 	second := client() // a second session of the superadmin: the same scope

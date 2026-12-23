@@ -18,6 +18,7 @@ type tryOut struct {
 }
 
 func TestTryItRunsThroughTheProxy(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addKeys(map[string]any{"secret": "try-secret-key-0001"})
 
@@ -65,6 +66,7 @@ func TestTryItRunsThroughTheProxy(t *testing.T) {
 }
 
 func TestTryItNeedsAnAdmin(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.do(e.super, "POST", "/api/admin/users", map[string]any{"email": "m@x.io", "password": "memberpass12", "role": "member"}, 201, nil)
 	m := client()

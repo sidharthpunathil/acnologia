@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,33 +86,54 @@ func (u splitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // never reads the key wherever the upstream splits its echo, while an app
 // that may lease the key gets the body byte for byte (the pooled relay).
 func TestProxyOnlyAppNeverSeesSplitKey(t *testing.T) {
+	t.Parallel()
 	up := splitUpstream{secret: echoSecret}
 	e := newHPEnvWith(t, up, echoSecret)
 	ponly := e.proxyOnlyApp(t)
 	body := scrubBody(echoSecret, []byte(`","`))
 	forms := keyscrub.Forms(echoSecret)
-	get := func(token string, at int) []byte {
+	get := func(token string, at int) ([]byte, bool) {
 		req, _ := http.NewRequest("GET", e.srv.URL+"/proxy/gen/echo?at="+strconv.Itoa(at), nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := e.client.Do(req)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return nil, false
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode != 200 {
-			t.Fatalf("at %d: %d %s", at, resp.StatusCode, b)
+			t.Errorf("at %d: %d %s", at, resp.StatusCode, b)
+			return nil, false
 		}
-		return b
+		return b, true
 	}
-	for at := 0; at <= len(body); at++ {
-		if got := get(ponly, at); hasAnyForm(got, forms) || !bytes.Equal(got, keyscrub.Bytes(body, forms)) {
-			t.Fatalf("split at %d: proxy only app read %q", at, got)
-		}
-		if got := get(e.token, at); !bytes.Equal(got, body) {
-			t.Fatalf("split at %d: leasing app read %q", at, got)
-		}
+	// Every split point is its own pair of requests; a few workers share
+	// them out, since each one waits on the upstream's flush.
+	const workers = 8
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Go(func() {
+			for at := w; at <= len(body); at += workers {
+				got, ok := get(ponly, at)
+				if !ok {
+					return
+				}
+				if hasAnyForm(got, forms) || !bytes.Equal(got, keyscrub.Bytes(body, forms)) {
+					t.Errorf("split at %d: proxy only app read %q", at, got)
+					return
+				}
+				if got, ok = get(e.token, at); !ok {
+					return
+				}
+				if !bytes.Equal(got, body) {
+					t.Errorf("split at %d: leasing app read %q", at, got)
+					return
+				}
+			}
+		})
 	}
+	wg.Wait()
 }
 
 // relayRecorder is a ResponseWriter that runs check on every Write.
@@ -143,6 +165,7 @@ func sameBacking(a, b []byte) bool { return len(a) > 0 && len(b) > 0 && &a[0] ==
 // pooled buffer; an unscrubbed one gives its buffer back only after the last
 // Write, cleared.
 func TestRelayPooledBufferOnlyUnscrubbed(t *testing.T) {
+	t.Parallel()
 	s := &Server{}
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -22,6 +22,7 @@ func pendingIn(out chatResp) map[string]chatItem {
 // Text the model reads (an event detail an app wrote, a key note) must not
 // be able to widen an app or move where keys go without the user's Confirm.
 func TestAssistantSecurityWritesNeedConfirm(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	appID, _ := e.app(map[string]any{"name": "victim", "mode": "proxy", "allowed_services": []string{"serpapi"}})
@@ -80,6 +81,7 @@ func TestAssistantSecurityWritesNeedConfirm(t *testing.T) {
 // vouches for it: hidden keys stay paused until the superadmin confirms the
 // target directly.
 func TestAssistantNeverVouchesForServiceTarget(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	admin := e.adminClient()

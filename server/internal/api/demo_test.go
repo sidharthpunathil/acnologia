@@ -31,6 +31,7 @@ type demoLoaded struct {
 }
 
 func TestDemoDataFirstCallAndRemove(t *testing.T) {
+	t.Parallel()
 	e := emptyEnv(t)
 	var st map[string]any
 	e.do(e.super, "GET", "/api/admin/demo", nil, 200, &st)
@@ -79,6 +80,7 @@ func TestDemoDataFirstCallAndRemove(t *testing.T) {
 }
 
 func TestDemoDataNeedsAnEmptyServerOrForce(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t) // has the serpapi service
 	e.do(e.super, "POST", "/api/admin/demo", nil, 409, nil)
 	var d demoLoaded

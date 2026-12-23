@@ -85,6 +85,7 @@ func rawGet(t *testing.T, method, url string, hdr ...string) (*http.Response, []
 }
 
 func TestStaticPrecompressedNegotiation(t *testing.T) {
+	t.Parallel()
 	e := staticEnv(t, false)
 	url := e.srv.URL + "/assets/index-abc123.js"
 	for _, c := range []struct {
@@ -142,6 +143,7 @@ func TestStaticPrecompressedNegotiation(t *testing.T) {
 // A file with no siblings is sent as is, with no Vary, and a sibling
 // outside assets/ is never used.
 func TestStaticUncompressedFiles(t *testing.T) {
+	t.Parallel()
 	e := staticEnv(t, false)
 	resp, b := rawGet(t, "GET", e.srv.URL+"/assets/index-abc123.css", "Accept-Encoding", "br, gzip")
 	if resp.StatusCode != 200 || string(b) != "body{}" || resp.Header.Get("Content-Encoding") != "" || resp.Header.Get("Vary") != "" {
@@ -159,6 +161,7 @@ func TestStaticUncompressedFiles(t *testing.T) {
 // A Range request gets identity bytes even when the client accepts br, so
 // the offsets are offsets into the file.
 func TestStaticRangeIsIdentity(t *testing.T) {
+	t.Parallel()
 	e := staticEnv(t, false)
 	for _, c := range []struct {
 		path string
@@ -187,6 +190,7 @@ func TestStaticRangeIsIdentity(t *testing.T) {
 // Files outside assets/ get an ETag from their content and an hour of
 // caching; a matching If-None-Match is a 304. Each encoding has its own tag.
 func TestStaticETagRevalidation(t *testing.T) {
+	t.Parallel()
 	e := staticEnv(t, false)
 	resp, b := rawGet(t, "GET", e.srv.URL+"/mark.png")
 	etag := resp.Header.Get("ETag")
@@ -227,6 +231,7 @@ func TestStaticETagRevalidation(t *testing.T) {
 // The shell stays no-cache and byte for byte the file, so the CSP hash of
 // its inline script still matches; an ETag only lets a reload be a 304.
 func TestStaticShellUnchanged(t *testing.T) {
+	t.Parallel()
 	e := staticEnv(t, false)
 	sum := sha256.Sum256([]byte(staticInline))
 	hash := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
@@ -301,6 +306,7 @@ func TestStaticLockedIsNoStore(t *testing.T) {
 // The file table holds only files that exist, so clients asking for any
 // number of made up paths cannot grow it.
 func TestStaticTableOnlyHoldsFiles(t *testing.T) {
+	t.Parallel()
 	e := staticEnv(t, false)
 	for i := 0; i < 200; i++ {
 		resp, _ := rawGet(t, "GET", fmt.Sprintf("%s/claim/made-up-%d", e.srv.URL, i))
@@ -323,6 +329,7 @@ func TestStaticTableOnlyHoldsFiles(t *testing.T) {
 }
 
 func TestAcceptsEncoding(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		header, enc string
 		want        bool

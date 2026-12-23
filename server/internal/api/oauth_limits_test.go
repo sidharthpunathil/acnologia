@@ -25,6 +25,7 @@ func mcpProxyCall(e *env, tok, service, path string, hdr ...string) map[string]a
 // N concurrent calls on one grant capped at M reach the upstream exactly M
 // times, a second grant has its own M, and nothing stays reserved.
 func TestOAuthGrantTokenDefaultConcurrency(t *testing.T) {
+	t.Parallel()
 	e, s := newFeatureEnv(t)
 	up, _ := e.upstream("slow", nil, "k1")
 	block := make(chan struct{})

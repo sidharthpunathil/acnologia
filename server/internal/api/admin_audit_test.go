@@ -37,6 +37,7 @@ func (e *env) cookieOf(c *http.Client) string {
 // rotation cleared it: the rotating admin would then hold a token that
 // leases hidden keys.
 func TestUpdateAppDoesNotRestoreLeaseHidden(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"rotate-token", "tokens"} {
 		t.Run(route, func(t *testing.T) {
 			e := newEnv(t)
@@ -88,6 +89,7 @@ func TestUpdateAppDoesNotRestoreLeaseHidden(t *testing.T) {
 
 // An edit leaves fields it did not send alone.
 func TestUpdateAppWritesOnlySentFields(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	appID, _ := e.app(map[string]any{"name": "a1", "mode": "lease", "allowed_services": []string{"serpapi"}})
 	var out store.App

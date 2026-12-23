@@ -10,6 +10,7 @@ import (
 // Folding ids out of a path is idempotent, keeps the segment count, and only
 // ever replaces whole segments with {id}.
 func TestPropFoldPathIDs(t *testing.T) {
+	t.Parallel()
 	seg := rapid.OneOf(
 		rapid.StringMatching(`[a-z][a-z0-9_.:-]{0,12}`),
 		rapid.StringMatching(`[0-9]{1,12}`),
@@ -39,6 +40,7 @@ func TestPropFoldPathIDs(t *testing.T) {
 // A request line splits back into the method and path it was built from,
 // whatever queue note or query follows the path.
 func TestPropSplitRequestLine(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		method := rapid.SampledFrom([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}).Draw(t, "method")
 		path := "/" + rapid.StringMatching(`[a-z0-9/_.-]{0,30}`).Draw(t, "path")

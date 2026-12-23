@@ -108,6 +108,7 @@ func TestControlMCPPublicNames(t *testing.T) {
 
 // exclude takes either form of a tool's name, from the query or the header.
 func TestControlMCPExcludeEitherName(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tok := adminToken(e, "admin")
 	for _, c := range []*ctlClient{
@@ -128,6 +129,7 @@ func TestControlMCPExcludeEitherName(t *testing.T) {
 
 // Every tool states each hint and has a top level title.
 func TestControlMCPAnnotationsComplete(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := &ctlClient{e: e, tok: adminToken(e, "admin"), path: "/mcp/control?groups=all"}
 	for name, tl := range c.listed() {
