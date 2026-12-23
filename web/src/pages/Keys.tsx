@@ -12,7 +12,7 @@ import { useInsights } from "../stores/insights";
 import { useServices } from "../stores/services";
 import { useProviders } from "../stores/providers";
 import { toast } from "../stores/toast";
-import { useNow } from "../hooks/useNow";
+import { LiveClockProvider, NowText, liveClock, useClockFlips } from "../hooks/useNow";
 import { useTitle } from "../hooks/useTitle";
 import { EntityLogo, ServiceLogo } from "../components/EntityLogo";
 import { AccountLine, QuotaMeter, TimeAgo, providerGivesReset, quotaInfo } from "../components/KeyBits";
@@ -44,7 +44,7 @@ const SORTS: { id: Sort; label: string }[] = [
   { id: "label", label: "Name" },
 ];
 
-/** Rows per page. Every row re-renders each second for its live times, so long pools page. */
+/** Rows per page. Long pools page, so a poll that changes rows renders at most this many. */
 const PAGE_SIZE = 50;
 
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -60,6 +60,8 @@ const CHIP_TONE: Record<StatTone, string> = {
   accent: "text-accent-fg",
 };
 const RANK: Record<string, number> = { invalid: 0, unknown: 1, valid: 2 };
+/** Ticks every second; the times on screen read it themselves (hooks/useNow.ts). */
+const CLOCK = liveClock(1000);
 
 /** Same rules as the server summary, computed from the live rows so tiles never lag behind a check. */
 function summarize(rows: KeyRow[], now: number): KeySummary {
@@ -81,12 +83,16 @@ export function KeysPage() {
   useTitle("Keys");
   const role = useAuth((s) => s.user?.role);
   const manage = can.manage(role);
-  const { rows, loaded, error, fetch, checkAll } = useInsights();
+  // Field by field, so the key drawer's own polling (byId) does not render the page.
+  const rows = useInsights((s) => s.rows);
+  const loaded = useInsights((s) => s.loaded);
+  const error = useInsights((s) => s.error);
+  const fetch = useInsights((s) => s.fetch);
+  const checkAll = useInsights((s) => s.checkAll);
   const services = useServices((s) => s.services);
   const servicesLoaded = useServices((s) => s.loaded);
   const fetchServices = useServices((s) => s.fetch);
   const ensureProviders = useProviders((s) => s.ensure);
-  const now = useNow(1000);
   useLoadHandovers();
   const [params, setParams] = useSearchParams();
   const [refreshing, setRefreshing] = useState(false);
@@ -95,6 +101,18 @@ export function KeysPage() {
   const [openKey, setOpenKey] = useState<KeyRow | null>(null);
   const [page, setPage] = useState(1);
   const listTop = useRef<HTMLDivElement>(null);
+  // The page's own use of the clock: a cooldown that ends (liveStatus) and a
+  // key that turns "unused 7 days". It renders again when the clock passes
+  // one of those; the times in the rows tick by themselves.
+  const flips = useMemo(() => {
+    const out: number[] = [];
+    for (const k of rows) {
+      if (k.cooldown_until) out.push(Date.parse(k.cooldown_until));
+      if (k.last_used_at) out.push(t(k.last_used_at) + WEEK + 1);
+    }
+    return out;
+  }, [rows]);
+  const now = useClockFlips(CLOCK, flips);
 
   const q = params.get("q") ?? "";
   const serviceId = params.get("service") ?? "";
@@ -229,315 +247,319 @@ export function KeysPage() {
   ];
 
   return (
-    <div>
-      <PageHeader
-        title="Keys"
-        meta={
-          // A failed load has nothing true to count; the callout below says what went wrong.
-          error && rows.length === 0
-            ? undefined
-            : `${plural(rows.length, "key")} across ${plural(serviceOptions.length, "service")} · ${allInvalid ? `${num(allInvalid)} invalid` : "all valid"}`
-        }
-        actions={
-          <>
-            <ActionIcon icon={RiRefreshLine} label="Refresh" size="medium" busy={refreshing} disabled={refreshing} onClick={() => void load(false)} />
-            {manage && rows.length > 0 && (
-              <Button
-                variant="primary"
-                leadingIcon={checking !== null ? ButtonSpinner : RiPulseLine}
-                disabled={checking !== null}
-                onClick={() => void runCheckAll()}
-                className="flex-1 sm:flex-none"
-              >
-                {checking !== null ? "Checking keys" : "Check all keys"}
-              </Button>
-            )}
-          </>
-        }
-      />
-
-      {checking !== null && (
-        <div className={cx(CARD, "mb-6 p-4 sm:px-5")} role="status" aria-live="polite">
-          <div className="flex items-center justify-between gap-3 text-body-2-regular">
-            <span className="text-text-primary">Checking {plural(rows.length, "key")}, four at a time.</span>
-            <span className="font-mono text-caption-1-regular tabular-nums text-text-secondary">{Math.max(0, Math.round((now - checking) / 1000))}s</span>
-          </div>
-          <ProgressTrack percentage={0} isIndeterminate size="sm" className="mt-3" />
-          <p className="mt-2 text-caption-1-regular text-text-secondary">Large pools can take up to 3 minutes. You can leave this page; the check keeps running.</p>
-        </div>
-      )}
-      {lastCheck && checking === null && (
-        <Callout
-          tone={lastCheck.clean ? "success" : "warning"}
-          className="mb-6"
-          action={<ActionIcon icon={RiCloseLine} label="Dismiss" onClick={() => setLastCheck(null)} className="border-transparent bg-transparent shadow-none" />}
-        >
-          {lastCheck.message}
-        </Callout>
-      )}
-
-      {error && rows.length === 0 ? (
-        <Callout
-          tone="error"
-          action={
-            <Button variant="secondary" size="small" onClick={() => void load(false)}>
-              Try again
-            </Button>
+    <LiveClockProvider clock={CLOCK}>
+      <div>
+        <PageHeader
+          title="Keys"
+          meta={
+            // A failed load has nothing true to count; the callout below says what went wrong.
+            error && rows.length === 0
+              ? undefined
+              : `${plural(rows.length, "key")} across ${plural(serviceOptions.length, "service")} · ${allInvalid ? `${num(allInvalid)} invalid` : "all valid"}`
           }
-        >
-          Could not load your keys. The server said: {error.replace(/\.$/, "")}.
-        </Callout>
-      ) : rows.length === 0 ? (
-        <EmptyState
-          art={KeyRingArt}
-          as="h2"
-          icon={AcnApiKey}
-          title="No keys yet"
-          body={manage ? "Add a service from the catalog, then paste in its keys. They all show up here with their health and quota." : "No keys have been added yet. Ask an admin to add some."}
-          action={
-            <RouterLink
-              to="/"
-              className="inline-flex h-9 items-center rounded-2lg bg-button-primary px-3 text-body-medium text-text-white shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:ring-offset-2"
-            >
-              Go to catalog
-            </RouterLink>
+          actions={
+            <>
+              <ActionIcon icon={RiRefreshLine} label="Refresh" size="medium" busy={refreshing} disabled={refreshing} onClick={() => void load(false)} />
+              {manage && rows.length > 0 && (
+                <Button
+                  variant="primary"
+                  leadingIcon={checking !== null ? ButtonSpinner : RiPulseLine}
+                  disabled={checking !== null}
+                  onClick={() => void runCheckAll()}
+                  className="flex-1 sm:flex-none"
+                >
+                  {checking !== null ? "Checking keys" : "Check all keys"}
+                </Button>
+              )}
+            </>
           }
         />
-      ) : (
-        <>
-          {/* Phones: one compact row of chips, so the list starts on the first screen. */}
-          <div
-            className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:hidden [&::-webkit-scrollbar]:hidden"
-            role="group"
-            aria-label="Filter by health"
-          >
-            {tiles.map((tl) => (
-              <ToggleButton
-                key={tl.key}
-                isSelected={tl.active}
-                onChange={tl.apply}
-                aria-label={`${tl.label}: ${num(tl.value)}. ${tl.hint}`}
-                className={({ isSelected, isFocusVisible }) =>
-                  cx(
-                    "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-body-2-medium outline-none transition-colors duration-150 ease-out",
-                    isSelected
-                      ? "border-accent-line bg-accent-subtle text-text-primary"
-                      : "border-border-button-default bg-background-primary-default text-text-secondary active:bg-background-primary-active",
-                    isFocusVisible && "ring-2 ring-border-focus-ring",
-                  )
-                }
-              >
-                {tl.label}
-                <span className={cx("font-mono tabular-nums", tl.value > 0 && tl.tone ? CHIP_TONE[tl.tone] : "text-text-primary")}>{num(tl.value)}</span>
-              </ToggleButton>
-            ))}
-          </div>
 
-          <div className="hidden grid-cols-2 gap-2.5 sm:grid sm:grid-cols-3 lg:grid-cols-6" role="group" aria-label="Filter by health">
-            {tiles.map((tl) => (
-              <Tip key={tl.key} label={tl.hint} aria>
-                <StatTile
-                  label={tl.label}
-                  value={num(tl.value)}
-                  tone={tl.value > 0 ? tl.tone : undefined}
+        {checking !== null && (
+          <div className={cx(CARD, "mb-6 p-4 sm:px-5")} role="status" aria-live="polite">
+            <div className="flex items-center justify-between gap-3 text-body-2-regular">
+              <span className="text-text-primary">Checking {plural(rows.length, "key")}, four at a time.</span>
+              <span className="font-mono text-caption-1-regular tabular-nums text-text-secondary">
+                <NowText now={now} text={(n) => `${Math.max(0, Math.round((n - checking) / 1000))}s`} />
+              </span>
+            </div>
+            <ProgressTrack percentage={0} isIndeterminate size="sm" className="mt-3" />
+            <p className="mt-2 text-caption-1-regular text-text-secondary">Large pools can take up to 3 minutes. You can leave this page; the check keeps running.</p>
+          </div>
+        )}
+        {lastCheck && checking === null && (
+          <Callout
+            tone={lastCheck.clean ? "success" : "warning"}
+            className="mb-6"
+            action={<ActionIcon icon={RiCloseLine} label="Dismiss" onClick={() => setLastCheck(null)} className="border-transparent bg-transparent shadow-none" />}
+          >
+            {lastCheck.message}
+          </Callout>
+        )}
+
+        {error && rows.length === 0 ? (
+          <Callout
+            tone="error"
+            action={
+              <Button variant="secondary" size="small" onClick={() => void load(false)}>
+                Try again
+              </Button>
+            }
+          >
+            Could not load your keys. The server said: {error.replace(/\.$/, "")}.
+          </Callout>
+        ) : rows.length === 0 ? (
+          <EmptyState
+            art={KeyRingArt}
+            as="h2"
+            icon={AcnApiKey}
+            title="No keys yet"
+            body={manage ? "Add a service from the catalog, then paste in its keys. They all show up here with their health and quota." : "No keys have been added yet. Ask an admin to add some."}
+            action={
+              <RouterLink
+                to="/"
+                className="inline-flex h-9 items-center rounded-2lg bg-button-primary px-3 text-body-medium text-text-white shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:ring-offset-2"
+              >
+                Go to catalog
+              </RouterLink>
+            }
+          />
+        ) : (
+          <>
+            {/* Phones: one compact row of chips, so the list starts on the first screen. */}
+            <div
+              className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:hidden [&::-webkit-scrollbar]:hidden"
+              role="group"
+              aria-label="Filter by health"
+            >
+              {tiles.map((tl) => (
+                <ToggleButton
+                  key={tl.key}
                   isSelected={tl.active}
                   onChange={tl.apply}
-                />
-              </Tip>
-            ))}
-          </div>
-
-          <div className="mt-4 flex flex-col gap-2 sm:mt-6 lg:flex-row lg:items-center">
-            <SearchField
-              value={q}
-              onChange={(v) => setParam({ q: v })}
-              placeholder="Search keys"
-              aria-label="Search keys"
-              enterKeyHint="search"
-              className="min-w-0 lg:flex-1"
-              fieldClassName="border border-border-button-default bg-background-primary-default"
-            />
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:flex">
-              <Select
-                aria-label="Service"
-                selectedKey={serviceId || "all"}
-                onSelectionChange={(k) => setParam({ service: k === "all" ? "" : String(k) })}
-                className="col-span-2 sm:col-span-1 lg:w-48"
-              >
-                <SelectItem id="all">All services</SelectItem>
-                {serviceOptions.map(([id, name]) => (
-                  <SelectItem key={id} id={String(id)} textValue={name}>
-                    {name}
-                  </SelectItem>
-                ))}
-              </Select>
-              <Select
-                aria-label="Validity"
-                selectedKey={validity || "any"}
-                onSelectionChange={(k) => setParam({ validity: k === "any" ? "" : String(k), only: "" })}
-                className="lg:w-40"
-              >
-                <SelectItem id="any">Any validity</SelectItem>
-                <SelectItem id="valid">Valid</SelectItem>
-                <SelectItem id="invalid">Invalid</SelectItem>
-                <SelectItem id="unknown">Unknown</SelectItem>
-              </Select>
-              <Select
-                aria-label="Sort by"
-                selectedKey={sort}
-                onSelectionChange={(k) => setParam({ sort: k === "last_used" ? "" : String(k) })}
-                className="lg:w-48"
-              >
-                {SORTS.map((s) => (
-                  <SelectItem key={s.id} id={s.id} textValue={s.label}>
-                    Sort: {s.label}
-                  </SelectItem>
-                ))}
-              </Select>
+                  aria-label={`${tl.label}: ${num(tl.value)}. ${tl.hint}`}
+                  className={({ isSelected, isFocusVisible }) =>
+                    cx(
+                      "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-body-2-medium outline-none transition-colors duration-150 ease-out",
+                      isSelected
+                        ? "border-accent-line bg-accent-subtle text-text-primary"
+                        : "border-border-button-default bg-background-primary-default text-text-secondary active:bg-background-primary-active",
+                      isFocusVisible && "ring-2 ring-border-focus-ring",
+                    )
+                  }
+                >
+                  {tl.label}
+                  <span className={cx("font-mono tabular-nums", tl.value > 0 && tl.tone ? CHIP_TONE[tl.tone] : "text-text-primary")}>{num(tl.value)}</span>
+                </ToggleButton>
+              ))}
             </div>
-          </div>
 
-          <div ref={listTop} className="mt-3 flex min-h-8 scroll-mt-4 items-center justify-between gap-3 font-mono text-caption-1-regular text-text-secondary">
-            <span aria-live="polite">
-              {filtered ? `${plural(shown.length, "key")} match` : `${plural(shown.length, "key")}`}
-              {pageCount > 1 && ` · ${num((curPage - 1) * PAGE_SIZE + 1)}–${num((curPage - 1) * PAGE_SIZE + paged.length)} shown`}
-            </span>
-            {filtered && (
-              <Button variant="ghost" size="small" leadingIcon={RiCloseLine} onClick={clear}>
-                Clear filters
-              </Button>
-            )}
-          </div>
+            <div className="hidden grid-cols-2 gap-2.5 sm:grid sm:grid-cols-3 lg:grid-cols-6" role="group" aria-label="Filter by health">
+              {tiles.map((tl) => (
+                <Tip key={tl.key} label={tl.hint} aria>
+                  <StatTile
+                    label={tl.label}
+                    value={num(tl.value)}
+                    tone={tl.value > 0 ? tl.tone : undefined}
+                    isSelected={tl.active}
+                    onChange={tl.apply}
+                  />
+                </Tip>
+              ))}
+            </div>
 
-          {shown.length === 0 ? (
-            <EmptyState
-              art={SearchArt}
-              className="mt-3"
-              as="h2"
-              title="No keys match these filters"
-              body="Try another search, or clear the filters to see every key."
-              action={
-                <Button variant="secondary" onClick={clear}>
+            <div className="mt-4 flex flex-col gap-2 sm:mt-6 lg:flex-row lg:items-center">
+              <SearchField
+                value={q}
+                onChange={(v) => setParam({ q: v })}
+                placeholder="Search keys"
+                aria-label="Search keys"
+                enterKeyHint="search"
+                className="min-w-0 lg:flex-1"
+                fieldClassName="border border-border-button-default bg-background-primary-default"
+              />
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:flex">
+                <Select
+                  aria-label="Service"
+                  selectedKey={serviceId || "all"}
+                  onSelectionChange={(k) => setParam({ service: k === "all" ? "" : String(k) })}
+                  className="col-span-2 sm:col-span-1 lg:w-48"
+                >
+                  <SelectItem id="all">All services</SelectItem>
+                  {serviceOptions.map(([id, name]) => (
+                    <SelectItem key={id} id={String(id)} textValue={name}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </Select>
+                <Select
+                  aria-label="Validity"
+                  selectedKey={validity || "any"}
+                  onSelectionChange={(k) => setParam({ validity: k === "any" ? "" : String(k), only: "" })}
+                  className="lg:w-40"
+                >
+                  <SelectItem id="any">Any validity</SelectItem>
+                  <SelectItem id="valid">Valid</SelectItem>
+                  <SelectItem id="invalid">Invalid</SelectItem>
+                  <SelectItem id="unknown">Unknown</SelectItem>
+                </Select>
+                <Select
+                  aria-label="Sort by"
+                  selectedKey={sort}
+                  onSelectionChange={(k) => setParam({ sort: k === "last_used" ? "" : String(k) })}
+                  className="lg:w-48"
+                >
+                  {SORTS.map((s) => (
+                    <SelectItem key={s.id} id={s.id} textValue={s.label}>
+                      Sort: {s.label}
+                    </SelectItem>
+                  ))}
+                </Select>
+              </div>
+            </div>
+
+            <div ref={listTop} className="mt-3 flex min-h-8 scroll-mt-4 items-center justify-between gap-3 font-mono text-caption-1-regular text-text-secondary">
+              <span aria-live="polite">
+                {filtered ? `${plural(shown.length, "key")} match` : `${plural(shown.length, "key")}`}
+                {pageCount > 1 && ` · ${num((curPage - 1) * PAGE_SIZE + 1)}–${num((curPage - 1) * PAGE_SIZE + paged.length)} shown`}
+              </span>
+              {filtered && (
+                <Button variant="ghost" size="small" leadingIcon={RiCloseLine} onClick={clear}>
                   Clear filters
                 </Button>
-              }
-            />
-          ) : (
-            <>
-              {/* Large screens: a table. Each row opens the key details. */}
-              <div className={cx(CARD, "mt-3 hidden overflow-hidden lg:block")}>
-                <Table
-                  aria-label="Keys"
-                  size="sm"
-                  containerClassName="-mt-px"
-                  className="table-fixed"
-                  onRowAction={(id) => {
-                    if (window.getSelection()?.toString()) return;
-                    const k = shown.find((x) => x.id === Number(id));
-                    if (k) setOpenKey(k);
-                  }}
-                >
-                  <TableHeader>
-                    <TableColumn isRowHeader className="w-[31%] ps-5">
-                      Key
-                    </TableColumn>
-                    <TableColumn className="w-[31%]">Health</TableColumn>
-                    <TableColumn className="w-[15%]">Last used</TableColumn>
-                    <TableColumn className="w-[19%]">Quota</TableColumn>
-                    <TableColumn className="w-[4%]">
-                      <span className="sr-only">Open</span>
-                    </TableColumn>
-                  </TableHeader>
-                  <TableBody items={paged}>
-                    {(k) => (
-                      <TableRow
-                        id={k.id}
-                        textValue={`${k.label || k.hint}, ${k.service_name}`}
-                        className="group cursor-pointer align-top hover:bg-background-secondary-default"
+              )}
+            </div>
+
+            {shown.length === 0 ? (
+              <EmptyState
+                art={SearchArt}
+                className="mt-3"
+                as="h2"
+                title="No keys match these filters"
+                body="Try another search, or clear the filters to see every key."
+                action={
+                  <Button variant="secondary" onClick={clear}>
+                    Clear filters
+                  </Button>
+                }
+              />
+            ) : (
+              <>
+                {/* Large screens: a table. Each row opens the key details. */}
+                <div className={cx(CARD, "mt-3 hidden overflow-hidden lg:block")}>
+                  <Table
+                    aria-label="Keys"
+                    size="sm"
+                    containerClassName="-mt-px"
+                    className="table-fixed"
+                    onRowAction={(id) => {
+                      if (window.getSelection()?.toString()) return;
+                      const k = shown.find((x) => x.id === Number(id));
+                      if (k) setOpenKey(k);
+                    }}
+                  >
+                    <TableHeader>
+                      <TableColumn isRowHeader className="w-[31%] ps-5">
+                        Key
+                      </TableColumn>
+                      <TableColumn className="w-[31%]">Health</TableColumn>
+                      <TableColumn className="w-[15%]">Last used</TableColumn>
+                      <TableColumn className="w-[19%]">Quota</TableColumn>
+                      <TableColumn className="w-[4%]">
+                        <span className="sr-only">Open</span>
+                      </TableColumn>
+                    </TableHeader>
+                    <TableBody items={paged}>
+                      {(k) => (
+                        <TableRow
+                          id={k.id}
+                          textValue={`${k.label || k.hint}, ${k.service_name}`}
+                          className="group cursor-pointer align-top hover:bg-background-secondary-default"
+                        >
+                          <TableCell className="py-3 ps-5 align-top">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <RowLogo k={k} />
+                              <div className="min-w-0">
+                                <div className="truncate text-body-2-medium text-text-primary" title={k.label || undefined}>
+                                  {k.label || "Untitled"}
+                                </div>
+                                <ExposureChips k={k} className="my-0.5" />
+                                <AccountLine k={k} />
+                                <div className="truncate font-mono text-caption-1-regular text-text-secondary">
+                                  {k.hint} · {k.service_name}
+                                </div>
+                                <TwinsLine k={k} />
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell className="py-3 align-top">
+                            <KeyHealth k={k} now={now} serviceMax={maxBy[k.service_id] ?? 0} />
+                          </TableCell>
+                          <TableCell className="py-3 align-top font-mono">
+                            <TimeAgo iso={k.last_used_at} now={now} className="block truncate text-caption-1-regular text-text-primary" />
+                            <div className="mt-0.5 truncate text-caption-1-regular text-text-secondary">
+                              worked <TimeAgo iso={k.last_ok_at} now={now} />
+                            </div>
+                          </TableCell>
+                          <TableCell className="py-3 align-top">
+                            <QuotaMeter k={k} unit={k.quota_unit} now={now} compact resetExact={resetBy[k.service_id]} />
+                          </TableCell>
+                          <TableCell className="py-3 pe-3 align-top">
+                            <RiArrowRightSLine
+                              className="mt-0.5 size-4 text-foreground-icon-tertiary transition-transform duration-150 ease-out group-hover:translate-x-0.5 rtl:rotate-180"
+                              aria-hidden
+                            />
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+
+                {/* Phones and tablets: cards. */}
+                <ul className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:hidden">
+                  {paged.map((k) => (
+                    <li key={k.id}>
+                      <button
+                        type="button"
+                        onClick={() => setOpenKey(k)}
+                        aria-label={`Open details for ${k.label || k.hint}, ${k.service_name}`}
+                        className={cx(
+                          CARD,
+                          "flex h-full w-full min-w-0 cursor-pointer flex-col gap-3 p-4 text-start outline-none transition-colors duration-150 ease",
+                          "hover:bg-background-primary-hover active:bg-background-primary-active focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                        )}
                       >
-                        <TableCell className="py-3 ps-5 align-top">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <RowLogo k={k} />
-                            <div className="min-w-0">
-                              <div className="truncate text-body-2-medium text-text-primary" title={k.label || undefined}>
-                                {k.label || "Untitled"}
-                              </div>
-                              <ExposureChips k={k} className="my-0.5" />
-                              <AccountLine k={k} />
-                              <div className="truncate font-mono text-caption-1-regular text-text-secondary">
-                                {k.hint} · {k.service_name}
-                              </div>
-                              <TwinsLine k={k} />
+                        <div className="flex w-full items-start gap-3">
+                          <RowLogo k={k} />
+                          <div className="min-w-0 flex-1">
+                            <div className="wrap-anywhere text-body-medium text-text-primary">{k.label || "Untitled"}</div>
+                            <ExposureChips k={k} className="my-0.5" />
+                            <AccountLine k={k} wrap />
+                            <div className="wrap-anywhere line-clamp-2 font-mono text-caption-1-regular text-text-secondary">
+                              {k.hint} · {k.service_name}
                             </div>
                           </div>
-                        </TableCell>
-                        <TableCell className="py-3 align-top">
-                          <KeyHealth k={k} now={now} serviceMax={maxBy[k.service_id] ?? 0} />
-                        </TableCell>
-                        <TableCell className="py-3 align-top font-mono">
-                          <TimeAgo iso={k.last_used_at} now={now} className="block truncate text-caption-1-regular text-text-primary" />
-                          <div className="mt-0.5 truncate text-caption-1-regular text-text-secondary">
-                            worked <TimeAgo iso={k.last_ok_at} now={now} />
-                          </div>
-                        </TableCell>
-                        <TableCell className="py-3 align-top">
-                          <QuotaMeter k={k} unit={k.quota_unit} now={now} compact resetExact={resetBy[k.service_id]} />
-                        </TableCell>
-                        <TableCell className="py-3 pe-3 align-top">
-                          <RiArrowRightSLine
-                            className="mt-0.5 size-4 text-foreground-icon-tertiary transition-transform duration-150 ease-out group-hover:translate-x-0.5 rtl:rotate-180"
-                            aria-hidden
-                          />
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-
-              {/* Phones and tablets: cards. */}
-              <ul className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:hidden">
-                {paged.map((k) => (
-                  <li key={k.id}>
-                    <button
-                      type="button"
-                      onClick={() => setOpenKey(k)}
-                      aria-label={`Open details for ${k.label || k.hint}, ${k.service_name}`}
-                      className={cx(
-                        CARD,
-                        "flex h-full w-full min-w-0 cursor-pointer flex-col gap-3 p-4 text-start outline-none transition-colors duration-150 ease",
-                        "hover:bg-background-primary-hover active:bg-background-primary-active focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-                      )}
-                    >
-                      <div className="flex w-full items-start gap-3">
-                        <RowLogo k={k} />
-                        <div className="min-w-0 flex-1">
-                          <div className="wrap-anywhere text-body-medium text-text-primary">{k.label || "Untitled"}</div>
-                          <ExposureChips k={k} className="my-0.5" />
-                          <AccountLine k={k} wrap />
-                          <div className="wrap-anywhere line-clamp-2 font-mono text-caption-1-regular text-text-secondary">
-                            {k.hint} · {k.service_name}
-                          </div>
+                          <RiArrowRightSLine className="mt-0.5 size-4 shrink-0 text-foreground-icon-tertiary rtl:rotate-180" aria-hidden />
                         </div>
-                        <RiArrowRightSLine className="mt-0.5 size-4 shrink-0 text-foreground-icon-tertiary rtl:rotate-180" aria-hidden />
-                      </div>
-                      <KeyHealth k={k} now={now} serviceMax={maxBy[k.service_id] ?? 0} />
-                      {quotaInfo(k, k.quota_unit) && <QuotaMeter k={k} unit={k.quota_unit} now={now} compact resetExact={resetBy[k.service_id]} />}
-                      <div className="font-mono text-caption-1-regular text-text-secondary">
-                        used <TimeAgo iso={k.last_used_at} now={now} /> · worked <TimeAgo iso={k.last_ok_at} now={now} />
-                      </div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <Pagination page={curPage} totalPages={pageCount} onChange={goTo} aria-label="Key pages" className="mt-4" />
-            </>
-          )}
-        </>
-      )}
+                        <KeyHealth k={k} now={now} serviceMax={maxBy[k.service_id] ?? 0} />
+                        {quotaInfo(k, k.quota_unit) && <QuotaMeter k={k} unit={k.quota_unit} now={now} compact resetExact={resetBy[k.service_id]} />}
+                        <div className="font-mono text-caption-1-regular text-text-secondary">
+                          used <TimeAgo iso={k.last_used_at} now={now} /> · worked <TimeAgo iso={k.last_ok_at} now={now} />
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <Pagination page={curPage} totalPages={pageCount} onChange={goTo} aria-label="Key pages" className="mt-4" />
+              </>
+            )}
+          </>
+        )}
 
-      <KeyDrawer keyId={openKey?.id ?? null} seed={openKey} onClose={() => setOpenKey(null)} />
-    </div>
+        <KeyDrawer keyId={openKey?.id ?? null} seed={openKey} onClose={() => setOpenKey(null)} />
+      </div>
+    </LiveClockProvider>
   );
 }
 

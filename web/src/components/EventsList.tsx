@@ -4,6 +4,7 @@ import type { AcnologiaEvent, EventKind } from "../lib/types";
 import { dateTime, relTime } from "../lib/format";
 import { Chip, type ChipColor } from "@/components/base/badges/chip";
 import { cx } from "@/utils/cx";
+import { NowText } from "../hooks/useNow";
 
 const kindColor: Record<EventKind, ChipColor> = {
   lease: "blue",
@@ -120,7 +121,7 @@ export function EventsList({
             <div className="flex shrink-0 items-center gap-3 font-mono text-caption-1-regular tabular-nums text-text-tertiary">
               {e.latency_ms > 0 && <span>{e.latency_ms}ms</span>}
               <time dateTime={e.ts} title={dateTime(e.ts)}>
-                {relTime(e.ts, now)}
+                <NowText now={now} text={(n) => relTime(e.ts, n)} />
               </time>
             </div>
           </li>

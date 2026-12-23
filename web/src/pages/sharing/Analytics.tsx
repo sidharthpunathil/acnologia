@@ -10,7 +10,7 @@ import { errorMessage } from "../../lib/api";
 import { compact, dateTime, num, plural, relTime } from "../../lib/format";
 import { sharing, type AnalyticsDay, type AnalyticsShare, type SharingAnalytics } from "../../lib/sharing";
 import { usd, usdAxis } from "../../lib/usage";
-import { dayLabel } from "../usage/SpendChartCard";
+import { dayLabel } from "../usage/dayLabel";
 import { Callout, EmptyState, PageHeader, PageSkeleton, StatTile } from "@/components/acn";
 import { Button } from "@/components/base/buttons/button";
 import { Chip, type ChipColor } from "@/components/base/badges/chip";

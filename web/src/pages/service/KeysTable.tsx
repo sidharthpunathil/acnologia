@@ -88,7 +88,11 @@ function KeyBadges({ k, apps }: { k: Key; apps: App[] }) {
 
 /** Check, reset and delete for one key, with the toasts they report through. */
 function useKeyActions(k: Key) {
-  const { check, reset, remove } = useKeys();
+  // Selectors, not the whole store: every row runs this, and the store's
+  // loading flags flip twice on every 4s poll.
+  const check = useKeys((s) => s.check);
+  const reset = useKeys((s) => s.reset);
+  const remove = useKeys((s) => s.remove);
   const [busy, setBusy] = useState<"check" | "reset" | null>(null);
   const run = async (kind: "check" | "reset") => {
     setBusy(kind);

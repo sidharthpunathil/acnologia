@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "../lib/api";
+import { reuse, reuseRows } from "../lib/reuse";
 import type { CheckSummary, Key, KeyInsights, KeyRow, KeySummary } from "../lib/types";
 
 interface InsightsStore {
@@ -28,7 +29,12 @@ export const useInsights = create<InsightsStore>((set, get) => ({
   fetch: async () => {
     try {
       const res = await api.listAllKeys();
-      set({ rows: res.keys ?? [], summary: res.summary ?? null, loaded: true, error: null });
+      // A poll that changed nothing keeps the same rows, so the page does not render again.
+      const cur = get();
+      const rows = reuseRows(cur.rows, res.keys ?? []);
+      const summary = reuse(cur.summary ?? undefined, res.summary ?? null);
+      if (cur.loaded && cur.error === null && rows === cur.rows && summary === cur.summary) return;
+      set({ rows, summary, loaded: true, error: null });
     } catch (e) {
       set({ loaded: true, error: e instanceof Error ? e.message : "Could not load keys" });
       throw e;
@@ -37,8 +43,10 @@ export const useInsights = create<InsightsStore>((set, get) => ({
 
   fetchInsight: async (id) => {
     const res = await api.keyInsights(id);
-    set({ byId: { ...get().byId, [id]: res } });
-    return res;
+    const byId = get().byId;
+    const next = reuse(byId[id], res);
+    if (next !== byId[id]) set({ byId: { ...byId, [id]: next } });
+    return next;
   },
 
   checkAll: async () => {

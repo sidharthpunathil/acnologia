@@ -1,6 +1,7 @@
 import type { Key } from "../lib/types";
 import { countdown } from "../lib/format";
 import { cx } from "./ui";
+import { useNowText } from "../hooks/useNow";
 
 const styles: Record<string, { dot: string; pill: string; label: string }> = {
   active: { dot: "bg-emerald-500", pill: "bg-emerald-50 text-emerald-700", label: "available" },
@@ -25,9 +26,8 @@ export function isBusy(k: Pick<Key, "in_flight" | "max_concurrency">, serviceMax
 export function StatusPill({ k, now, serviceMax = 0 }: { k: Key; now: number; serviceMax?: number }) {
   const state = k.effective_status === "active" && isBusy(k, serviceMax) ? "busy" : k.effective_status;
   const s = styles[state] ?? styles.disabled;
-  let extra = "";
-  if (k.effective_status === "cooling") extra = countdown(k.cooldown_until, now);
-  if (k.effective_status === "exhausted" && k.quota_reset_at) extra = countdown(k.quota_reset_at, now);
+  const until = k.effective_status === "cooling" ? k.cooldown_until : k.effective_status === "exhausted" && k.quota_reset_at ? k.quota_reset_at : null;
+  const extra = useNowText((n) => (until ? countdown(until, n) : ""), now);
   return (
     <span className={cx("inline-flex max-w-full flex-wrap items-center gap-x-1.5 rounded-full px-2 py-0.5 font-mono text-[11px]", s.pill)}>
       <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", s.dot)} aria-hidden="true" />

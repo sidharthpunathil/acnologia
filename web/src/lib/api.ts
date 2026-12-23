@@ -302,7 +302,7 @@ export const api = {
   setSpendCeiling: (usd: number | null) => request<SpendCeiling>("PUT", "/api/admin/settings/spend-ceiling", { usd }),
 
   // Events
-  listEvents: (params: { service_id?: number; key_id?: number; limit?: number } = {}) =>
+  listEvents: (params: { service_id?: number; key_id?: number; limit?: number; after_id?: number } = {}) =>
     request<{ events: AcnologiaEvent[] }>("GET", `/api/admin/events${qs(params)}`),
 
   // Users

@@ -737,6 +737,46 @@ plain file for a Range request or a browser that accepts neither, with
 While the access password lock is on, a locked browser gets `no-store` on all
 of them instead.
 
+### What the dashboard loads and polls
+
+The main chunk holds the shell every page needs (React, React Aria, the
+layout, the access gate, not found). Each page is its own chunk
+(`web/src/lazyPage.tsx`), and `main.tsx` fetches the one for the address
+being opened before the first render. Code most visits never use stays out
+of the main chunk:
+
+- Sign in and first run setup are page chunks too, so a signed in browser
+  never downloads them. `/login` is preloaded like any other page.
+- The toast stack's view (cards and `motion`) is a chunk the app's
+  `Toaster` loads right after the first render. `toast()` only writes to the
+  store in `components/base/toast/toast.tsx`, so toasts fired before it
+  arrives wait in the store and show when it does. If the chunk fails to
+  load, toasts stay silent rather than the page showing the update screen.
+- The Usage page starts fetching its spend chart (recharts) when its own code
+  loads and draws a skeleton of the same height until it lands, so the tiles
+  and tables never wait on the chart.
+
+Pages that stay open poll, and the stores keep what did not change:
+
+- The key lists (Keys page, service page) and the key drawer poll every 4s.
+  The stores swap a fresh row for the object they already hold when the two
+  are equal field for field (`web/src/lib/reuse.ts`), and keep the list
+  itself when nothing changed, so a poll that changed nothing renders
+  nothing. What is shown is always exactly the latest answer.
+- The Activity feed reads the newest 200 events in full when it opens or its
+  filter changes. Its 10s refresh then asks only for events after the newest
+  one it holds (`after_id`, oldest first) and puts them on top. It reads in
+  full again when a refresh returns a full page (more arrived than it holds)
+  and at least once a minute, which also picks up what the server now says
+  about events already shown: a key hidden since, a renamed key, events
+  retention removed. Each request is still filtered and masked for the
+  caller by `listEvents`.
+- Times shown relative to now ("4m ago", a cooldown countdown) read a shared
+  clock (`liveClock` in `web/src/hooks/useNow.ts`) through `useNowText`, so
+  each tick renders only the text that changed. The Keys page, the service
+  page and the key drawer render again on a tick only when their own logic
+  changes: a cooldown ending, or a key turning "unused 7 days".
+
 ## Deployment shape
 
 ```mermaid

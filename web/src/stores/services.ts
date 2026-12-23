@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api } from "../lib/api";
 import type { DeleteResult, LogoUpload, Service, ServiceFamily, ServiceInput } from "../lib/types";
 import { bumpLogos } from "./providers";
+import { sameJSON } from "../lib/reuse";
 
 interface ServicesStore {
   services: Service[];
@@ -49,6 +50,9 @@ export const useServices = create<ServicesStore>((set, get) => ({
 
   fetchOne: async (id) => {
     const s = await api.getService(id);
+    // The service page polls this; an unchanged service keeps its object.
+    const old = get().services.find((x) => x.id === s.id);
+    if (old && sameJSON(old, s)) return old;
     set({ services: upsert(get().services, s) });
     return s;
   },

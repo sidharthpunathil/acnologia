@@ -100,6 +100,30 @@ request, median of three interleaved runs):
   used together from one address. Schema step 4 moves ElevenLabs services
   still on `round_robin` to it.
 
+### Faster
+
+**dashboard**
+
+- The main script is about a quarter smaller (200KB gzipped, down from
+  271KB). Sign in, first run setup and the toast stack's animations load as
+  their own chunks, so a signed in browser never downloads the sign in page.
+  A cold load of the Keys page fetches 306KB gzipped instead of 371KB, and
+  Activity 230KB instead of 299KB.
+- The Usage page no longer waits for its chart library: the chart loads
+  next to the usage request, behind a skeleton of the same size. A cold load
+  of the page fetches 256KB gzipped before it can draw, down from 435KB.
+- The Keys page, the service page and the key drawer stopped rendering the
+  whole page every second. Times such as "4m ago" and cooldown countdowns
+  update on their own, and a 4s poll that changed nothing renders nothing.
+  Over two minutes with 60 keys, the Keys page went from 120 page renders to
+  none, and a service page with the key drawer open from 180 page and 330
+  drawer renders to none.
+- The Activity page's 10s refresh asks only for events newer than the ones
+  it shows, with a full read once a minute. An idle feed moves about 85KB in
+  two minutes instead of 507KB.
+- `pnpm typecheck` is one incremental pass instead of two full ones, and
+  Vitest runs in worker threads.
+
 ### Security fixes
 
 **gaps-leftover**

@@ -8,13 +8,14 @@ import { Toaster } from "./components/Toaster";
 import { Mark } from "@/components/acn/brand";
 import { Button } from "@/components/base/buttons/button";
 import { Spinner } from "@/components/base/spinner/spinner";
-import { SetupPage } from "./pages/Setup";
-import { LoginPage } from "./pages/Login";
 import { NotFoundPage } from "./pages/NotFound";
 import { lazyPage, preloadRoute, type PageRoute } from "./lazyPage";
 
-// Each signed in page is its own chunk (lazyPage.tsx). Setup, sign in and
-// not found stay in the main bundle.
+// Each page is its own chunk (lazyPage.tsx); only not found stays in the
+// main bundle. Sign in and setup load on demand, so a signed in browser never
+// fetches them; /login is in PAGES, so opening it preloads its chunk.
+const SetupPage = lazyPage(() => import("./pages/Setup").then((m) => m.SetupPage));
+const LoginPage = lazyPage(() => import("./pages/Login").then((m) => m.LoginPage));
 const CatalogPage = lazyPage(() => import("./pages/Catalog").then((m) => m.CatalogPage));
 const KeysPage = lazyPage(() => import("./pages/Keys").then((m) => m.KeysPage));
 const ServicePage = lazyPage(() => import("./pages/service/ServicePage").then((m) => m.ServicePage));
@@ -47,6 +48,7 @@ const IllustrationGallery = lazyPage(() => import("./components/foundations/illu
 // routes below; a path missing here still works, it just loads after the
 // first render instead of before it.
 const PAGES: readonly PageRoute[] = [
+  ["/login", LoginPage],
   ["/cli/authorize", CliAuthorizePage],
   ["/oauth/consent", OAuthConsentPage],
   ["/docs", DocsPage],
