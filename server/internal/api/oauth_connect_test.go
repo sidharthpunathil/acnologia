@@ -157,9 +157,11 @@ type oauthEnv struct {
 	svc int64
 }
 
-func newOAuthEnv(t *testing.T) *oauthEnv {
+func newOAuthEnv(t *testing.T) *oauthEnv { return newOAuthEnvOn(t, newFakeOAuth(t)) }
+
+// newOAuthEnvOn is newOAuthEnv with a fake provider the test started.
+func newOAuthEnvOn(t *testing.T, f *fakeOAuth) *oauthEnv {
 	e := newEnv(t)
-	f := newFakeOAuth(t)
 	spec := map[string]any{
 		"base_url": f.srv.URL,
 		"auth": map[string]any{"type": "oauth2", "name": "Authorization",

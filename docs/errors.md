@@ -661,7 +661,7 @@ More in [/docs/api.md](/docs/api.md).
 
 HTTP 400. Retry: no, not without a change.
 
-The proxy path has a literal ?, #, or a . or .. segment.
+The proxy path has a literal ?, #, or a . or .. segment, also one written with an encoded slash or backslash or a ;parameter (..%2F, ..%5C, ..;x).
 
 What to do: Send the query string as query parameters and drop dot segments.
 

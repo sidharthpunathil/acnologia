@@ -307,6 +307,37 @@
   refresh since does not matter) and Basic or JSON escaped forms. A new
   schema step adds the lease column.
 
+**proxy-relay**
+
+- No Acnologia token reaches a provider: the proxy drops every
+  `Authorization` value that holds an app or OAuth token (not only the
+  first, and with `bearer` in any case), plus any header or query value
+  holding the request's own token. Client headers and query params under the names a
+  key's credential uses are dropped too, so a caller cannot fill in an
+  optional part (an OAuth `login-customer-id`, say) that the key leaves
+  empty. `Authorization: bearer acn_...` now authenticates like `Bearer`.
+- A proxy path with a dot segment behind an encoded slash or backslash or a
+  `;parameter` (`..%2F`, `..%5C`, `..;x`) gets 400 `bad_path`, so a lenient
+  upstream cannot read it as a step out of the service's base path.
+- When the retry after an OAuth key's 401 is lost after it reached the
+  provider, a request that may not be repeated ends with 502 instead of
+  being sent again on the next key. The stale 401 is closed without being
+  read.
+- Once an attempt may have run and its answer was lost, a request that may
+  not be repeated gets 502 `upstream_unreachable`, never an earlier key's or
+  member's 429 that would invite a resend.
+- Upstream error bodies are read under the proxy idle timeout, so a
+  provider that goes quiet mid-answer no longer holds the key's slot.
+- An error body is scrubbed before it is cut to 2 MB and before its
+  message is classified, so neither the relayed body nor the stored message
+  ends in part of the key.
+- The quota a successful answer reports is stored on the key even when the
+  client hangs up first.
+- A request bound to a key (a recorded resource id or
+  `X-Acnologia-Key-Affinity`) stays on the group member or rotation peer
+  holding the binding; when that key cannot serve, the answer is 503
+  `key_unavailable_for_resource`, never another member's key.
+
 ### Errors and discovery for agents
 
 - Every API error keeps `code` and `message` and adds `hint`, `fix`

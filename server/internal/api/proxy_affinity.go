@@ -30,7 +30,9 @@ import (
 // When the bound key cannot take the request (cooling down, busy past the
 // queue timeout, disabled, deleted, or no longer allowed for the app) the
 // answer is 503 key_unavailable_for_resource: another key would only get a
-// 404 from the provider, or break the caller's session.
+// 404 from the provider, or break the caller's session. In a group or with
+// provider rotation, a bound request goes only to the service holding the
+// binding, never on to another member (boundTargets).
 
 const (
 	affinityHeader      = "X-Acnologia-Key-Affinity"
@@ -77,6 +79,23 @@ func (s *Server) keyAffinityFor(ctx context.Context, r *http.Request, a *store.A
 }
 
 func resourceRef(id string) string { return "r|" + id }
+
+// boundTargets keeps a request that is bound to a key on one of its targets
+// (a group member or a rotation peer) on that target alone. Another target
+// holds other accounts: it would answer 404 for the resource, or break the
+// caller's session. When the bound key cannot take the request, the answer
+// is then 503 key_unavailable_for_resource, as on a single service.
+func (s *Server) boundTargets(r *http.Request, a *store.App, targets []proxyTarget, body []byte) []proxyTarget {
+	if len(targets) < 2 {
+		return targets
+	}
+	for _, t := range targets {
+		if s.keyAffinityFor(r.Context(), r, a, t.sv, providers.Get(t.sv.Provider), t.path, body).key != 0 {
+			return []proxyTarget{t}
+		}
+	}
+	return targets
+}
 
 // affinityAnswered notes that keyID answered the request (anything but a
 // refusal): a caller's affinity value is bound to it, or its binding is
