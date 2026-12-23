@@ -533,6 +533,30 @@ func settleArgs(id int64) []any {
 	return []any{t, t + int64(24*time.Hour/time.Second), id}
 }
 
+// migrateKeyQuotaDeadEnds repairs keys written before quota numbers were
+// stored as counts and a spent count exhausted the key: a negative number
+// becomes 0, and an active key with nothing left, or an exhausted one with
+// no reset time, turns exhausted with a reset a day out, so the
+// reactivation sweep brings it back. Trashed keys are repaired too, so a
+// restore does not bring back a key that is never picked.
+func migrateKeyQuotaDeadEnds(db *sql.DB) error {
+	for _, q := range []string{
+		`UPDATE keys SET quota_remaining=0 WHERE quota_remaining<0`,
+		`UPDATE keys SET quota_limit=0 WHERE quota_limit<0`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			return err
+		}
+	}
+	t := now()
+	_, err := db.Exec(`UPDATE keys SET status='exhausted',
+		quota_reset_at=CASE WHEN quota_reset_at IS NULL OR quota_reset_at<=? THEN ? ELSE quota_reset_at END,
+		last_error=CASE WHEN status='active' THEN 'quota exhausted: none left' ELSE last_error END
+		WHERE status='active' AND quota_remaining<=0 OR status='exhausted' AND quota_reset_at IS NULL`,
+		t, t+int64(24*time.Hour/time.Second))
+	return err
+}
+
 // count is a quota number as stored: never below zero.
 func count(v *int64) any {
 	if v == nil {

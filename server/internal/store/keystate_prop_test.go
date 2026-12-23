@@ -265,3 +265,61 @@ func TestPropTrashedKeyFrozen(t *testing.T) {
 		}
 	})
 }
+
+// The repair step for keys written before these rules leaves every key,
+// trashed or not, in a state the rules allow, keeps keys that already were,
+// and changes nothing when run again.
+func TestPropQuotaRepairMigration(t *testing.T) {
+	st, sv := propStore(t)
+	ctx := context.Background()
+	rapid.Check(t, func(t *rapid.T) {
+		k := propKey(t, st, sv)
+		status := rapid.SampledFrom([]string{StatusActive, StatusExhausted, StatusDisabled, StatusInvalid}).Draw(t, "status")
+		var reset any
+		if rapid.Bool().Draw(t, "has_reset") {
+			reset = time.Now().Add(time.Duration(rapid.Int64Range(-3600, 3600).Draw(t, "reset")) * time.Second).Unix()
+		}
+		var deleted any
+		if rapid.Bool().Draw(t, "trashed") {
+			deleted = time.Now().Unix()
+		}
+		if _, err := st.DB.ExecContext(ctx, `UPDATE keys SET status=?, quota_remaining=?, quota_limit=?, quota_reset_at=?, deleted_at=? WHERE id=?`,
+			status, fromInt(optInt(t, "rem", -5, 5)), fromInt(optInt(t, "lim", -5, 5)), reset, deleted, k.ID); err != nil {
+			t.Fatal(err)
+		}
+		before := keyState(t, st.DB, k.ID)
+		var rem, lim sql.NullInt64
+		if err := st.DB.QueryRow(`SELECT quota_remaining, quota_limit FROM keys WHERE id=?`, k.ID).Scan(&rem, &lim); err != nil {
+			t.Fatal(err)
+		}
+		fine := (!rem.Valid || rem.Int64 >= 0) && (!lim.Valid || lim.Int64 >= 0) &&
+			!(status == StatusActive && rem.Valid && rem.Int64 <= 0) && !(status == StatusExhausted && reset == nil)
+		if err := migrateKeyQuotaDeadEnds(st.DB); err != nil {
+			t.Fatal(err)
+		}
+		after := keyState(t, st.DB, k.ID)
+		if fine && after != before {
+			t.Fatalf("repair changed a key that was fine:\n before %s\n after  %s", before, after)
+		}
+		var gotStatus string
+		var gotReset sql.NullInt64
+		if err := st.DB.QueryRow(`SELECT status, quota_remaining, quota_limit, quota_reset_at FROM keys WHERE id=?`, k.ID).Scan(&gotStatus, &rem, &lim, &gotReset); err != nil {
+			t.Fatal(err)
+		}
+		if rem.Valid && rem.Int64 < 0 || lim.Valid && lim.Int64 < 0 {
+			t.Fatalf("negative quota left: %s", after)
+		}
+		if gotStatus == StatusActive && rem.Valid && rem.Int64 <= 0 {
+			t.Fatalf("active key with nothing left: %s", after)
+		}
+		if gotStatus == StatusExhausted && !gotReset.Valid {
+			t.Fatalf("exhausted key the sweep cannot bring back: %s", after)
+		}
+		if err := migrateKeyQuotaDeadEnds(st.DB); err != nil {
+			t.Fatal(err)
+		}
+		if again := keyState(t, st.DB, k.ID); again != after {
+			t.Fatalf("repair not idempotent:\n first  %s\n second %s", after, again)
+		}
+	})
+}

@@ -264,6 +264,10 @@
   backoff; they used to count once.
 - Negative or huge quota numbers from a health check or quota headers are
   stored as counts from 0 to 2^62, the same on every platform.
+- On upgrade, a schema step repairs keys stored before these rules:
+  negative quota numbers become 0, and a key left `active` with nothing
+  left (or `exhausted` with no reset time) turns `exhausted` with a reset
+  24 hours out.
 - A trashed key keeps the state it was trashed with: answers to requests
   already running, usage marks and the reactivation sweep skip it, so a
   restore brings it back as it was.
