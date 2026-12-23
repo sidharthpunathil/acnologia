@@ -13,5 +13,8 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
     environment: "node",
+    // Worker threads start faster than forked processes; jsdom setup, not
+    // the tests, is most of a run.
+    pool: "threads",
   },
 });
