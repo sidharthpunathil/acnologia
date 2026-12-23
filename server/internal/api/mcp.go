@@ -435,7 +435,7 @@ func (s *Server) mcpCall(ctx context.Context, r *http.Request, name string, raw 
 		if args.Exclusive != nil {
 			exclusive = *args.Exclusive
 		}
-		l, err := s.issueLeaseOpts(ctx, a, sv, args.ExcludeKeyIDs, time.Duration(args.TTLSec)*time.Second, time.Duration(min(max(args.WaitSec, 0), 60))*time.Second, exclusive)
+		l, err := s.issueLeaseOpts(ctx, a, sv, args.ExcludeKeyIDs, ttlSeconds(args.TTLSec), time.Duration(min(max(args.WaitSec, 0), 60))*time.Second, exclusive)
 		if err != nil {
 			var nk *pool.NoKeyError
 			if errors.As(err, &nk) {
@@ -453,7 +453,7 @@ func (s *Server) mcpCall(ctx context.Context, r *http.Request, name string, raw 
 		if ro {
 			return nil, toolErrf("read_only_token", "read-only mode cannot renew key leases")
 		}
-		exp, err := s.renewLease(ctx, a, args.LeaseID, time.Duration(args.TTLSec)*time.Second)
+		exp, err := s.renewLease(ctx, a, args.LeaseID, ttlSeconds(args.TTLSec))
 		if err != nil {
 			return nil, err
 		}

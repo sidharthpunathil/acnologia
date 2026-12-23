@@ -413,7 +413,7 @@ func (s *Server) v1Renew(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	exp, err := s.renewLease(r.Context(), appFrom(r), chi.URLParam(r, "id"), time.Duration(body.TTLSec)*time.Second)
+	exp, err := s.renewLease(r.Context(), appFrom(r), chi.URLParam(r, "id"), ttlSeconds(body.TTLSec))
 	if errors.Is(err, errReadOnlyLease) {
 		writeErr(w, 403, "read_only_token", err.Error())
 		return
@@ -459,7 +459,7 @@ func (s *Server) v1Lease(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	wait := time.Duration(min(max(body.WaitSec, 0), 60)) * time.Second
-	l, err := s.issueLeaseOpts(r.Context(), a, sv, body.ExcludeKeyIDs, time.Duration(body.TTLSec)*time.Second, wait, body.Exclusive)
+	l, err := s.issueLeaseOpts(r.Context(), a, sv, body.ExcludeKeyIDs, ttlSeconds(body.TTLSec), wait, body.Exclusive)
 	if errors.Is(err, errPeerLease) || errors.Is(err, errHandoverLease) {
 		writeErr(w, 403, "lease_not_allowed", err.Error())
 		return
@@ -483,6 +483,14 @@ type reportInput struct {
 	RetryAfterSec int    `json:"retry_after_sec"`
 	Message       string `json:"message"`
 	Rotate        bool   `json:"rotate"`
+}
+
+// ttlSeconds turns a ttl_sec input into a duration. A value past a day
+// stays past a day, rather than overflowing into some other duration (a
+// huge ttl_sec once came out as a lease of a fraction of a second), so the
+// callers' clamps and defaults apply to it.
+func ttlSeconds(n int) time.Duration {
+	return time.Duration(min(max(n, -1), 24*60*60+1)) * time.Second
 }
 
 // leaseReportGrace is how long after expiry a lease can still be reported.
