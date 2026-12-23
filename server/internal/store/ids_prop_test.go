@@ -3,8 +3,14 @@ package store
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,4 +247,44 @@ func TestPropIDsNeverReused(t *testing.T) {
 			},
 		})
 	})
+}
+
+// Every insert into a table whose ids are never reused names the id it
+// took from the high water mark: SQLite picking MAX(id)+1 would reuse a
+// deleted row's id.
+func TestInsertsTakeExplicitIDs(t *testing.T) {
+	insert := regexp.MustCompile(`(?is)INSERT\s+(OR\s+\w+\s+)?INTO\s+(keys|services|apps|app_tokens)\s*\(\s*(\w+)`)
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		af, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range af.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			// The baseline's first copy of legacy tokens fills a table it
+			// just created, before any token id was handed out or recorded.
+			if !ok || fd.Body == nil || fd.Name.Name == "migrateAppTokens" {
+				continue
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				for _, m := range insert.FindAllStringSubmatch(lit.Value, -1) {
+					if m[3] != "id" {
+						t.Errorf("%s: %s: INSERT INTO %s lets SQLite choose the id (first column %s)", f, fd.Name.Name, m[2], m[3])
+					}
+				}
+				return true
+			})
+		}
+	}
 }

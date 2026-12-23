@@ -147,9 +147,10 @@ func TestPropPatchAppWritesOnlySetFields(t *testing.T) {
 	})
 }
 
-// Every RecordAppUsage that returns nil is counted, whatever its context:
-// background, cancelled before the call, or cancelled while it waits for
-// the writer. Cache hits count apart and cost nothing.
+// Every RecordAppUsage that returns nil is counted, and every AddEvent is
+// stored, whatever the context: background, cancelled before the call, or
+// cancelled while it waits for the writer. Cache hits count apart and cost
+// nothing.
 func TestPropRecordAppUsageCountsCancelledCallers(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
@@ -190,6 +191,8 @@ func TestPropRecordAppUsageCountsCancelledCallers(t *testing.T) {
 				case 2:
 					go func() { time.Sleep(c.delay); cancel() }()
 				}
+				// The request's event is kept whatever the context, too.
+				s.AddEvent(cctx, NewEvent{Kind: "proxy", AppID: app.ID, StatusCode: 200})
 				if err := s.RecordAppUsage(cctx, app.ID, c.cost, c.hit); err != nil {
 					return
 				}
@@ -210,6 +213,13 @@ func TestPropRecordAppUsageCountsCancelledCallers(t *testing.T) {
 		}
 		if u.TodayRequests != reqs || u.TodayHits != hits || math.Abs(u.TodayCost-cost) > 1e-9 {
 			t.Fatalf("usage %+v, want %d requests, %d hits, cost %v", u, reqs, hits, cost)
+		}
+		var events int
+		if err := s.DB.QueryRow(`SELECT COUNT(*) FROM events WHERE app_id=?`, app.ID).Scan(&events); err != nil {
+			t.Fatal(err)
+		}
+		if events != len(calls) {
+			t.Fatalf("%d of %d events stored", events, len(calls))
 		}
 		if reqs+hits != int64(len(calls)) {
 			t.Fatalf("%d of %d usage writes failed", int64(len(calls))-reqs-hits, len(calls))
