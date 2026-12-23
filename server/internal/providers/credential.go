@@ -231,7 +231,9 @@ func splitCredential(raw, typ string, want []CredentialPart) map[string]string {
 		}
 	}
 	s := raw
-	if v, ok := strings.CutPrefix(s, "Basic "); ok {
+	// "Basic " comes before a base64 value only: a stored login may itself
+	// start with "Basic ", and "Basic x:pw" must read back as that login.
+	if v, ok := strings.CutPrefix(s, "Basic "); ok && !strings.Contains(v, ":") {
 		s = strings.TrimSpace(v)
 	}
 	if typ == "basic" && !strings.ContainsAny(s, ": \t") {
