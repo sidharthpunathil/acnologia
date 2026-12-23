@@ -527,8 +527,12 @@
   event in one job.
 - Picks read candidate keys before taking the service lock, and the read
   pool has one connection per CPU (at least four).
-- `BenchmarkPerfProxySeq/Par` and `BenchmarkPerfLeaseSeq/Par` measure
-  proxy and lease throughput, latency and CPU per call.
+- A proxied request now makes 1 SQLite read and 3 commits instead of 4 and
+  4, and a lease with its report 4 reads and 4 commits instead of 9 and 6.
+  In process, with 80 concurrent callers, CPU per proxied request fell
+  from about 310-370 to 210-240 µs and per lease cycle from about 515-585
+  to 300-345 µs. `BenchmarkPerfProxySeq/Par` and
+  `BenchmarkPerfLeaseSeq/Par` measure throughput, latency and CPU per call.
 
 ### Errors and discovery for agents
 
