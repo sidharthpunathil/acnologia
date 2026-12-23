@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/sidharthpunathil/acnologia/server/internal/crypto"
+	"github.com/sidharthpunathil/acnologia/server/internal/keyscrub"
 	"github.com/sidharthpunathil/acnologia/server/internal/pool"
 	"github.com/sidharthpunathil/acnologia/server/internal/providers"
 	"github.com/sidharthpunathil/acnologia/server/internal/store"
@@ -231,6 +232,17 @@ func (s *Server) issueLeaseOpts(ctx context.Context, a *store.App, sv *store.Ser
 	ttl = capLeaseTTL(sv, ttl)
 	now := time.Now().UTC()
 	l := &store.Lease{ID: crypto.RandomToken("lse_", 16), KeyID: p.Key.ID, AppID: a.ID, ServiceID: sv.ID, CreatedAt: now, ExpiresAt: now.Add(ttl)}
+	if sv.AuthType == providers.AuthOAuth2 {
+		// The app gets an access token, not the stored secret, and a refresh
+		// may replace it before the app reports: keep it, encrypted, so the
+		// report's message can be scrubbed of it.
+		enc, err := s.Pool.Box.Encrypt(p.Secret)
+		if err != nil {
+			p.Release()
+			return nil, err
+		}
+		l.WireEnc = enc
+	}
 	if err := s.Store.CreateLease(ctx, l); err != nil {
 		p.Release()
 		return nil, err
@@ -244,11 +256,17 @@ func (s *Server) issueLeaseOpts(ctx context.Context, a *store.App, sv *store.Ser
 			return nil, err
 		}
 	}
-	s.Pool.HoldLease(p, l.ID, l.ExpiresAt)
-	// A lease is charged as one request: Acnologia cannot see what the app does with the key.
+	// A lease is charged as one request: Acnologia cannot see what the app
+	// does with the key. A lease whose charge is not recorded is not handed
+	// out, or it would not count toward the app's limits.
 	cost := costPerRequest(sv, providers.Get(sv.Provider), "", "")
+	if err := s.Store.RecordAppUsage(ctx, a.ID, cost, false); err != nil {
+		_ = s.Store.ClaimLeaseOutcome(ctx, l.ID, "error")
+		p.Release()
+		return nil, err
+	}
+	s.Pool.HoldLease(p, l.ID, l.ExpiresAt)
 	s.Store.AddEvent(ctx, store.NewEvent{Kind: "lease", ServiceID: sv.ID, KeyID: p.Key.ID, AppID: a.ID, Cost: cost})
-	_ = s.Store.RecordAppUsage(ctx, a.ID, cost, false)
 	return &leaseDTO{
 		LeaseID: l.ID, KeyID: p.Key.ID, Service: sv.Slug, Secret: p.Secret,
 		Auth: authDTO{Type: sv.AuthType, Name: sv.AuthName, Prefix: authPrefix(sv)}, BaseURL: sv.BaseURL, ExpiresAt: l.ExpiresAt,
@@ -301,7 +319,12 @@ func (s *Server) renewLease(ctx context.Context, a *store.App, id string, ttl ti
 	if err := s.Store.RenewLease(ctx, id, a.ID, exp); err != nil {
 		return time.Time{}, errLeaseNotFound
 	}
-	s.Pool.RenewLease(id, exp)
+	if !s.Pool.RenewLease(id, exp) {
+		// The slot is gone (swept or freed) while the row was open: end the
+		// row too, rather than let the app hold a key no slot counts.
+		_ = s.Store.ClaimLeaseOutcome(ctx, id, "expired")
+		return time.Time{}, errLeaseNotFound
+	}
 	return exp, nil
 }
 
@@ -311,11 +334,22 @@ func (s *Server) renewLease(ctx context.Context, a *store.App, id string, ttl ti
 func (s *Server) leaseService(ctx context.Context, a *store.App, l *store.Lease) *store.Service {
 	sv, err := s.Store.GetService(ctx, l.ServiceID)
 	k, kerr := s.Store.GetKey(ctx, l.KeyID)
-	if err == nil && kerr == nil && a.Active && a.AllowsLease() && a.CanUse(sv.Slug) && sv.Provider != providers.PeerSlug && !isHandoverService(sv) &&
-		k.Status != store.StatusDisabled && k.Status != store.StatusBanned && s.Pool.MayUse(ctx, sv, a.ID, a.LeaseHidden, k) {
+	if err == nil && kerr == nil && k.Status != store.StatusDisabled && k.Status != store.StatusBanned && s.leaseAccess(ctx, a, sv, k) {
 		return sv
 	}
 	return nil
+}
+
+// leaseAccess is the access a lease needs on the service and key, checked
+// as for a new lease: the app may lease the service (mode, services, share),
+// the service is neither another server's nor a handover's, and the pool
+// would hand the app this key (its service, app restriction, share scope,
+// and for a hidden key the app's grant and a trusted target). Renewals and
+// reports run it again, so an app that lost access cannot keep a key or
+// pass a verdict on it.
+func (s *Server) leaseAccess(ctx context.Context, a *store.App, sv *store.Service, k *store.Key) bool {
+	return a.Active && a.AllowsLease() && a.CanUse(sv.Slug) && s.sharedAs(ctx, a, sv) && sv.Provider != providers.PeerSlug &&
+		!isHandoverService(sv) && s.Pool.MayUse(ctx, sv, a.ID, a.LeaseHidden, k)
 }
 
 // capLeaseTTL keeps a lease on a sequential service, new or renewed, within
@@ -331,6 +365,23 @@ func capLeaseTTL(sv *store.Service, ttl time.Duration) time.Duration {
 func (s *Server) revokeLease(ctx context.Context, id string) {
 	if s.Store.ClaimLeaseOutcome(ctx, id, "revoked") == nil {
 		s.Pool.ReleaseLease(id)
+	}
+}
+
+// endOrphanLeases ends the open leases whose key or service is gone, after
+// an admin removed one: their slots, and an exclusive hold, would otherwise
+// stay taken until they expire (up to 24 hours).
+func (s *Server) endOrphanLeases(ctx context.Context) {
+	ls, err := s.Store.OpenLeases(ctx)
+	if err != nil {
+		return
+	}
+	for _, l := range ls {
+		_, kerr := s.Store.GetKey(ctx, l.KeyID)
+		_, serr := s.Store.GetService(ctx, l.ServiceID)
+		if errors.Is(kerr, store.ErrNotFound) || errors.Is(serr, store.ErrNotFound) {
+			s.revokeLease(ctx, l.ID)
+		}
 	}
 }
 
@@ -463,14 +514,25 @@ func (s *Server) report(ctx context.Context, a *store.App, leaseID string, in re
 		s.Pool.ReleaseLease(l.ID)
 		return nil, 410, errors.New("lease expired, report within 10 minutes of expiry")
 	}
+	// A lease that can no longer apply ends here, row and slot together:
+	// freeing only the slot would leave an open row a renewal brings back
+	// with no slot behind it.
 	sv, err := s.Store.GetService(ctx, l.ServiceID)
 	if err != nil {
+		s.revokeLease(ctx, l.ID)
 		return nil, 404, errors.New("service no longer exists")
 	}
-	// Access may have been revoked since the lease was issued.
-	if !a.AllowsLease() || !a.CanUse(sv.Slug) || !s.sharedAs(ctx, a, sv) {
-		s.Pool.ReleaseLease(l.ID)
-		return nil, 403, errors.New("this app can no longer use service " + sv.Slug)
+	k, err := s.Store.GetKey(ctx, l.KeyID)
+	if err != nil {
+		s.revokeLease(ctx, l.ID)
+		return nil, 404, errors.New("key no longer exists")
+	}
+	// Access may have been revoked since the lease was issued: the report
+	// needs what a new lease on this key would. A key an admin disabled
+	// still takes the report (its state does not move, below).
+	if !s.leaseAccess(ctx, a, sv, k) {
+		s.revokeLease(ctx, l.ID)
+		return nil, 403, errors.New("this app can no longer use this key on service " + sv.Slug)
 	}
 	// Claim the lease first so two concurrent reports cannot both apply.
 	if err := s.Store.ClaimLeaseOutcome(ctx, l.ID, string(out)); err != nil {
@@ -484,17 +546,10 @@ func (s *Server) report(ctx context.Context, a *store.App, leaseID string, in re
 	// The claim has committed, so a retried report gets 409: the verdict must
 	// land even if the caller hangs up from here on.
 	wctx := context.WithoutCancel(ctx)
-	k, err := s.Store.GetKey(wctx, l.KeyID)
-	if err != nil {
-		return nil, 404, errors.New("key no longer exists")
-	}
 	// Client errors often quote the request URL, which carries query-auth
-	// keys. The message is shown to every dashboard user, so drop the secret.
-	msg := in.Message
-	if secret, derr := s.Pool.Box.Decrypt(k.SecretEnc); derr == nil {
-		msg = crypto.Scrub(msg, secret)
-	}
-	msg = crypto.Truncate(msg, 500)
+	// keys. The message is shown to every dashboard user, so drop the secret
+	// in every form the app may quote it.
+	msg := crypto.Truncate(s.scrubLeaseMessage(in.Message, k, l), 500)
 	retry := min(max(in.RetryAfterSec, 0), maxReportRetryAfter)
 	res := providers.Result{Outcome: out, RetryAfter: time.Duration(retry) * time.Second, Message: msg}
 	// A key an admin disabled (or a suspended one) keeps its state until a
@@ -535,6 +590,23 @@ func (s *Server) report(ctx context.Context, a *store.App, leaseID string, in re
 		return nil, 500, err
 	}
 	return next, 200, nil
+}
+
+// scrubLeaseMessage drops from an app's lease report every form of the key
+// the app may quote: the stored secret, and the wire secret the lease handed
+// out (an OAuth key's access token, which a refresh may have replaced
+// since), raw, as Basic base64, and query, path and JSON escaped.
+func (s *Server) scrubLeaseMessage(msg string, k *store.Key, l *store.Lease) string {
+	var forms [][]byte
+	for _, enc := range [][]byte{k.SecretEnc, l.WireEnc} {
+		if len(enc) == 0 {
+			continue
+		}
+		if secret, err := s.Pool.Box.Decrypt(enc); err == nil {
+			forms = append(forms, keyscrub.Forms(secret)...)
+		}
+	}
+	return string(keyscrub.Bytes([]byte(msg), forms))
 }
 
 func (s *Server) v1Report(w http.ResponseWriter, r *http.Request) {

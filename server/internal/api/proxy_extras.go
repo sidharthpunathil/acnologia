@@ -363,23 +363,25 @@ func (s *Server) admit(ctx context.Context, a *store.App, est float64) (*store.L
 	tokLimited := a.TokenID != 0 && in.Token.Any()
 	// An OAuth access token has no app token: its grant stands in for one
 	// and gets the app's per-token default.
-	grantID := ""
+	grantID, grantLimited := "", false
 	if a.TokenID == 0 && a.OAuthGrantID != "" {
 		store.SetUsageGrant(ctx, a.OAuthGrantID)
-		if in.TokenDefault.Any() {
-			grantID = a.OAuthGrantID
-		}
+		grantID, grantLimited = a.OAuthGrantID, in.TokenDefault.Any()
 	}
 	ceiling := s.spendCeiling(ctx)
-	if !in.App.Any() && !tokLimited && grantID == "" && len(budgets) == 0 && ceiling <= 0 {
-		return nil, noRelease, nil
-	}
+	// The request is reserved even when no limit applies now: a limit an
+	// admin sets while it runs must count it, or every request in flight
+	// then lands on top of the new limit.
 	v, _ := s.admitted.LoadOrStore(a.ID, &admission{})
 	ad := v.(*admission)
 	ad.mu.Lock()
 	defer ad.mu.Unlock()
 	now := time.Now()
-	hit, err := s.checkLimits(ctx, ad, a, in, tokLimited, grantID, budgets, now, est)
+	checkGrant := ""
+	if grantLimited {
+		checkGrant = grantID
+	}
+	hit, err := s.checkLimits(ctx, ad, a, in, tokLimited, checkGrant, budgets, now, est)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -451,8 +453,13 @@ func (s *Server) admit(ctx context.Context, a *store.App, est float64) (*store.L
 	return nil, func() {
 		once.Do(func() {
 			ad.mu.Lock()
-			ad.reqs--
-			ad.cost -= est
+			// Snap the float sum back to 0 when nothing is held, so
+			// rounding left by many adds and subtracts never piles up.
+			if ad.reqs--; ad.reqs <= 0 {
+				ad.reqs, ad.cost = 0, 0
+			} else {
+				ad.cost -= est
+			}
 			if tokID != 0 {
 				if p := ad.tok[tokID]; p != nil {
 					if p.reqs--; p.reqs <= 0 {
@@ -483,8 +490,11 @@ func (s *Server) admit(ctx context.Context, a *store.App, est float64) (*store.L
 			ad.mu.Unlock()
 			if server != nil {
 				server.mu.Lock()
-				server.reqs--
-				server.cost -= est
+				if server.reqs--; server.reqs <= 0 {
+					server.reqs, server.cost = 0, 0
+				} else {
+					server.cost -= est
+				}
 				server.mu.Unlock()
 			}
 		})

@@ -351,6 +351,7 @@ var migrations = []migration{
 	{"elevenlabs one key at a time", migrateElevenLabsSequential}, // version 4
 	{"hidden key late events", migrateHiddenKeyTombstones},        // version 5
 	{"idempotency by app", migrateIdempotencyByApp},               // version 6
+	{"lease wire secret", migrateLeaseWireSecret},                 // version 7
 }
 
 // migrateElevenLabsSequential moves ElevenLabs services still on the old
