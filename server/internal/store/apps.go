@@ -267,10 +267,31 @@ func migrateLeaseWireSecret(db *sql.DB) error {
 	return err
 }
 
+const insertLease = `INSERT INTO leases(id,key_id,app_id,service_id,created_at,expires_at,wire_enc) VALUES(?,?,?,?,?,?,?)`
+
 func (s *Store) CreateLease(ctx context.Context, l *Lease) error {
-	_, err := s.w.ExecContext(ctx, `INSERT INTO leases(id,key_id,app_id,service_id,created_at,expires_at,wire_enc) VALUES(?,?,?,?,?,?,?)`,
-		l.ID, l.KeyID, l.AppID, l.ServiceID, l.CreatedAt.Unix(), l.ExpiresAt.Unix(), l.WireEnc)
+	_, err := s.w.ExecContext(ctx, insertLease, l.ID, l.KeyID, l.AppID, l.ServiceID, l.CreatedAt.Unix(), l.ExpiresAt.Unix(), l.WireEnc)
 	return err
+}
+
+// CreateLeaseRecorded stores a new lease together with what it is charged,
+// in one group commit job: the lease row, its exclusive mark when exclusive
+// (see MarkLeaseExclusive), the app's usage (cost, counted as
+// RecordAppUsage counts a request) and ev. Nothing is stored unless all of
+// it is, so a lease is never handed out uncounted or without its mark.
+func (s *Store) CreateLeaseRecorded(ctx context.Context, l *Lease, exclusive bool, cost float64, ev NewEvent) error {
+	if exclusive {
+		if err := s.mcpSchema(ctx); err != nil {
+			return err
+		}
+	}
+	stmts := []wstmt{{insertLease, []any{l.ID, l.KeyID, l.AppID, l.ServiceID, l.CreatedAt.Unix(), l.ExpiresAt.Unix(), l.WireEnc}}}
+	if exclusive {
+		stmts = append(stmts, wstmt{markLeaseExclusive, []any{l.ID}})
+	}
+	stmts = append(stmts, usageStmts(ctx, l.AppID, cost, false)...)
+	stmts = append(stmts, s.eventStmt(ctx, ev))
+	return s.gw.write(stmts...)
 }
 
 func (s *Store) GetLease(ctx context.Context, id string) (*Lease, error) {
@@ -313,15 +334,14 @@ var ErrLeaseReported = errors.New("lease already reported")
 
 // ClaimLeaseOutcome sets the outcome only if none is set yet, so two
 // concurrent reports cannot both apply.
-func (s *Store) ClaimLeaseOutcome(ctx context.Context, id, outcome string) error {
-	res, err := s.w.ExecContext(ctx, `UPDATE leases SET outcome=? WHERE id=? AND outcome=''`, outcome, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+func (s *Store) ClaimLeaseOutcome(_ context.Context, id, outcome string) error {
+	// Group committed: concurrent reports share a commit, and the claim
+	// still decides alone, since the jobs of a batch run one after another.
+	err := s.gw.writeClaim(wstmt{`UPDATE leases SET outcome=? WHERE id=? AND outcome=''`, []any{outcome, id}})
+	if errors.Is(err, errNothingClaimed) {
 		return ErrLeaseReported
 	}
-	return nil
+	return err
 }
 
 // Housekeeping

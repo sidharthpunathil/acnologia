@@ -114,9 +114,11 @@ func (s *Store) MarkLeaseExclusive(ctx context.Context, leaseID string) error {
 	if err := s.mcpSchema(ctx); err != nil {
 		return err
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO lease_exclusive(lease_id) VALUES(?)`, leaseID)
+	_, err := s.DB.ExecContext(ctx, markLeaseExclusive, leaseID)
 	return err
 }
+
+const markLeaseExclusive = `INSERT OR IGNORE INTO lease_exclusive(lease_id) VALUES(?)`
 
 // IsLeaseExclusive reports whether a lease was issued with exclusive use of its key.
 func (s *Store) IsLeaseExclusive(ctx context.Context, leaseID string) (bool, error) {

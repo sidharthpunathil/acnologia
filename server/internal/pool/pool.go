@@ -662,8 +662,14 @@ func choose(strategy string, keys []*store.Key) *store.Key {
 
 // Apply records what happened when a key was used and updates its state.
 func (p *Pool) Apply(ctx context.Context, svc *store.Service, k *store.Key, r providers.Result) error {
+	return p.apply(ctx, svc, k, r, nil)
+}
+
+// apply is Apply that also records ev, when not nil (see
+// store.ApplyEffectEvent).
+func (p *Pool) apply(ctx context.Context, svc *store.Service, k *store.Key, r providers.Result, ev *store.NewEvent) error {
 	e := effect(svc, k, r, time.Now())
-	err := p.Store.ApplyEffect(ctx, k.ID, e)
+	err := p.Store.ApplyEffectEvent(ctx, k.ID, e, ev)
 	p.notifyEffect(svc, k, e, r.Message)
 	return err
 }

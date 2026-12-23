@@ -243,30 +243,18 @@ func (s *Server) issueLeaseOpts(ctx context.Context, a *store.App, sv *store.Ser
 		}
 		l.WireEnc = enc
 	}
-	if err := s.Store.CreateLease(ctx, l); err != nil {
-		p.Release()
-		return nil, err
-	}
-	if exclusive {
-		// Without the mark a restart would bring the lease back shared, so a
-		// lease that cannot be marked is not handed out.
-		if err := s.Store.MarkLeaseExclusive(ctx, l.ID); err != nil {
-			_ = s.Store.ClaimLeaseOutcome(ctx, l.ID, "revoked")
-			p.Release()
-			return nil, err
-		}
-	}
 	// A lease is charged as one request: Acnologia cannot see what the app
-	// does with the key. A lease whose charge is not recorded is not handed
-	// out, or it would not count toward the app's limits.
+	// does with the key. The lease row, its exclusive mark, its charge and
+	// its event commit together: a lease whose charge is not recorded is not
+	// handed out, or it would not count toward the app's limits, and
+	// without the mark a restart would bring an exclusive lease back shared.
 	cost := costPerRequest(sv, providers.Get(sv.Provider), "", "")
-	if err := s.Store.RecordAppUsage(ctx, a.ID, cost, false); err != nil {
-		_ = s.Store.ClaimLeaseOutcome(ctx, l.ID, "error")
+	ev := store.NewEvent{Kind: "lease", ServiceID: sv.ID, KeyID: p.Key.ID, AppID: a.ID, Cost: cost}
+	if err := s.Store.CreateLeaseRecorded(ctx, l, exclusive, cost, ev); err != nil {
 		p.Release()
 		return nil, err
 	}
 	s.Pool.HoldLease(p, l.ID, l.ExpiresAt)
-	s.Store.AddEvent(ctx, store.NewEvent{Kind: "lease", ServiceID: sv.ID, KeyID: p.Key.ID, AppID: a.ID, Cost: cost})
 	return &leaseDTO{
 		LeaseID: l.ID, KeyID: p.Key.ID, Service: sv.Slug, Secret: p.Secret,
 		Auth: authDTO{Type: sv.AuthType, Name: sv.AuthName, Prefix: authPrefix(sv)}, BaseURL: sv.BaseURL, ExpiresAt: l.ExpiresAt,
@@ -597,6 +585,10 @@ func (s *Server) report(ctx context.Context, a *store.App, leaseID string, in re
 // out (an OAuth key's access token, which a refresh may have replaced
 // since), raw, as Basic base64, and query, path and JSON escaped.
 func (s *Server) scrubLeaseMessage(msg string, k *store.Key, l *store.Lease) string {
+	if msg == "" {
+		// Nothing to scrub: the secrets are not decrypted for it.
+		return ""
+	}
 	var forms [][]byte
 	for _, enc := range [][]byte{k.SecretEnc, l.WireEnc} {
 		if len(enc) == 0 {

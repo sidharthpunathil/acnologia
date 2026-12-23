@@ -109,6 +109,12 @@ func (s *Store) SetAppLimits(ctx context.Context, appID int64, l AppLimits) erro
 // WithAppToken) also counts toward the token, and one with caller tags
 // (SetUsageTags) toward each tag value, in the same commit.
 func (s *Store) RecordAppUsage(ctx context.Context, appID int64, cost float64, cacheHit bool) error {
+	return s.gw.write(usageStmts(ctx, appID, cost, cacheHit)...)
+}
+
+// usageStmts are the writes RecordAppUsage makes, for a caller that commits
+// them in one job with other writes.
+func usageStmts(ctx context.Context, appID int64, cost float64, cacheHit bool) []wstmt {
 	req, hit := 1, 0
 	if cacheHit {
 		req, hit, cost = 0, 1, 0
@@ -120,7 +126,7 @@ func (s *Store) RecordAppUsage(ctx context.Context, appID int64, cost float64, c
 	if !cacheHit {
 		stmts = append(stmts, scopeStmts(ctx, appID, day, cost)...)
 	}
-	return s.gw.write(stmts...)
+	return stmts
 }
 
 // ServerSpendToday is every app's recorded spend for the UTC day of at.

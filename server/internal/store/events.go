@@ -36,6 +36,13 @@ func nz(v int64) any {
 const maxEventData = 2000
 
 func (s *Store) AddEvent(ctx context.Context, e NewEvent) {
+	// Group committed, and kept even when the client has hung up.
+	_ = s.gw.write(s.eventStmt(ctx, e))
+}
+
+// eventStmt is the scrubbed insert AddEvent writes, for a caller that
+// commits the event in one job with other writes.
+func (s *Store) eventStmt(ctx context.Context, e NewEvent) wstmt {
 	e.Detail = truncate(s.Scrub(ctx, e.Detail), 500)
 	// The token is noted only on events of the app that made the request.
 	var tok int64
@@ -52,9 +59,8 @@ func (s *Store) AddEvent(ctx context.Context, e NewEvent) {
 			}
 		}
 	}
-	// Group committed, and kept even when the client has hung up.
-	_ = s.gw.write(wstmt{`INSERT INTO events(ts,kind,service_id,key_id,app_id,token_id,status_code,latency_ms,detail,cost,data) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		[]any{now(), e.Kind, nz(e.ServiceID), nz(e.KeyID), nz(e.AppID), nz(tok), e.StatusCode, e.LatencyMS, e.Detail, e.Cost, data}})
+	return wstmt{`INSERT INTO events(ts,kind,service_id,key_id,app_id,token_id,status_code,latency_ms,detail,cost,data) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		[]any{now(), e.Kind, nz(e.ServiceID), nz(e.KeyID), nz(e.AppID), nz(tok), e.StatusCode, e.LatencyMS, e.Detail, e.Cost, data}}
 }
 
 type EventFilter struct {

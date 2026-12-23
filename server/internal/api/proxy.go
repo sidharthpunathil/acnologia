@@ -613,18 +613,19 @@ func (s *Server) proxyService(w http.ResponseWriter, r *http.Request, a *store.A
 			detail += " (queued " + waited.Round(10*time.Millisecond).String() + " for a free key)"
 		}
 		ev := store.NewEvent{Kind: "proxy", ServiceID: sv.ID, KeyID: k.ID, AppID: a.ID, StatusCode: resp.StatusCode, LatencyMS: latency, Detail: detail}
-		if resp.StatusCode < 400 {
-			ev.Cost = cost
+		if resp.StatusCode >= 400 {
+			s.Store.AddEvent(r.Context(), ev)
 		}
-		s.Store.AddEvent(r.Context(), ev)
 
 		if resp.StatusCode < 400 {
+			ev.Cost = cost
 			out.mayHaveRun = true
 			s.Breakers.Success(sv.ID)
 			verdict = true
 			// The quota the answer reports lands on the key even if the client
-			// hangs up now, as a refusal's verdict does below.
-			_ = s.Pool.ApplyProxied(context.WithoutCancel(r.Context()), sv, k, a.ID, a.ShareID != nil, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(resp.Header)})
+			// hangs up now, as a refusal's verdict does below. The event goes
+			// in the same commit as the key's OK mark.
+			_ = s.Pool.ApplyProxiedEvent(context.WithoutCancel(r.Context()), sv, k, a.ID, a.ShareID != nil, providers.Result{Outcome: providers.OK, Quota: prov.ReadQuota(resp.Header)}, &ev)
 			setHeader(w.Header(), "Service", sv.Slug)
 			// The slot stays held until the (possibly streamed) body is fully
 			// sent, or the upstream goes quiet for proxyIdleTimeout.

@@ -116,13 +116,20 @@ func lasting(o providers.Outcome) bool {
 // corroborated (see above); otherwise the key keeps its state and the
 // answer is noted on it.
 func (p *Pool) ApplyProxied(ctx context.Context, svc *store.Service, k *store.Key, appID int64, share bool, r providers.Result) error {
+	return p.ApplyProxiedEvent(ctx, svc, k, appID, share, r, nil)
+}
+
+// ApplyProxiedEvent is ApplyProxied that also records ev, when not nil:
+// with a successful answer's effect in the same commit (see
+// store.ApplyEffectEvent).
+func (p *Pool) ApplyProxiedEvent(ctx context.Context, svc *store.Service, k *store.Key, appID int64, share bool, r providers.Result, ev *store.NewEvent) error {
 	// A quota header saying nothing is left is a lasting verdict too: it
 	// would park the key for every app until the reset, and an echo
 	// endpoint or a per endpoint limit shapes it as much as a body.
 	spent := !lasting(r.Outcome) && r.Quota.Remaining != nil && *r.Quota.Remaining <= 0
 	if spent {
 		if p.corroborated(ctx, svc, k, appID, share, providers.QuotaExhausted) {
-			return p.Apply(ctx, svc, k, r)
+			return p.apply(ctx, svc, k, r, ev)
 		}
 		// The rest of the answer lands; the reading waits for a second
 		// app or a health check, and does not count down meanwhile.
@@ -132,7 +139,7 @@ func (p *Pool) ApplyProxied(ctx context.Context, svc *store.Service, k *store.Ke
 		if e.LastError == nil {
 			e.LastError = ptr("unconfirmed quota exhausted: the provider reports 0 left")
 		}
-		err := p.Store.ApplyEffect(ctx, k.ID, e)
+		err := p.Store.ApplyEffectEvent(ctx, k.ID, e, ev)
 		p.notifyEffect(svc, k, e, r.Message)
 		return err
 	}
@@ -140,12 +147,12 @@ func (p *Pool) ApplyProxied(ctx context.Context, svc *store.Service, k *store.Ke
 		p.suspects.clear(k.ID)
 	}
 	if !lasting(r.Outcome) || p.corroborated(ctx, svc, k, appID, share, r.Outcome) {
-		return p.Apply(ctx, svc, k, r)
+		return p.apply(ctx, svc, k, r, ev)
 	}
 	now := time.Now()
 	e := store.KeyEffect{LastError: ptr("unconfirmed " + string(r.Outcome) + ": " + r.Message)}
 	applyQuotaReading(&e, r, now)
-	return p.Store.ApplyEffect(ctx, k.ID, e)
+	return p.Store.ApplyEffectEvent(ctx, k.ID, e, ev)
 }
 
 func (p *Pool) corroborated(ctx context.Context, svc *store.Service, k *store.Key, appID int64, share bool, o providers.Outcome) bool {

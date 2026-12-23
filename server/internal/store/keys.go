@@ -468,10 +468,11 @@ func (s *Store) AppsExist(ctx context.Context, ids []int64) (bool, error) {
 }
 
 // MarkUsed records a hand-out of the key. A key trashed meanwhile keeps the
-// usage it was trashed with.
-func (s *Store) MarkUsed(ctx context.Context, id int64) error {
-	_, err := s.w.ExecContext(ctx, `UPDATE keys SET usage_total=usage_total+1, usage_today=usage_today+1, last_used_at=? WHERE id=? AND deleted_at IS NULL`, now(), id)
-	return err
+// usage it was trashed with. The write is group committed with other
+// requests' writes and has committed when MarkUsed returns; like them it
+// runs even when ctx is cancelled, so a hand-out is always counted.
+func (s *Store) MarkUsed(_ context.Context, id int64) error {
+	return s.gw.write(wstmt{`UPDATE keys SET usage_total=usage_total+1, usage_today=usage_today+1, last_used_at=? WHERE id=? AND deleted_at IS NULL`, []any{now(), id}})
 }
 
 // KeyEffect is the state change produced by an outcome or health check.
@@ -563,11 +564,28 @@ func count(v *int64) any {
 // a status change) is written directly. A trashed key is left as it was,
 // so a restore brings it back unchanged.
 func (s *Store) ApplyEffect(ctx context.Context, id int64, e KeyEffect) error {
+	return s.ApplyEffectEvent(ctx, id, e, nil)
+}
+
+// ApplyEffectEvent is ApplyEffect that also records ev, when not nil. With
+// a successful call's effect the event and the effect are one group commit
+// job, so they commit together; with any other effect the event is written
+// first, as AddEvent would, then the effect.
+func (s *Store) ApplyEffectEvent(ctx context.Context, id int64, e KeyEffect, ev *NewEvent) error {
 	if dec, ok := okEffect(e); ok {
-		if !dec {
-			return s.gw.write(wstmt{applyOK, []any{*e.ConsecutiveFails, now(), id}})
+		stmts := make([]wstmt, 0, 3)
+		if ev != nil {
+			stmts = append(stmts, s.eventStmt(ctx, *ev))
 		}
-		return s.gw.write(wstmt{applyOKDecrement, []any{*e.ConsecutiveFails, now(), id}}, wstmt{settleQuota, settleArgs(id)})
+		if !dec {
+			stmts = append(stmts, wstmt{applyOK, []any{*e.ConsecutiveFails, now(), id}})
+		} else {
+			stmts = append(stmts, wstmt{applyOKDecrement, []any{*e.ConsecutiveFails, now(), id}}, wstmt{settleQuota, settleArgs(id)})
+		}
+		return s.gw.write(stmts...)
+	}
+	if ev != nil {
+		s.AddEvent(ctx, *ev)
 	}
 	sets := []string{}
 	args := []any{}
